@@ -153,13 +153,13 @@ function renderQueue() {
     if (item.restored && !running) {
       row.classList.add("restored");
       const tag = document.createElement("span");
-      tag.className = "qrun"; tag.textContent = "↺ 已还原";
+      tag.className = "qrun"; tag.innerHTML = ICO.undo + " 已还原";
       tag.title = item.lostAtts
         ? `页面刷新后还原；原有 ${item.lostAtts} 个附件需重新挂载`
         : "页面刷新后从本地存储还原";
       row.insertBefore(tag, row.querySelector(".qexec"));
     }
-    const row = el(`<div class="qitem"><span class="qtext"></span><button class="qexec">⏭</button><button class="qup">↑</button><button class="qedit">✎</button><button class="qcp">⧉</button><button class="qrm">×</button></div>`);
+    const row = el(`<div class="qitem"><span class="qtext"></span><button class="qexec">${ICO.skip}</button><button class="qup">${ICO.arrowUp}</button><button class="qedit">${ICO.pencil}</button><button class="qcp">${ICO.copy}</button><button class="qrm">${ICO.x}</button></div>`);
     if (running) {
       row.classList.add("running");
       const tag = document.createElement("span");
@@ -178,7 +178,7 @@ function renderQueue() {
     if (item.offline && !running) {
       row.classList.add("offline");
       const tag = document.createElement("span");
-      tag.className = "qrun"; tag.textContent = "⇄ 待重发";
+      tag.className = "qrun"; tag.innerHTML = ICO.repeat + " 待重发";
       tag.title = "连接断开，这条没送到服务端；点 ⏭ 立即重发，或直接再点发送";
       row.insertBefore(tag, row.querySelector(".qexec"));
     }

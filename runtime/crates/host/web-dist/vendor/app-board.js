@@ -418,7 +418,7 @@ function wsDist(items, max = 3) {
 function tgroupHead(secId, g, label, n, shut, dist) {
   const head = el("div", "tgroup" + (shut ? " shut" : ""));
   head.title = shut ? `展开「${label}」（${n} 条）` : `收起「${label}」`;
-  head.innerHTML = `<span class="tchev">${shut ? "▸" : "▾"}</span>` +
+  head.innerHTML = `<span class="tchev"></span>` +
     `<span class="tdot ${boardEsc(g)}"></span><span>${boardEsc(label)}</span>` +
     (dist ? `<span class="tdist">${dist}</span>` : "") +
     `<span class="tcnt">${n}</span>`;
@@ -749,9 +749,9 @@ function inspRow(it) {
   row.innerHTML =
     `<div class="iline"><span class="itext" title="${boardEsc(it.text)}">${boardEsc(it.text)}</span>` +
     `<button class="iref" title="在输入框引用（@I）">@</button>` +
-    `<button class="iedit" title="改这条灵感（Enter 保存 / Esc 取消）">✎</button>` +
-    `<button class="irm" title="删除这条灵感">🗑</button>` +
-    `<button class="iarc" title="${it.status === "archived" ? "恢复为待议" : "归档"}">${it.status === "archived" ? "↺" : "✓"}</button></div>` +
+    `<button class="iedit" title="改这条灵感（Enter 保存 / Esc 取消）">${ICO.pencil}</button>` +
+    `<button class="irm" title="删除这条灵感">${ICO.trash}</button>` +
+    `<button class="iarc" title="${it.status === "archived" ? "恢复为待议" : "归档"}">${it.status === "archived" ? ICO.undo : ICO.check}</button></div>` +
     (tags || it.status !== "open" ? `<div class="imeta">${tags}<span class="ist">${INSP_LABEL[it.status] ?? it.status}${it.derived ? ` · ${it.taskCount} 个任务` : ""}</span></div>` : "");
   row.querySelector(".iref").onclick = (e) => { e.stopPropagation(); mentionRef(it.id); };
   row.querySelector(".iedit").onclick = (e) => { e.stopPropagation(); editInspiration(it, row); };
@@ -998,7 +998,7 @@ function winTaskCard(t) {
       ? `<span class="bw-ws" title="这条任务在哪个工作区产生">${boardEsc(t.workspace)}</span>`
       : "") +
     `<button class="bw-ref" title="在输入框引用这个任务（@T）">@ 引用</button>` +
-    `<button class="bw-link" title="查哪几轮对话提过它（读 trace 的 refs 字段）">⌕ 对话</button>`;
+    `<button class="bw-link" title="查哪几轮对话提过它（读 trace 的 refs 字段）">${ICO.search} 对话</button>`;
   card.appendChild(head);
 
   if (t.goal) {
@@ -1103,10 +1103,11 @@ function winTaskCard(t) {
   return card;
 }
 
+let winSel = "";   // L 轮 L4：左列表选中的任务 id（只在看板弹窗内有效，切组/刷新时保持）
 function renderWinTasks(sec, root) {
-  const body = el("div", "bw-body");
   let all = (boardData?.board?.tasks ?? []).filter(scopeVisible);
   if (!all.length) {
+    const body = el("div", "bw-body");
     body.appendChild(el("div", "empty", boardScope === "mine" && boardMine()
       ? `本项目（${boardMine()}）下暂无任务。切「全部」看整本账。`
       : "还没有任务。把一件成规模的事交代下来，agent 会把它登记到这里。"));
@@ -1123,22 +1124,69 @@ function renderWinTasks(sec, root) {
   // 侧栏是窄栏、limit=30 是合理的省空间手段；弹窗是「摊开细看」的宽面，
   // 截断在这里没有任何收益——只有「翻不到底」的坏处。侧栏的 limit 仍然生效，
   // 两边职责不同：侧栏一眼看进度，弹窗看全部。
+
+  // ── L 轮 L4：左右分栏（左列表 / 右详情）────────────────────────────────────
+  // 改前实测：十张卡竖排在 690px 的 .bw-root 里，内容 1755px —— 滚 2.5 屏才能
+  // 读到第二件事，而「宽面」存在的全部理由恰恰是摊开看。分栏后：左边每件一行
+  // （状态点 + 优先级 + 标题 + 进度 + 验收结论），右边是挑中那件的全部细节。
+  // 为什么改在这里而不是再加一层 DOM 外壳：卡片本来就是这个函数生成的，
+  // 在外面改用 MutationObserver 搬家会与 renderBoardWin 的重渲染打架。
+  const body = el("div", "bw-body bw-split");
+  const list = el("div", "bw-list");
+  const detail = el("div", "bw-detail");
+  const flat = [...grouped.values()].flat();
+  const settledOf = (t) => t.status === "done" || t.status === "cancelled";
+  // 选中项：上次选的还在就保留；否则挑第一件没落地的；全落地了就挑第一件
+  if (!flat.some((t) => t.id === winSel)) {
+    winSel = (flat.find((t) => !settledOf(t)) ?? flat[0])?.id ?? "";
+  }
+
+  const rows = new Map();
   for (const [g, arr] of grouped) {
     const label = groupBy === "status" ? (BOARD_LABEL[g] ?? g) : g;
     const settled = groupBy === "status" && (g === "done" || g === "cancelled");
     const shut = folded("win", g, settled);
     const head = el("div", "bw-group" + (shut ? " shut" : ""));
     head.title = shut ? `展开「${label}」（${arr.length} 条）` : `收起「${label}」`;
-    head.innerHTML = `<span class="tchev">${shut ? "▸" : "▾"}</span>` +
+    head.innerHTML = `<span class="tchev"></span>` +
       `<span class="tdot ${boardEsc(g)}"></span><span>${boardEsc(label)}</span>` +
       `<span class="tcnt">${arr.length}</span>`;
     head.onclick = () => { setFold("win", g, !shut); renderBoardWin(); };
-    body.appendChild(head);
-    if (shut) continue;             // 折叠 = 不渲染这一组的卡片，条数仍在组头上
+    list.appendChild(head);
+    if (shut) continue;             // 折叠 = 不渲染这一组的行，条数仍在组头上
     for (const t of arr) {
-      body.appendChild(winTaskCard(t));
+      const total = Number(t.progress?.total ?? 0), done = Number(t.progress?.done ?? 0);
+      const v = t.evaluation?.verdict ?? "none";
+      const row = el("button", "bw-row" + (t.id === winSel ? " on" : ""));
+      row.type = "button";
+      row.dataset.tid = t.id;
+      row.title = t.title;      // L 轮：340px 的左列表必然截断标题，原生 tooltip 兜住全文
+      row.innerHTML =
+        `<span class="tprio p-${boardEsc(t.priority ?? "P2")}">${boardEsc(t.priority ?? "P2")}</span>` +
+        `<span class="bw-rtitle">${boardEsc(t.title)}</span>` +
+        (total > 0 ? `<span class="bw-prog">${done}/${total}</span>` : "") +
+        `<span class="tverdict v-${boardEsc(v)}">${boardEsc(VERDICT_LABEL[v] ?? v)}</span>` +
+        `<span class="tdot ${boardEsc(t.status)}"></span>`;
+      row.onclick = () => {
+        winSel = t.id;
+        for (const [id, r] of rows) r.classList.toggle("on", id === t.id);
+        paint();
+      };
+      rows.set(t.id, row);
+      list.appendChild(row);
     }
   }
+
+  function paint() {
+    const t = flat.find((x) => x.id === winSel);
+    detail.replaceChildren();
+    if (t) detail.appendChild(winTaskCard(t));
+    detail.scrollTop = 0;
+  }
+  paint();
+
+  body.appendChild(list);
+  body.appendChild(detail);
   root.appendChild(body);
 }
 
@@ -1190,8 +1238,8 @@ function renderWinInsp(sec, root) {
       `<span class="bw-insp-meta">${(it.tags ?? []).map((x) => `<span class="itag">${boardEsc(x)}</span>`).join("")}` +
       `<span class="ist">${boardEsc(INSP_LABEL[it.status] ?? it.status)}</span></span>` +
       `<span class="bw-insp-act">` +
-      `<button class="bw-i-edit" title="改正文">✎</button>` +
-      `<button class="bw-i-rm" title="删除">🗑</button>` +
+      `<button class="bw-i-edit" title="改正文">${ICO.pencil}</button>` +
+      `<button class="bw-i-rm" title="删除">${ICO.trash}</button>` +
       `<button class="bw-i-ref" title="在输入框引用（@I）">@</button>` +
       `</span>`;
     row.querySelector(".bw-i-ref").onclick = () => { mentionRef(it.id); closeBoardWin(); };

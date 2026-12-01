@@ -3,10 +3,27 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>react-agent</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23e6906c'/%3E%3Cstop offset='.56' stop-color='%23d97757'/%3E%3Cstop offset='1' stop-color='%23b0563a'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='8' fill='url(%23g)'/%3E%3Cg fill='none' stroke='%23fbf7ef' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12.5 23.5V8.5'/%3E%3Cpath d='M12.5 8.5h4.6a4.5 4.5 0 0 1 0 9h-4.6'/%3E%3Cpath d='M16.4 17.5l5.2 6'/%3E%3C/g%3E%3C/svg%3E">
+  <title>react-agent</title>
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
+<!-- G1：开场动画。放在 body 首个子节点——style.css 在 head 里先加载，所以首帧就有底色，
+     不会出现「白窗 → 内容硬闪」。Tauri 窗口一出现看到的就是这一层，约 1.2s 后淡出。
+     prefers-reduced-motion、或本窗口内的 F5 重载 → app-boot.js 直接摘掉，一帧动画都不放。 -->
+<div id="boot" aria-hidden="true">
+  <div class="boot-in">
+    <span class="boot-mark">R</span>
+    <span class="boot-word"><i>r</i><i>s</i><i>i</i><i>-</i><i>a</i><i>g</i><i>e</i><i>n</i><i>t</i></span>
+    <span class="boot-bar"><b></b></span>
+  </div>
+</div>
+<script src="/vendor/app-boot.js"></script>
+
+<canvas id="flowfield" aria-hidden="true"></canvas>
+<!-- G4：背景水印层（deepmind 式空白处大字 + 散落小簇）。z-index:-1：与光场同层但 DOM 在后，
+     故画在光场之上、全部内容之下；侧栏玻璃的 backdrop-filter 会自然把它磨砂。 -->
+<div id="wordmark" aria-hidden="true"></div>
 <aside class="sidebar" id="sidebar">
   <div class="brand"><span class="logo">R</span><span>rsi-agent</span><span class="inst-badge" id="inst-badge" hidden></span></div>
 
@@ -17,20 +34,20 @@
   <div id="board-sections"></div>
 
   <div class="sec-foot">
-    <button class="newchat win" id="btn-newwin" title="新建独立窗口：绑定另一个工作区，独立会话/回滚/配置（多实例并行）">▣ 新窗口</button>
+    <button class="newchat win" id="btn-newwin" title="新建独立窗口：绑定另一个工作区，独立会话/回滚/配置（多实例并行）"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 9h18"/></svg> 新窗口</button>
   </div>
 </aside>
 
 <div class="main">
   <header>
-    <button class="toggle" id="toggle" title="折叠/展开左侧看板">☰</button>
+    <button class="toggle" id="toggle" title="折叠/展开左侧看板"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
     <span class="title">rsi-agent <small id="ws-tag" title="当前工作区（文件工具/文件树/产物的根）"></small></span>
     <span class="spacer"></span>
     <span class="dot" id="conn"></span>
     <span class="status" id="status"></span>
-    <button class="treebtn" id="btn-board" title="任务看板：摊开看人财物 / 计划 / 验收 / 分解（Esc 关闭）">▤ 看板</button>
-    <button class="treebtn" id="btn-tree" title="工作区文件树（只读预览/下载）">📁 文件</button>
-    <button class="gear" id="gear" title="配置中心：LLM / 工具 / 技能 / Agent">⚙ 设置</button>
+    <button class="treebtn" id="btn-board" title="任务看板：摊开看人财物 / 计划 / 验收 / 分解（Esc 关闭）"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M3 10h18"/></svg> 看板</button>
+    <button class="treebtn" id="btn-tree" title="工作区文件树（只读预览/下载）"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg> 文件</button>
+    <button class="gear" id="gear" title="配置中心：LLM / 工具 / 技能 / Agent"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2.5 12h3M18.5 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg> 设置</button>
   </header>
   <div id="stream">
     <div id="lanes" hidden aria-label="车道切换"></div>
@@ -38,12 +55,12 @@
   </div>
   <footer>
     <div id="queue-box" hidden>
-      <div class="qhead"><span>待发指令（Enter 排队；行内 ⏭ 立即执行 / ↑ 上移 / ✎ 编辑 / ⧉ 复制 / × 删除）</span><span id="queue-count"></span><button class="btn ghost" id="queue-toggle" type="button">隐藏</button></div>
+      <div class="qhead"><span>待发指令（Enter 排队；每行右侧依次为 立即执行 / 上移 / 编辑 / 复制 / 删除）</span><span id="queue-count"></span><button class="btn ghost" id="queue-toggle" type="button">隐藏</button></div>
       <div id="queue-list"></div>
     </div>
     <div class="atts" id="atts" hidden></div>
     <div class="composer">
-      <button id="attach" class="attach" title="附加图片或文本文件（最多 4 个，单个 ≤2MB）">📎</button>
+      <button id="attach" class="attach" title="附加图片或文本文件（最多 4 个，单个 ≤2MB）"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5 12.3 19a5 5 0 0 1-7-7l7.7-7.5a3.3 3.3 0 0 1 4.7 4.7l-7.7 7.5a1.7 1.7 0 0 1-2.4-2.4l7-6.8"/></svg></button>
       <textarea id="input" placeholder="输入消息，Enter 发送 / 排队（Shift+Enter 换行；Alt+Enter 插队；可直接粘贴图片）"></textarea>
       <!-- Q5：⏭ 插队键已移除（composer 恢复为纯「停止」）；拦截能力下放到待发队列行内，Alt+Enter 仍可插队 -->
       <button id="stop" hidden style="background: var(--card-2); color: var(--text);">停止</button>
@@ -55,15 +72,18 @@
 </div>
 
 <aside id="drawer">
-  <div class="dhead"><span>设置</span><button class="close" id="dclose" title="关闭">✕</button></div>
+  <div class="dhead"><span>设置</span><button class="close" id="dclose" title="关闭"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
   <div class="tabs">
-    <button data-tab="llm" class="on">LLM</button>
-    <button data-tab="tools">工具</button>
-    <button data-tab="skills">技能</button>
-    <button data-tab="memory" title="画像与记忆：agent 对「你是谁」「这个域怎么做事」的结论">记忆</button>
-    <button data-tab="agent">Agent</button>
-    <button data-tab="im" title="手机 IM 远程控制（钉钉 / QQ）与通用外部通道配置，同属 external_channels">通道</button>
-    <button data-tab="publish" title="内容分发：一份稿件发到小红书 / B站 / 视频号 / 公众号">分发</button>
+    <!-- L 轮 L3：7 个页签挤在 419px 里，每格 60px 只剩文字。加图标不是装饰：60px 的格子
+         里「通道」「分发」这种两字标签原本要靠底边血线才认得出是一组，图标给的是形状记忆。
+         图标沿用 .ico（16 网格 / stroke 由 CSS 给），与全站同一套 lucide 线条，不引图标字体。 -->
+    <button data-tab="llm" class="on"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/></svg><span>LLM</span></button>
+    <button data-tab="tools"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.8-3.8a6 6 0 0 1-7.9 7.9l-6.9 6.9a2.1 2.1 0 0 1-3-3l6.9-6.9a6 6 0 0 1 7.9-7.9z"/></svg><span>工具</span></button>
+    <button data-tab="skills"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/></svg><span>技能</span></button>
+    <button data-tab="memory" title="画像与记忆：agent 对「你是谁」「这个域怎么做事」的结论"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1z"/></svg><span>记忆</span></button>
+    <button data-tab="agent"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="8" width="16" height="12" rx="2"/><path d="M12 4v4"/><circle cx="9" cy="14" r="1"/><circle cx="15" cy="14" r="1"/></svg><span>Agent</span></button>
+    <button data-tab="im" title="手机 IM 远程控制（钉钉 / QQ）与通用外部通道配置，同属 external_channels"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/></svg><span>通道</span></button>
+    <button data-tab="publish" title="内容分发：一份稿件发到小红书 / B站 / 视频号 / 公众号"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4z"/></svg><span>分发</span></button>
   </div>
   <div class="body">
     <!-- F3：能力总览（设置抽屉的「目录页」）─────────────────────────────────────
@@ -100,7 +120,7 @@
     </div>
     <div id="tab-llm">
       <!-- 三区独立折叠：文本/生图/生视频各自填写、各自保存（样式与工具池分组同款 poolhead collapsible） -->
-      <div class="poolhead collapsible"><span class="chev">▾</span><span class="plabel">文本模型（对话）</span><span class="pcnt" id="llm-cnt"></span></div>
+      <div class="poolhead collapsible"><span class="chev"></span><span class="plabel">文本模型（对话）</span><span class="pcnt" id="llm-cnt"></span></div>
       <div class="poolbody" id="sec-llm">
         <div class="field"><label>provider</label>
           <select id="llm-provider">
@@ -113,7 +133,7 @@
         </div>
         <div class="field" id="llm-site-field"><label>站点（预设一键切换）</label>
           <select id="llm-site" style="flex:1"></select>
-          <a id="llm-site-key-url" class="site-link" href="#" target="_blank" rel="noopener" hidden>申请 key ↗</a>
+          <a id="llm-site-key-url" class="site-link" href="#" target="_blank" rel="noopener" hidden>申请 key <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-8 8"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></svg></a>
         </div>
         <!-- P7：模型选择器（常驻 chips + 平台分组折叠 + 搜索）。
              原生 <select id="llm-model"> 保留在 DOM 里作为唯一真值（curModelName / rgCatalogHas /
@@ -129,7 +149,7 @@
         <p class="hint" id="llm-model-sync" hidden style="margin-top:-2px"></p>
         <div class="field"><label>常用模型（点一下就切换）</label>
           <div class="chips" id="mpick-pins"></div>
-          <p class="hint" style="margin:6px 0 0">常用清单存在本机浏览器（localStorage），刷新与重启 host 都还在；在下面点 ☆ 加入、点 ✕ 移出，最多 24 个。</p>
+          <p class="hint" style="margin:6px 0 0">常用清单存在本机浏览器（localStorage），刷新与重启 host 都还在；在下面点行尾星标加入常用、点标签上的叉移出，最多 24 个。</p>
         </div>
         <div class="field"><label>全部模型（按平台分组，可折叠 / 搜索）</label>
           <input id="mpick-q" placeholder="搜索：模型名或平台，如 deepseek / trae-cn / auto">
@@ -137,7 +157,7 @@
         </div>
         <div class="field"><label>base_url</label><input id="llm-base" placeholder="https://api.deepseek.com/v1"></div>
         <div class="field"><label>api_key</label><input id="llm-key" type="password" autocomplete="off"></div>
-        <div class="row"><button class="btn" id="llm-save">保存</button><button class="btn ghost" id="llm-reveal" title="在文件管理器中定位 config.json">📂 源文件</button><span class="flash" id="llm-flash"></span></div>
+        <div class="row"><button class="btn" id="llm-save">保存</button><button class="btn ghost" id="llm-reveal" title="在文件管理器中定位 config.json"><span class="ico"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span> 源文件</button><span class="flash" id="llm-flash"></span></div>
         <!-- 上游本地网关（magpie）：base_url 为本机回环时可见——状态灯 + 一键启动 + 积分行 -->
         <div class="field" id="upstream-field" hidden>
           <label>本地网关</label>
@@ -160,7 +180,7 @@
            模型能选却调不通——用户无从判断是「模型下线」还是「组没建」。
            这里只调 Host 的 /api/routegroups*；Host 再用 Command::args 调 Magpie CLI。
            前端不拼 shell：组名/模型名里带引号或空格就会变成命令注入面。 -->
-      <div class="poolhead collapsible" id="rg-head"><span class="chev">▾</span><span class="plabel">路由组（auto 组）</span><span class="pcnt" id="rg-cnt"></span></div>
+      <div class="poolhead collapsible" id="rg-head"><span class="chev"></span><span class="plabel">路由组（auto 组）</span><span class="pcnt" id="rg-cnt"></span></div>
       <div class="poolbody" id="sec-routegroups">
         <p class="hint"><code>auto/&lt;model&gt;</code> 是网关路由组：成员是真实模型，网关按 routing 策略挑一个。组有两套 id——内部 id 是规范化的 <code>auto-&lt;slug&gt;</code>，public 尾段保留原始大小写/下划线/点号，两者不能互相反推，所以下面都显示出来；删除/恢复一律按内部 id 精确指向，避免误删内置组。</p>
         <div id="rg-list"><p class="hint">展开后读取…</p></div>
@@ -173,7 +193,7 @@
         <div class="field" id="rg-auto-field"><label>auto 目标（选填：填裸模型名 → 建成 public <code>auto/&lt;model&gt;</code>）</label><input id="rg-auto" placeholder="minimax-m3.1-flash"></div>
         <div class="row"><button class="btn" id="rg-create">新建组</button><button class="btn ghost" id="rg-cancel" hidden>取消编辑</button><button class="btn ghost" id="rg-reload">刷新</button><span class="flash" id="rg-flash"></span></div>
       </div>
-      <div class="poolhead collapsible"><span class="chev">▾</span><span class="plabel">生图模型</span><span class="pcnt" id="media-img-cnt"></span></div>
+      <div class="poolhead collapsible"><span class="chev"></span><span class="plabel">生图模型</span><span class="pcnt" id="media-img-cnt"></span></div>
       <div class="poolbody" id="sec-media-img">
         <p class="hint">media-gen 技能的生图端点（OpenAI 兼容 /v1/images/generations）。保存落盘，重启 host 生效；api_key 留空 = 不修改。不清楚怎么填？直接在对话里问（如「XX 站怎么配」），我会调研该站点文档并给出可粘贴的配置。</p>
         <div class="field"><label>base_url</label><input id="media-img-base" placeholder="https://api.siliconflow.cn/v1"></div>
@@ -181,7 +201,7 @@
         <div class="field"><label>api_key</label><input id="media-img-key" type="password" autocomplete="off"></div>
         <div class="row"><button class="btn" id="media-img-save">保存</button><span class="flash" id="media-img-flash"></span></div>
       </div>
-      <div class="poolhead collapsible"><span class="chev">▾</span><span class="plabel">生视频模型</span><span class="pcnt" id="media-vid-cnt"></span></div>
+      <div class="poolhead collapsible"><span class="chev"></span><span class="plabel">生视频模型</span><span class="pcnt" id="media-vid-cnt"></span></div>
       <div class="poolbody" id="sec-media-vid">
         <p class="hint">media-gen 技能的生视频端点（submit 提交任务 + poll 轮询取片）。保存落盘，重启 host 生效；api_key 留空 = 不修改。</p>
         <div class="field"><label>base_url</label><input id="media-vid-base" placeholder="https://vid.example.com"></div>
@@ -197,7 +217,7 @@
     <div id="tab-tools" hidden>
       <p class="hint">勾选启用工具（整体替换白名单，保存即热生效）；点击条目展开配置详情，再点收起。三池组头可整体收起/展开；「MCP 外接」各服务组内含工具勾选与 API Key 配置。</p>
       <div id="tools-list"></div>
-      <div class="row"><button class="btn" id="tools-save">保存</button><button class="btn ghost" id="tools-reveal" title="打开 plugins/tools 目录（内置工具源码）">📂 源文件</button><span class="flash" id="tools-flash"></span></div>
+      <div class="row"><button class="btn" id="tools-save">保存</button><button class="btn ghost" id="tools-reveal" title="打开 plugins/tools 目录（内置工具源码）"><span class="ico"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span> 源文件</button><span class="flash" id="tools-flash"></span></div>
       <!-- T-13：GitHub 登录态。刻意不放「一键登录」按钮：gh auth login 是阻塞式
            交互命令，host 代跑会挂到超时（实测 K502）。这里只做两件事——
            ① 显示当前是否已登录（读 gh 已有凭据，不碰 token）；
@@ -212,7 +232,7 @@
       </div>
     </div>
     <div id="tab-skills" hidden>
-      <div class="row" style="margin-bottom:12px"><button class="btn ghost" id="skill-new">＋ 新建技能</button><button class="btn ghost" id="skills-reveal" title="打开技能根目录（plugins/assets/skills）">📂 源文件</button></div>
+      <div class="row" style="margin-bottom:12px"><button class="btn ghost" id="skill-new"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg> 新建技能</button><button class="btn ghost" id="skills-reveal" title="打开技能根目录（plugins/assets/skills）"><span class="ico"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span> 源文件</button></div>
       <div id="skills-list"></div>
       <div id="skill-editor" hidden>
         <div class="field"><label>名称（= 目录名 = frontmatter name）</label><input id="skill-name" placeholder="my-skill"></div>
@@ -237,8 +257,8 @@
       </p>
       <div class="mem-bar">
         <span class="mem-stat" id="mem-stat">读取中…</span>
-        <button class="btn ghost" id="mem-refresh" title="重新读取 .rsi/profile.json">⟳ 刷新</button>
-        <button class="btn ghost" id="mem-reveal" title="在文件管理器中定位 profile.json">📂 源文件</button>
+        <button class="btn ghost" id="mem-refresh" title="重新读取 .rsi/profile.json"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9"/><path d="M20 4v5h-5"/></svg> 刷新</button>
+        <button class="btn ghost" id="mem-reveal" title="在文件管理器中定位 profile.json"><span class="ico"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span> 源文件</button>
       </div>
       <div id="mem-body"></div>
     </div>
@@ -311,7 +331,7 @@
   <div class="bw-panel">
     <div class="bw-top">
       <div class="bw-tabs" id="bw-tabs"></div>
-      <button class="bw-close" id="bw-close" title="关闭（Esc）">✕</button>
+      <button class="bw-close" id="bw-close" title="关闭（Esc）"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
     </div>
     <div class="bw-root" id="bw-root"></div>
     <div class="bw-foot2" id="board-win-foot"></div>
@@ -320,14 +340,14 @@
 
 <div class="modal-mask" id="win-modal" hidden>
   <div class="modal">
-    <div class="mhead">▣ 新建窗口（独立实例）</div>
+    <div class="mhead"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 9h18"/></svg> 新建窗口（独立实例）</div>
     <div class="field"><label>已有实例（点「打开」直接进；离线点「启动」按需恢复，会话/配置延续）</label>
       <div id="inst-list" style="display:flex; flex-direction:column; gap:6px; max-height:180px; overflow-y:auto"></div>
     </div>
     <div class="field"><label>工作区文件夹（文件工具/文件树/产物均以此为根）</label>
       <div style="display:flex; gap:8px">
         <input id="win-ws" readonly placeholder="点击「浏览文件夹…」选择，无需手填路径">
-        <button type="button" class="btn ghost" id="win-browse" style="white-space:nowrap">📂 浏览文件夹…</button>
+        <button type="button" class="btn ghost" id="win-browse" style="white-space:nowrap"><span class="ico"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span> 浏览文件夹…</button>
       </div>
     </div>
     <p class="hint">新窗口 = 独立 host 进程：独立会话/回滚/配置，端口自动分配（8711 起）；实例名自动取文件夹名（同名窗口已开着就直接复用）。首次建窗自动继承当前窗口的模型配置（api_key 免重配）。数据存于代码根 .instances/，不影响目标项目目录。子窗口按需恢复：主窗口重启后不自动拉起，在下表点「启动」即按原工作区复活（换新端口，会话保留）。</p>
@@ -342,11 +362,14 @@
      顶层 const/let（runState / $ / feed / …）重复声明直接 SyntaxError → 整个前端白屏。 -->
 <script src="/vendor/q-session.js" defer></script>
 <script src="/vendor/app-core.js" defer></script>
+<script src="/vendor/app-gloss.js" defer></script>
 <script src="/vendor/app-stream.js" defer></script>
 <script src="/vendor/app-files.js" defer></script>
 <script src="/vendor/app-settings.js" defer></script>
 <script src="/vendor/app-events.js" defer></script>
 <script src="/vendor/app-board.js" defer></script>
 <script src="/vendor/app-update.js" defer></script>
+<script src="/vendor/flow-field.js" defer></script>
+<script src="/vendor/app-wordmark.js" defer></script>
 </body>
 </html>

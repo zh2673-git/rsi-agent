@@ -39,7 +39,7 @@ function render(ev) {
       const attsHtml = (ev.attachments ?? []).map((a) =>
         a.mime && a.mime.startsWith("image/") && a.data_b64
           ? `<img class="batt-img" alt="${esc(a.name)}" src="data:${esc(a.mime)};base64,${a.data_b64}">`
-          : `<span class="batt-file">📄 ${esc(a.name)}</span>`
+          : `<span class="batt-file">${ICO.file} ${esc(a.name)}</span>`
       ).join("");
       const uel = el(`<div class="ev user"><button class="rb-btn" title="删除该问题及其后的对话，回到提问前">⤺ 回滚</button><div class="bubble">${attsHtml ? `<div class="batts">${attsHtml}</div>` : ""}<div class="txt">${esc(ev.text)}</div></div></div>`);
       // X1：普通回滚也把本轮来源传进去——预填需要原文，索引只能定位不能恢复文字。
@@ -74,7 +74,7 @@ function render(ev) {
       break;
     case "tool_call": {
       ensureProcessBox(); // 工具卡与思考段同框（过程链）
-      const card = el(`<details class="tool" open><summary><span class="statedot"></span><span class="name">⚙ ${esc(ev.name)}</span><span class="round">round ${esc(ev.round)}</span><span class="ms"></span><span class="chev">›</span></summary><div class="body"><div class="sec"><div class="lbl">参数</div><pre class="result-pre">${esc(JSON.stringify(ev.args ?? {}, null, 2))}</pre></div>${renderFileDiff(ev)}<div class="sec result-sec" style="display:none"><div class="lbl">结果</div><div class="result-pre result-body"></div></div></div></details>`);
+      const card = el(`<details class="tool" open><summary><span class="statedot"></span><span class="name">${ICO.settings} ${esc(ev.name)}</span><span class="round">round ${esc(ev.round)}</span><span class="ms"></span><span class="chev">›</span></summary><div class="body"><div class="sec"><div class="lbl">参数</div><pre class="result-pre">${esc(JSON.stringify(ev.args ?? {}, null, 2))}</pre></div>${renderFileDiff(ev)}<div class="sec result-sec" style="display:none"><div class="lbl">结果</div><div class="result-pre result-body"></div></div></div></details>`);
       tagFileCard(card, ev); // V2：文件工具卡打定位标记（抽屉点击回跳）
       processBody.appendChild(card);
       pending.set(`${ev.round}|${ev.name}`, card);
@@ -85,7 +85,7 @@ function render(ev) {
       let card = pending.get(key);
       if (!card) {
         ensureProcessBox();
-        card = el(`<details class="tool"><summary><span class="statedot"></span><span class="name">⚙ ${esc(ev.name)}</span><span class="round">round ${ev.round}</span><span class="ms"></span><span class="chev">›</span></summary><div class="body"><div class="sec result-sec"><div class="lbl">结果</div><div class="result-pre result-body"></div></div></div></details>`);
+        card = el(`<details class="tool"><summary><span class="statedot"></span><span class="name">${ICO.settings} ${esc(ev.name)}</span><span class="round">round ${ev.round}</span><span class="ms"></span><span class="chev">›</span></summary><div class="body"><div class="sec result-sec"><div class="lbl">结果</div><div class="result-pre result-body"></div></div></div></details>`);
         processBody.appendChild(card);
       }
       card.classList.add("done", ev.ok ? "ok" : "fail");
@@ -112,7 +112,7 @@ function render(ev) {
       ensureProcessBox();
       const loaded = ev.tools_loaded ?? [];
       const pend = ev.tools_pending ?? [];
-      const card = el(`<details class="tool skill-installed" open><summary><span class="statedot"></span><span class="name">🧩 技能 ${esc(ev.skill)} 已就绪</span><span class="round">${pend.length ? `工具 ${pend.length} 件待启用` : "已注册"}</span><span class="chev">›</span></summary><div class="body"><div class="sec"><div class="lbl">配套工具（装载 ≠ 启用）</div><div class="si-tools"></div><div class="si-actions"></div></div></div></details>`);
+      const card = el(`<details class="tool skill-installed" open><summary><span class="statedot"></span><span class="name">${ICO.puzzle} 技能 ${esc(ev.skill)} 已就绪</span><span class="round">${pend.length ? `工具 ${pend.length} 件待启用` : "已注册"}</span><span class="chev">›</span></summary><div class="body"><div class="sec"><div class="lbl">配套工具（装载 ≠ 启用）</div><div class="si-tools"></div><div class="si-actions"></div></div></div></details>`);
       const toolsBox = card.querySelector(".si-tools");
       if (!(loaded.length || pend.length)) {
         toolsBox.innerHTML = '<span class="si-note">无配套工具（仅注册，技能正文下轮对话可见）</span>';
@@ -148,7 +148,7 @@ function render(ev) {
     case "error": {
       const em = ev.message;
       const emsg = typeof em === "string" ? em : (em && em.message) ? em.message : (em ? JSON.stringify(em) : "");
-      feed.appendChild(el(`<div class="ev error"><div class="banner">✗ [${esc(ev.where ?? "?")}] ${esc(emsg)}</div></div>`));
+      feed.appendChild(el(`<div class="ev error"><div class="banner">${ICO.x} [${esc(ev.where ?? "?")}] ${esc(emsg)}</div></div>`));
       setStatus("出错");
       break;
     }
@@ -231,7 +231,7 @@ api("GET", "/api/config").then((v) => showInstBadge(v.config?.instance_name ?? "
 // W17：header 显示当前工作区文件夹名（主窗口启动即绑定工作区，选新文件夹只在「新窗口」时发生）
 api("GET", "/api/tree?limit=1").then((t) => {
   const name = String(t.root || "").replace(/\\\\\?\\/, "").replace(/[\\/]+$/, "").split(/[\\/]/).pop();
-  if (name) { const el = $("ws-tag"); el.textContent = "· 📁 " + name; el.hidden = false; }
+  if (name) { const el = $("ws-tag"); el.innerHTML = "· " + ICO.folder + " " + esc(name); el.hidden = false; }
 }).catch(() => {});
 
 // ── R3 附件：待发托盘（FileReader → base64；与 host 校验口径一致：≤4 个、单个 ≤2MB）──

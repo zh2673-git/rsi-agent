@@ -49,7 +49,7 @@ async function renderGitAuth() {
   // 三种状态各自说清「下一步做什么」，不留悬空
   if (v.status === "logged_in") {
     box.innerHTML =
-      `<span style="color:var(--ok)">✓ 已登录</span>　账号 <b>${esc(v.login || "?")}</b>` +
+      `<span style="color:var(--ok)">${ICO.check} 已登录</span>　账号 <b>${esc(v.login || "?")}</b>` +
       `<br>凭据来源：${esc(v.token_source || "?")}　协议：${esc(v.git_protocol || "?")}` +
       (v.scopes ? `<br>权限：<span style="font-family:ui-monospace,monospace">${esc(v.scopes)}</span>` : "");
   } else if (v.status === "logged_out") {
@@ -168,7 +168,7 @@ async function loadConfig() {
 // ── W17 多窗口多实例：徽章 + 「新窗口」modal（免填实例名：自动取工作区文件夹名）──
 function showInstBadge(name) {
   const b = $("inst-badge");
-  if (name) { b.textContent = "▣ " + name; b.hidden = false; }
+  if (name) { b.innerHTML = ICO.window + " " + esc(name); b.hidden = false; }
 }
 $("btn-newwin").onclick = () => {
   $("win-modal").hidden = false;
@@ -200,8 +200,8 @@ async function renderInstList() {
     const row = document.createElement("div");
     row.style.cssText = "display:flex; align-items:center; gap:8px; padding:6px 10px; border:1px solid var(--border,#ddd); border-radius:8px";
     const badge = it.online
-      ? '<span style="color:#2e7d32; font-weight:600">● 在线</span>'
-      : (it.stopped ? '<span style="color:#9e9e9e">○ 已手动停止</span>' : '<span style="color:#b26a45">○ 离线</span>');
+      ? `<span style="color:var(--ok)">${ICO.dotOn} 在线</span>`
+      : `<span style="color:${it.stopped ? "var(--faint)" : "var(--warn)"}">${ICO.dot} ${it.stopped ? "已手动停止" : "离线"}</span>`;
     row.innerHTML =
       '<div style="flex:1; min-width:0"><div style="font-weight:600">' + esc(it.name) + "</div>" +
       '<div class="hint" style="margin:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap">' + esc(it.workspace || "") + "</div></div>" + badge;
@@ -424,7 +424,7 @@ function mpickPaintPins() {
   const pins = mpickPins();
   const cur = curModelName();
   if (!pins.length) {
-    box.innerHTML = `<span class="hint" style="margin:0">还没有常用模型——在下面「全部模型」里点 ☆ 加入（存在本机浏览器）</span>`;
+    box.innerHTML = `<span class="hint" style="margin:0">还没有常用模型——在下面「全部模型」里点星标加入（存在本机浏览器）</span>`;
     return;
   }
   box.innerHTML = pins.map((n) => {
@@ -432,7 +432,7 @@ function mpickPaintPins() {
     const title = (mpickState.meta.get(n) || {}).display_name || n;
     return `<span class="chip${n === cur ? " on" : ""}${miss ? " miss" : ""}" data-pin-pick="${escAttr(n)}"`
       + ` title="${escAttr(title + (miss ? "（该模型已不在当前目录）" : ""))}">${esc(n)}`
-      + `<button type="button" class="chip-x" data-unpin="${escAttr(n)}" title="移出常用">✕</button></span>`;
+      + `<button type="button" class="chip-x" data-unpin="${escAttr(n)}" title="移出常用">${ICO.x}</button></span>`;
   }).join("");
 }
 function mpickPaintGroups() {
@@ -471,7 +471,7 @@ function mpickPaintGroups() {
     const isOpen = q ? true
       : (p in open ? !!open[p] : (keys.length <= 4 || p === MPICK_ROUTE_GROUP || names.indexOf(cur) >= 0));
     parts.push(`<div class="mpick-group${isOpen ? "" : " shut"}" data-grp="${escAttr(p)}">`
-      + `<div class="mpick-gh"><span class="chev">${isOpen ? "▾" : "▸"}</span>`
+      + `<div class="mpick-gh"><span class="chev"></span>`
       + `<span class="mpick-gn">${esc(p)}</span><span class="mpick-gc">${names.length}</span></div>`
       + `<div class="mpick-gb"${isOpen ? "" : " hidden"}>`
       + names.map((n) => {
@@ -483,7 +483,7 @@ function mpickPaintGroups() {
             + (m.display_name && m.display_name !== n ? `<span class="mpick-dn">${esc(m.display_name)}</span>` : "")
             + (extra ? `<span class="mpick-tag">${esc(extra)}</span>` : "")
             + `<button type="button" class="mpick-star${pinned ? " on" : ""}" data-pin="${escAttr(n)}"`
-            + ` title="${pinned ? "移出常用" : "加入常用"}">${pinned ? "★" : "☆"}</button></div>`;
+            + ` title="${pinned ? "移出常用" : "加入常用"}">${pinned ? ICO.starOn : ICO.star}</button></div>`;
         }).join("")
       + `</div></div>`);
   }
@@ -551,7 +551,7 @@ function mpickHighlight() {
       body.hidden = !nowOpen;
       mpickOpenState()[g.dataset.grp] = nowOpen;
       mpickSave(MPICK_OPEN_KEY, mpickOpenState());
-      gh.querySelector(".chev").textContent = nowOpen ? "▾" : "▸";
+      gh.querySelector(".chev").textContent = "";
       g.classList.toggle("shut", !nowOpen);
       return;
     }
@@ -575,7 +575,7 @@ async function fetchModels(silent) {
       // 当前模型不在新目录里时同样保留为自定义值——否则「拉取模型」会顺手把用户选的模型
       // 换成第一个，用户再点保存就悄悄换掉了模型。
       applyModelCatalog(v.models, v.models_meta, curModelName());
-      if (!silent) flash("llm-flash", true, `已拉取 ${v.models.length} 个模型：在下方「全部模型」里挑，或点 ☆ 加进「常用模型」`);
+      if (!silent) flash("llm-flash", true, `已拉取 ${v.models.length} 个模型：在下方「全部模型」里挑，或点星标加进「常用模型」`);
     } else if (!silent) {
       flash("llm-flash", false, "未返回模型列表：" + (v?.error?.message || "空"));
     }
@@ -939,7 +939,7 @@ document.querySelectorAll("#tab-llm .poolhead.collapsible").forEach((head) => {
   const body = head.nextElementSibling;
   head.onclick = () => {
     body.hidden = !body.hidden;
-    head.querySelector(".chev").textContent = body.hidden ? "▸" : "▾";
+    head.querySelector(".chev").textContent = "";
     head.classList.toggle("closed", body.hidden);
   };
 });
@@ -1022,7 +1022,7 @@ function rgRender() {
         g.visible ? "" : `<span class="badge">已移除</span>`,
       ].join(" ");
       const members = (g.members || [])
-        .map((m) => `<span class="rg-mem" title="${escAttr(m.provider || "")}">${esc(m.id)}${m.selected ? " ✓" : ""}</span>`)
+        .map((m) => `<span class="rg-mem" title="${escAttr(m.provider || "")}">${esc(m.id)}${m.selected ? ICO.check : ""}</span>`)
         .join(" ");
       const acts = [];
       if (g.visible) {
@@ -1265,11 +1265,11 @@ function renderTools() {
     if (!items.length && !(pool === "mcp" && (cfgMcp.servers ?? []).length)) continue; // MCP 池：声明了 server（即使装载失败 0 工具）也要可见
     const meta = POOL_META[pool];
     // 池级折叠：poolhead 本身可点击收起/展开整池（默认展开）
-    const phead = el(`<div class="poolhead collapsible"><span class="chev">▾</span><span class="plabel">${meta.label}</span><span class="pcnt">${items.length}</span></div>`);
+    const phead = el(`<div class="poolhead collapsible"><span class="chev"></span><span class="plabel">${meta.label}</span><span class="pcnt">${items.length}</span></div>`);
     const pbody = el(`<div class="poolbody"></div>`);
     phead.onclick = () => {
       pbody.hidden = !pbody.hidden;
-      phead.querySelector(".chev").textContent = pbody.hidden ? "▸" : "▾";
+      phead.querySelector(".chev").textContent = "";
       phead.classList.toggle("closed", pbody.hidden);
     };
     box.appendChild(phead);
@@ -1302,7 +1302,7 @@ function renderTools() {
       const stHtml = pool === "mcp" && st
         ? `<span class="mcp-status st-${esc(st.status)}" ${st.status === "failed" && st.error ? `title="${esc(st.error)}"` : ""}>${esc(st.status)}</span>`
         : "";
-      const head = el(`<div class="tghead"><input type="checkbox" title="全启/全停该组工具"><span class="tname">${esc(src)}</span><span class="pcnt">${list.length}</span>${stHtml}<span class="chev">▸</span></div>`);
+      const head = el(`<div class="tghead"><input type="checkbox" title="全启/全停该组工具"><span class="tname">${esc(src)}</span><span class="pcnt">${list.length}</span>${stHtml}<span class="chev"></span></div>`);
       const body = el(`<div class="tgbody" hidden></div>`);
       for (const t of list) appendToolRow(body, t, pool === "skill" ? "" : `<span class="badge b-skill" title="MCP server：${esc(src)}">mcp</span>`);
       if (pool === "mcp" && !list.length) body.appendChild(el(`<div class="empty">0 工具装载——${esc(st?.error || st?.status || "未连接")}；下方填好 Key 保存后重启 host 重试</div>`));
@@ -1351,7 +1351,7 @@ function renderTools() {
         e.stopPropagation(); // 组头点击不冒泡到池级折叠
         if (e.target.tagName === "INPUT") return;
         body.hidden = !body.hidden;
-        head.querySelector(".chev").textContent = body.hidden ? "▸" : "▾";
+        head.querySelector(".chev").textContent = "";
         head.classList.toggle("open", !body.hidden);
       };
       syncHead();
@@ -1362,7 +1362,7 @@ function renderTools() {
 }
 function appendToolRow(box, t, src) {
   const params = paramSummary(t.parameters);
-  const row = el(`<div class="toolitem"><input type="checkbox" ${t.enabled ? "checked" : ""}><span class="name">${esc(t.name)}</span>${src}<span class="chev">▸</span></div>`);
+  const row = el(`<div class="toolitem"><input type="checkbox" ${t.enabled ? "checked" : ""}><span class="name">${esc(t.name)}</span>${src}<span class="chev"></span></div>`);
   const detail = (t.description || params)
     ? el(`<div class="tooldetail" hidden><div class="tdesc">${esc(t.description ?? "")}</div>${params ? `<pre class="tparams">${esc(params)}</pre>` : ""}</div>`)
     : null;
@@ -1371,7 +1371,7 @@ function appendToolRow(box, t, src) {
     if (!detail) return;
     const open = detail.hidden;
     detail.hidden = !open;
-    row.querySelector(".chev").textContent = open ? "▾" : "▸";
+    row.querySelector(".chev").textContent = "";
     row.classList.toggle("open", open);
   };
   box.appendChild(row);
@@ -1427,7 +1427,7 @@ function renderSkills() {
     // 来源徽章：origin=preset 出厂（删除保护）/ 缺省 user 用户；老数据缺 origin 按 user 显示
     const isUser = s.origin !== "preset";
     const badge = `<span class="badge ${isUser ? "b-user" : "b-preset"}" title="${isUser ? "用户技能（可删除）" : "出厂技能（删除保护）"}">${isUser ? "用户" : "内置"}</span>`;
-    const item = el(`<div class="skillitem"><span class="name">${esc(s.name)}</span>${badge}<span class="desc">${esc(s.description ?? "")}</span><span class="rev" title="在文件管理器中打开技能目录">📂</span></div>`);
+    const item = el(`<div class="skillitem"><span class="name">${esc(s.name)}</span>${badge}<span class="desc">${esc(s.description ?? "")}</span><span class="rev" title="在文件管理器中打开技能目录">${ICO.folder}</span></div>`);
     item.onclick = () => openSkill(s.name);
     item.querySelector(".rev").onclick = (e) => { e.stopPropagation(); reveal("skill", s.name, "skill-flash"); };
     box.appendChild(item);
@@ -1505,7 +1505,7 @@ function renderMemory() {
   const secs = p.sections ?? [], notes = p.notes ?? [], doms = p.domains ?? {};
 
   if (p.corrupt) {
-    box.appendChild(el(`<div class="mem-warn">profile.json 解析失败——已按空画像展示，<b>原文件未改动</b>。请点「📂 源文件」人工核对。</div>`));
+    box.appendChild(el(`<div class="mem-warn">profile.json 解析失败——已按空画像展示，<b>原文件未改动</b>。请点「源文件」人工核对。</div>`));
   }
   const empty = !secs.length && !notes.length && !Object.keys(doms).length;
   if (!p.exists || (empty && !p.corrupt)) {
@@ -1533,7 +1533,7 @@ function renderMemory() {
       head.innerHTML = `<span class="mem-dname">${esc(name)}</span>` +
         (cur ? `<span class="mem-cur">当前</span>` : "") +
         `<span class="mem-dcnt">${(d.sections ?? []).length} 章节 · ${(d.notes ?? []).length} 观察</span>` +
-        `<button class="mem-del" title="删除整个域（只删这个域，不动全局）">🗑</button>`;
+        `<button class="mem-del" title="删除整个域（只删这个域，不动全局）">${ICO.trash}</button>`;
       head.querySelector(".mem-del").onclick = () => memDelete("domain-rm", name, "", `域「${name}」`);
       box.appendChild(head);
       const body = el(`<div class="mem-g domain"></div>`);
@@ -1573,7 +1573,7 @@ function memSection(s, domain) {
     `<div class="mem-sh"><span class="mem-kind k-${esc(s.kind ?? "")}">${esc(kind)}</span>` +
     `<span class="mem-sid">${esc(s.id ?? "")}</span>` +
     `<span class="mem-stitle">${esc(s.title ?? "")}</span>` +
-    `<button class="mem-del" title="删除这个章节（删了就真不记得了）">🗑</button></div>` +
+    `<button class="mem-del" title="删除这个章节（删了就真不记得了）">${ICO.trash}</button></div>` +
     `<div class="mem-sbody">${esc(s.body ?? "")}</div>`;
   row.querySelector(".mem-del").onclick = () => memDelete("section-rm", s.id, domain, `章节「${s.title || s.id}」`);
   return row;
@@ -1587,7 +1587,7 @@ function memNote(n, domain) {
     `<span class="mem-ntext">${esc(n.text ?? "")}</span>` +
     (tags ? `<span class="mem-ntags">${tags}</span>` : "") +
     `<span class="mem-nid">${esc(n.id ?? "")}</span>` +
-    `<button class="mem-del" title="删掉这条观察">🗑</button>`;
+    `<button class="mem-del" title="删掉这条观察">${ICO.trash}</button>`;
   row.querySelector(".mem-del").onclick = () => memDelete("note-rm", n.id, domain, "这条观察");
   return row;
 }

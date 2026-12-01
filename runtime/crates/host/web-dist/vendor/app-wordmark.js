@@ -1,0 +1,953 @@
+/* app-wordmark.js - 背景水印 V2（G4b，2026-12-01）
+   【WORDMARK-V2】
+
+   V1 的做法是「正中一个大字 + 一层整词探照光 + 小簇整体推开」，用户三条反馈全在
+   这三处，所以 V2 是重写而不是调参：
+
+   1. 大字去两侧。位置与字号都由**实测**决定，不写 vw 猜值：
+      正文栏 rect（#feed）→ 左右空白栏宽 → 反解字号（先量 100px 整句宽度）。
+      空白栏 < 96px 就不画大字，宁缺勿压正文。
+   2. 放大镜雪花 = **逐字母**推开。每个字母有自己的基准中心、自己的抖动方向、
+      自己的自转方向：位移按 (1-d/R)^2 衰减，越近推得越远，同时放大 1.30 倍、
+      淡出到 .5 —— 放大是「镜片」，淡出+抖动是「雪花涣散」。整词而不是整块，
+      所以没有「整体被选中/被照亮」的观感。
+   3. 颜色交给 style.css 的 --wm-ink / --wm-ink-soft（暖陶土），本文件只按索引
+      给字母写一条 alpha 斜坡，让整句有「从浓到淡」的呼吸，不是一块平色。
+
+   性能纪律（照抄 app-gloss.js 的教训，别拆）：
+     · pointermove 里不读布局、不写样式 —— 坐标先存，rAF 里一帧算一次；
+     · 基准中心只在 layout() 里量一次（固定层不随页面滚动移动），事件回调里零
+       getBoundingClientRect；
+     · 只写 transform / opacity；离开热区的元素只在「上一帧还在」时才复位一次，
+       不做每帧无脑覆写（40 个元素 × 60fps 的无谓写盘会让合成层抖动）。
+
+   prefers-reduced-motion：不挂任何监听（水印静态存在，样式侧另有整套归零）。 */
+(function () {
+  "use strict";
+  var reduced = window.matchMedia &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  var wm = document.getElementById("wordmark");
+  if (!wm) return;
+
+  var BIG_TEXT = "rsi-agent";
+  var LET_CHARS = "rsiagent";
+  /* G4f：26 → 34。散点现在会回到各自的小字母周围（见 rollScatter），每枚字
+     摊到的尘少一点，字才不被糊掉；同时「散着」这一相的场上也更像一片字。 */
+  var N_LET = 34;                 /* 单字母个数：左右各半 */
+  var BIG_R = 190, BIG_PUSH = 30, BIG_SPIN = 13;
+  var LET_R = 118, LET_PUSH = 26, LET_SPIN = 16;
+  var GUTTER_MIN = 96;            /* 空白栏窄于此值 → 不画大字 */
+  var LET_MIN = 56;               /* 空白栏窄于此值 → 不撒单字母 */
+
+  var BIGS = [], LETS = [], ITEMS = [], LENS = null;
+  var LR = { left: 0, top: 0 };
+  var mx = -99999, my = -99999, queued = false;
+
+  function clamp(v, a, b) { return v < a ? a : (v > b ? b : v); }
+  function mk(tag, cls, txt) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (txt != null) e.textContent = txt;
+    return e;
+  }
+
+  function colRect() {
+    var el = document.getElementById("feed") || document.querySelector(".wrap");
+    if (!el) return null;
+    var r = el.getBoundingClientRect();
+    return r.width >= 240 ? r : null;
+  }
+  /* 左沿边界：侧栏可见时用它右沿；折叠/抽屉态（占屏过半）视为 0 */
+  function sideRight() {
+    var sb = document.getElementById("sidebar");
+    if (!sb) return 0;
+    var r = sb.getBoundingClientRect();
+    if (r.width < 40 || r.right > window.innerWidth * 0.55) return 0;
+    return r.right;
+  }
+
+  /* ── 建 DOM（一次） ─────────────────────────────────────────────────── */
+  function build() {
+    var i, k, el, sp, it;
+    for (i = 0; i < 2; i++) {
+      el = mk("div", "wm-big");
+      el.setAttribute("data-side", i ? "r" : "l");
+      for (k = 0; k < BIG_TEXT.length; k++) {
+        sp = mk("span", "");
+        /* G4c：字符放进内层 i —— 外层 span 归指针逻辑（写 transform），内层 i 跑
+           缓慢漂移的 keyframes。两层分开是硬约束：CSS 动画的优先级高于行内 style，
+           动画若挂在外层，「放大镜推开」会在大字上整体失效（小字母一直是这么分层的）。 */
+        var bn = mk("i", "", BIG_TEXT.charAt(k));
+        sp.appendChild(bn);
+        /* alpha 斜坡：.175 → .099，整句有方向感，不是一块平色。
+           G4b2 已用 !important 把这段压平（配色统一）；这里保留原写法，让
+           「压平 / 放开」只由 CSS 一处决定，不在 JS 里埋第二条真相。 */
+        sp.style.color = "rgba(176, 92, 58, " + (0.175 - k * 0.0095).toFixed(3) + ")";
+        /* 每个字母都有自己的周期 / 相位 / 起点高度 / 字距让位 / 歪斜，全部随机且
+           互不同步 —— 这是「rsi-agent 不要一板一眼」的落点：静态就有 ±1.7px 的
+           高低差、±1px 的字距差、±1.2° 的歪斜，不再是一排等距等高的模具字。
+           量级刻意压小（见 style.css G4c 块），只在近距离看得出「不齐」。 */
+        bn.style.setProperty("--bdur", (21 + Math.random() * 13).toFixed(1) + "s");
+        bn.style.setProperty("--bdly", (-(Math.random() * 21)).toFixed(1) + "s");
+        bn.style.setProperty("--bly", (Math.random() * 0.06 - 0.03).toFixed(4) + "em");
+        bn.style.setProperty("--bdy", (0.010 + Math.random() * 0.018).toFixed(4) + "em");
+        bn.style.setProperty("--brot", (Math.random() * 2.4 - 1.2).toFixed(2) + "deg");
+        bn.style.setProperty("--bdr", (Math.random() * 0.6 - 0.3).toFixed(2) + "deg");
+        bn.style.marginLeft = (Math.random() * 0.036 - 0.018).toFixed(3) + "em";
+        el.appendChild(sp);
+        it = { el: sp, r: BIG_R, push: BIG_PUSH, spin: BIG_SPIN,
+               let: false, big: el,
+               jit: Math.random() * 1.5 - 0.75,
+               dir: Math.random() < 0.5 ? -1 : 1, baseOp: "", on: false };
+        sp.__wm = it;
+        ITEMS.push(it);
+      }
+      /* G4d 粒子层：大字由一堆小字母错落堆出来。挂在 .wm-big 内部，所以跟着父层的
+         缓漂一起走，不用第二条动画；absolute 定位不参与 inline 排版，layout() 里
+         「量 100px 句宽再反解字号」完全不受影响。 */
+      el.appendChild(mk("canvas", "wm-dots"));
+      wm.appendChild(el);
+      BIGS.push(el);
+    }
+    /* 【G4f】单字母不再是一层「一直在」的装饰 —— 它们是**散开态的具形**：
+       大字散掉之后屏幕上那些小字就是它们，聚拢时就是它们被吸走。
+       所以必须挂进 .wm-big 内部：①跟着大字一起漂、一起换带，散点的聚簇中心与字母的
+       版面位置同源，不用第二条补偿 transform；②大字被 display:none 掉时它们一起消失。
+       元素用 <b> 而不是 <span>：`#wordmark .wm-big > span` 是底字那一排的规则
+       （渐变裁切 + text-fill-color: transparent），小字母吃进去就看不见了。 */
+    for (i = 0; i < N_LET; i++) {
+      var bpar = BIGS[i % 2];
+      el = mk("b", "wm-let");
+      el.appendChild(mk("i", "", LET_CHARS.charAt(i % LET_CHARS.length)));
+      bpar.appendChild(el);
+      if (!bpar.__lets) bpar.__lets = [];
+      bpar.__lets.push(el);
+      LETS.push(el);
+      it = { el: el, r: LET_R, push: LET_PUSH, spin: LET_SPIN,
+             let: true, big: null, bpar: bpar,
+             jit: Math.random() * 1.5 - 0.75,
+             dir: Math.random() < 0.5 ? -1 : 1, baseOp: "", on: false, hid: false };
+      el.__wm = it;
+      ITEMS.push(it);
+    }
+    LENS = mk("div", "wm-lens");
+    wm.appendChild(LENS);
+  }
+
+  /* ── 大字粒子化：字形 → 点阵 → 一堆小字母 ─────────────────────────────────
+     【G4e】从「一次画死的静态位图」改成「活着的一堆粒子」：采样部分沿用 G4d（真实
+     排版做掩膜），每个点额外记住**自己属于哪个字形**（按 span 中心 x 就近归属）、
+     自己的字号桶 / 字符 / 初相 / 散点 —— 于是「第 3 个字母先聚、第 1 个字母后聚」
+     成立，「散掉再来一次」也成立。
+
+     为什么仍是 canvas 而不是 DOM：两枚共 14 个字形按 ~7px 采样是 400~500 个点，每个
+     点一个 <span> 就是 500 个参与样式计算与动画的对象。这里预先按 4 个字号桶把 7 个
+     字符各烤一张小图（共 28 张），每帧只是一次 setTransform + 一次 drawImage —— 热
+     路径上没有 font 字符串解析（那是 canvas 里最贵的一步）。
+
+     采样：逐 span 取 rect（此刻 transform 全是 none），按 rect 把该字符 fillText 到
+     同尺寸离屏画布，再读 alpha 取点。字距让位、基线错落、负 letter-spacing 自动对上，
+     不用自己算字体度量。基线用 fontBoundingBoxAscent 反推。
+
+     纵向 alpha 斜坡改成以**字形包围盒**为基准：G4e 把画布外扩到 ±0.88em / ±1.05em
+     给散点留地方，若还拿画布高度当基准，字本身只占中间一半，两端就再也化不出去了
+     —— 那正是「没构成的地方渐变进纸色」这条反馈的唯一落点。
+
+     返回 state 给 cycleAttach()；reduce 下只画一张静态帧并返回 null（那里不要动画）。 */
+  function paintDots(big, cv, F) {
+    if (!F) return null;
+    var cs = getComputedStyle(big);
+    var dpr = Math.min(window.devicePixelRatio || 1, 2);
+    var cr = cv.getBoundingClientRect();
+    var bw = Math.max(1, Math.round(cr.width));
+    var bh = Math.max(1, Math.round(cr.height));
+    cv.width = Math.round(bw * dpr);
+    cv.height = Math.round(bh * dpr);
+    var ctx = cv.getContext("2d");
+    if (!ctx) return null;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, bw, bh);
+
+    var mask = document.createElement("canvas");
+    mask.width = cv.width;
+    mask.height = cv.height;
+    var mc = mask.getContext("2d");
+    if (!mc) return null;
+    mc.setTransform(dpr, 0, 0, dpr, 0, 0);
+    mc.fillStyle = "#000";
+    mc.textBaseline = "alphabetic";
+    var ff = cs.fontWeight + " " + cs.fontSize + " " + cs.fontFamily;
+    mc.font = ff;
+    var m = mc.measureText("Hx");
+    var asc = m.fontBoundingBoxAscent, dsc = m.fontBoundingBoxDescent;
+    var base;
+    if (asc > 0 && dsc >= 0) base = (F - asc - dsc) / 2 + asc;
+    else base = F * 0.78;
+    var spans = big.querySelectorAll("span"), i, r;
+    var cxs = [], by0 = 1e9, by1 = -1e9;
+    for (i = 0; i < spans.length; i++) {
+      r = spans[i].getBoundingClientRect();
+      mc.fillText(spans[i].textContent.charAt(0), r.left - cr.left, r.top - cr.top + base);
+      cxs.push(r.left - cr.left + r.width * 0.5);
+      if (r.top - cr.top < by0) by0 = r.top - cr.top;
+      if (r.bottom - cr.top > by1) by1 = r.bottom - cr.top;
+    }
+    if (!(by1 > by0)) { by0 = 0; by1 = bh; }
+
+    /* 取点：网格 stride 跟着字号走，字号小点阵才不至于糊成一片 */
+    var img = mc.getImageData(0, 0, cv.width, cv.height).data;
+    var stride = Math.max(3.4, F * 0.072);
+    var step = Math.max(2, Math.round(stride * dpr));
+    var x, y, a3, pts = [], wpx = cv.width;
+    for (y = 0; y < cv.height; y += step) {
+      for (x = 0; x < wpx; x += step) {
+        a3 = (y * wpx + x) * 4 + 3;
+        if (img[a3] > 128 && Math.random() > 0.12) pts.push(x / dpr, y / dpr);
+      }
+    }
+    if (!pts.length) return null;
+
+    var ink = (getComputedStyle(document.documentElement)
+      .getPropertyValue("--wm-dot-ink") || "38,37,30").trim() || "38,37,30";
+    var q, tx, ty, tt, al, bi, bd, d2;
+    var dots = [];
+    for (i = 0; i < pts.length; i += 2) {
+      tx = pts[i] + (Math.random() - 0.5) * stride * 0.8;
+      ty = pts[i + 1] + (Math.random() - 0.5) * stride * 0.8;
+      tt = clamp((ty - by0) / (by1 - by0), 0, 1);
+      /* 两端淡中间实：字形上下沿化进纸色。系数与 G4d 同量级（.13~.32），
+         只是基准从「画布高」换成「字形高」。 */
+      /* G4e-4：0.24/0.86 → 0.26/1.05。G4d 的斜坡拿画布高当基准（字只占中间三成，
+         sin 均值 ≈0.95），换成以字形包围盒为基准后均值只有 2/π≈0.64 —— 梯度形状是
+         用户要的，但总墨不该跟着掉三成，这里把幅度补回来（均值 0.93，约 +18%）。 */
+      al = (0.13 + Math.random() * 0.19) * (0.26 + 1.05 * Math.sin(Math.PI * tt));
+      bi = 0; bd = 1e9;
+      for (q = 0; q < cxs.length; q++) {
+        d2 = Math.abs(cxs[q] - pts[i]);
+        if (d2 < bd) { bd = d2; bi = q; }
+      }
+      dots.push({
+        tx: tx, ty: ty, gi: bi, al: al,
+        b: (Math.random() * 4) | 0,
+        ci: (Math.random() * 7) | 0,
+        rotT: (Math.random() - 0.5) * 0.8,
+        rotS: 0,
+        ph: Math.random() * 6.283,
+        dp: Math.random() * 450,
+        sx: tx, sy: ty, x: tx, y: ty, a: al, rot: 0
+      });
+    }
+
+    var st = {
+      big: big, cv: cv, ctx: ctx, dpr: dpr, w: bw, h: bh, F: F,
+      ink: ink, fam: cs.fontFamily, dots: dots, spans: spans,
+      sprites: null, rank: [], rdp: [], rev: [], phase: "", fixed: null,
+      bb: null
+    };
+    st.sprites = makeSprites(F, dpr, ink, cs.fontFamily);
+    if (reduced) { blitStatic(st); return null; }
+    return st;
+  }
+
+  /* 4 个字号桶 × 7 个字符 = 28 张小图。桶的意义：每帧只换 globalAlpha 与矩阵，
+     不再逐粒子解析 font 字符串。 */
+  function makeSprites(F, dpr, ink, fam) {
+    var CH = "rsiagent", base = Math.min(7, Math.max(3.2, F * 0.095));
+    var out = [], b, c, sz, w, h, cn, g;
+    for (b = 0; b < 4; b++) {
+      sz = base * (0.74 + b * 0.21) * dpr;
+      for (c = 0; c < 7; c++) {
+        w = Math.ceil(sz * 1.15 + 6 * dpr);
+        h = Math.ceil(sz * 1.45 + 6 * dpr);
+        cn = document.createElement("canvas");
+        cn.width = w; cn.height = h;
+        g = cn.getContext("2d");
+        if (!g) { out.push(null); continue; }
+        g.font = "650 " + sz.toFixed(1) + "px " + fam;
+        g.textAlign = "center";
+        g.textBaseline = "middle";
+        g.fillStyle = "rgba(" + ink + ",1)";
+        g.fillText(CH.charAt(c), w / 2, h / 2);
+        out.push({ cv: cn, w: w, h: h });
+      }
+    }
+    return out;
+  }
+
+  function blitStatic(st) {
+    for (var i = 0; i < st.dots.length; i++) {
+      var p = st.dots[i];
+      p.x = p.tx; p.y = p.ty; p.a = p.al; p.rot = p.rotT;
+    }
+    blit(st);
+  }
+
+  /* 画一帧。只擦「上一帧与这一帧的并集包围盒」而不是整块画布 —— 聚合成完整字形时
+     粒子的实际占位只有画布的 1/3，整块擦（994×590 设备像素 ×2 枚 ×55fps）是这里
+     唯一可能变成瓶颈的地方。 */
+  function blit(st) {
+    var ctx = st.ctx, dpr = st.dpr, i, p, sp, co, si;
+    var x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+    for (i = 0; i < st.dots.length; i++) {
+      p = st.dots[i];
+      if (p.a <= 0.004) continue;
+      if (p.x < x0) x0 = p.x;
+      if (p.x > x1) x1 = p.x;
+      if (p.y < y0) y0 = p.y;
+      if (p.y > y1) y1 = p.y;
+    }
+    var b = st.bb;
+    if (b) {
+      if (b.x0 < x0) x0 = b.x0;
+      if (b.y0 < y0) y0 = b.y0;
+      if (b.x1 > x1) x1 = b.x1;
+      if (b.y1 > y1) y1 = b.y1;
+    }
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    if (x1 >= x0 && y1 >= y0) {
+      ctx.clearRect((x0 - 14) * dpr, (y0 - 14) * dpr,
+                    (x1 - x0 + 28) * dpr, (y1 - y0 + 28) * dpr);
+    }
+    for (i = 0; i < st.dots.length; i++) {
+      p = st.dots[i];
+      if (p.a > 0.004) {
+        sp = st.sprites[p.b * 7 + p.ci];
+        if (sp) {
+          co = Math.cos(p.rot); si = Math.sin(p.rot);
+          ctx.globalAlpha = p.a > 1 ? 1 : p.a;
+          ctx.setTransform(co, si, -si, co, p.x * dpr, p.y * dpr);
+          ctx.drawImage(sp.cv, -sp.w * 0.5, -sp.h * 0.5);
+        }
+      }
+    }
+    ctx.globalAlpha = 1;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    st.bb = (x1 >= x0 && y1 >= y0) ? { x0: x0, y0: y0, x1: x1, y1: y1 } : null;
+  }
+
+  /* ── 排版（resize / 首次） ───────────────────────────────────────────── */
+  function layout() {
+    if (wm.clientWidth < 40) return;
+    LR = wm.getBoundingClientRect();
+    var col = colRect(), i, k, el, it, r, w, F, sbR, gl, gr, g, bigOn, cv;
+
+    if (!col) {
+      for (i = 0; i < ITEMS.length; i++) ITEMS[i].skip = true;
+      if (LENS) LENS.classList.remove("on");
+      return;
+    }
+    sbR = sideRight();
+    gl = col.left - sbR;                       /* 左空白栏宽 */
+    gr = window.innerWidth - col.right;        /* 右空白栏宽 */
+    g = Math.min(gl, gr);
+    bigOn = g >= GUTTER_MIN;
+
+    for (i = 0; i < 2; i++) {
+      el = BIGS[i];
+      /* G4d：.wm-big 里现在还有粒子 canvas（没有 __wm），不能无脑取 .skip */
+      for (k = 0; k < el.children.length; k++) {
+        if (el.children[k].__wm) el.children[k].__wm.skip = !bigOn;
+      }
+      if (!bigOn) { el.style.display = "none"; continue; }
+      el.style.display = "block";
+      /* 先量基准句宽，再反解字号 —— 不猜字符宽度系数。
+         目标宽度恒 ≤ (空栏宽 - 空档)，所以大字**不会**溢到侧栏底下或正文栏上：
+         上一版用「可借正文栏 28px 内边距」的结果是左侧多出 17px 钻到侧栏半透明
+         玻璃后面，看着像被裁了一半（实测 left 275 / 侧栏右沿 300）。 */
+      var gap = Math.max(4, g * 0.03);
+      var wTarget = Math.max(48, g - gap * 2);
+      el.style.fontSize = "100px";
+      w = el.getBoundingClientRect().width || 1;
+      F = clamp(wTarget * 100 / w, 20, Math.min(150, window.innerHeight * 0.19));
+      el.style.fontSize = F.toFixed(1) + "px";
+      w = el.getBoundingClientRect().width;
+      /* 贴着正文栏外沿：左枚右对齐、右枚左对齐，垂直一上一下 */
+      var xv = i ? (col.right + gap) : (col.left - gap - w);
+      el.style.left = (xv - LR.left).toFixed(1) + "px";
+      /* G4e：竖排位置改成每轮可重掷的 __ty（首帧仍取原来的 0.19 / 0.60） */
+      el.__y0 = -LR.top;
+      /* G4g：首帧也随机 —— 原来左 0.19 / 右 0.60 是写死的，一眼就看得出是「上下一对」。 */
+      if (el.__ty == null) el.__ty = pickBand(F);
+      el.style.top = (window.innerHeight * el.__ty - F * 0.5 + el.__y0).toFixed(1) + "px";
+      el.__f = F;                     /* 粒子和字号同一趟拿到，paintDots 不必重量 */
+    }
+
+    /* 【G4f】小字母撒在**画布的坐标系**里：它们的中心就是散点回落的聚簇中心，
+       所以「散掉的小字」和「聚拢的粒子」是同一位置上的同一件事，不必二次对齐。
+       字号 13~19（原来 9~15，读不出是字母）；墨量走 --wm-let-ink，不再写 inline
+       color（那一行早被 G4b2 的 !important 压掉了，是死代码）。
+       两枚画布的 rect 先一次性读完再写样式 —— 循环里读一次写一次会每轮强制回流。 */
+    var boxR = [], cvsR = [];
+    for (i = 0; i < 2; i++) {
+      cv = BIGS[i].querySelector(".wm-dots");
+      boxR[i] = (BIGS[i].style.display === "none" || !cv) ? null
+        : BIGS[i].getBoundingClientRect();
+      cvsR[i] = boxR[i] ? cv.getBoundingClientRect() : null;
+    }
+    for (i = 0; i < LETS.length; i++) {
+      el = LETS[i];
+      it = el.__wm;
+      var sd2 = i % 2, brr = boxR[sd2], crr = cvsR[sd2];
+      if (!brr || !crr) { el.style.display = "none"; it.skip = true; continue; }
+      el.style.display = "block";
+      it.skip = false;
+      var lox = crr.left - brr.left, loy = crr.top - brr.top;
+      var lww = Math.max(1, crr.width), lhh = Math.max(1, crr.height);
+      /* 画布两侧各有 0.88em 的外扩带，靠正文那侧的那条**不许用**（压到正文栏上
+         是用户最早那条反馈）。这里把可用横向带算出来，两端再各内缩 26px（一枚字 +
+         一圈尘的半径），字和它周围的点就都够不着正文栏。 */
+      var inL = Math.max(0, brr.left - crr.left);
+      var inR = Math.max(0, crr.right - brr.right);
+      var px0 = inL + 26, px1 = lww - inR - 26;
+      if (px1 <= px0 + 20) { px0 = 26; px1 = lww - 26; }
+      BIGS[sd2].__inL = inL;
+      BIGS[sd2].__inR = inR;
+      el.style.fontSize = (13 + Math.random() * 6).toFixed(1) + "px";
+      el.style.left = (lox + px0 + Math.random() * (px1 - px0)).toFixed(1) + "px";
+      el.style.top = (loy + (0.04 + Math.random() * 0.90) * lhh).toFixed(1) + "px";
+      var inn = el.firstChild;
+      inn.style.setProperty("--dur", (9 + Math.random() * 7).toFixed(1) + "s");
+      inn.style.setProperty("--dly", (-(Math.random() * 9)).toFixed(1) + "s");
+      inn.style.setProperty("--dx", (Math.random() * 6 - 3).toFixed(1) + "px");
+      inn.style.setProperty("--dy", (Math.random() * 8 - 4).toFixed(1) + "px");
+      inn.style.setProperty("--r0", (Math.random() * 16 - 8).toFixed(1) + "deg");
+    }
+
+    /* 清位移 → 强制回流 → 量基准中心 → 恢复过渡。
+       不清就量到的是过渡中间值，热区会偏几十像素（V1 的探照光就在这里飘）。 */
+    for (i = 0; i < ITEMS.length; i++) {
+      ITEMS[i].el.style.transition = "none";
+      ITEMS[i].el.style.transform = "none";
+    }
+    void wm.offsetWidth;
+    for (i = 0; i < ITEMS.length; i++) {
+      it = ITEMS[i];
+      if (it.skip) { it.cx = it.cy = -99999; it.on = false; continue; }
+      r = it.el.getBoundingClientRect();
+      it.cx = r.left + r.width * 0.5;
+      it.cy = r.top + r.height * 0.5;
+      it.on = false;
+    }
+    for (i = 0; i < ITEMS.length; i++) ITEMS[i].el.style.transition = "";
+
+    /* G4d 粒子：放在最后画 —— 此刻所有 span 的 transform 都是 none，掩膜取到的
+       是真实排版位置。只在 resize/首次时画一次，指针移动不重画。 */
+    for (i = 0; i < 2; i++) {
+      cv = BIGS[i].querySelector(".wm-dots");
+      if (!cv) continue;
+      if (BIGS[i].style.display === "none") { cv.style.display = "none"; continue; }
+      cv.style.display = "block";
+      BIGS[i].__cyc = paintDots(BIGS[i], cv, BIGS[i].__f);
+      if (BIGS[i].__cyc) cycleAttach(BIGS[i], i, BIGS[i].__cyc);
+    }
+  }
+
+  /* ── 聚散时间轴（G4e）────────────────────────────────────────────────────
+     用户要的不再是「一直在的粒子云」，而是一次小演出：
+
+       小字母散在各处 → 各自慢慢聚成大字母（一个字母一个字母地成型，顺序随机）
+       → 七个字母都到齐，整词完整 → 停一下，其间一道纸白光斜着扫过
+       → 再散掉 → 换一处竖排位置、换一个成型顺序，重来
+
+     为什么写在 app-wordmark.js 里而不是再加一个 vendor 脚本：字号反解、掩膜采样、
+     热区中心、reduce 归零都在这个文件里，另起一份就是抄第二遍，两份必然漂。
+
+     时间轴（局部时间 ms；P 由 CSS 的 --wm-cycle 决定，默认 15s）：
+
+          0 ─ 1700        散着（极淡，慢慢飘）
+       1700 ─ 5400        聚：7 个字母各占 400ms 起跑，每个飞 1300ms
+       5400 ─ 5550        收尾
+       5550 ─ 8250        完整（停一下）；5700 ─ 6950 一道光斜扫
+       8250 ─ 10000       散掉（每粒子带 0~450ms 随机延迟）
+      10000 ─ P          空场
+      右枚整体错开 P/2：一左一右轮流成形，不会同进同出（与 G4d 的「左右同相缓浮」
+      不冲突 —— 那是 44s 的慢漂，这是 15s 的一次成型）。
+
+     位置：每轮「开始聚」的那一帧重掷竖排位置（左右各自在上下两个带里随机，并且
+     随机哪一侧在上），所以每次出现的位置都不一样。横向不掷 —— 横向一偏就会压到
+     正文栏，那是用户最早那条反馈。
+
+     性能：每帧只有一次并集包围盒的 clearRect + 400~500 次 setTransform/drawImage，
+     没有 font 解析、没有 getBoundingClientRect；帧率按 ~55fps 限流，文档隐藏时
+     让出 rAF。 */
+  var CYCLE = 15000;
+  var T_REST_END = 1700, T_STAGGER = 400, T_FLY = 1300, T_GLOSS_DUR = 1250;
+  /* G4e-1：这几个时刻**不能写死**。第一版 T_HOLD_START 写成 5550，而 BIG_TEXT 是 9 个
+     字形（r s i - a g e n t）—— 最后一个字母 4900 才起跑、6200 才到位，hold 一来它就
+     被强行吸到终点，屏幕上是一眼的跳变。改成由字母数反解：最后一个飞完再留 200ms。 */
+  var T_HOLD_START = T_REST_END + (BIG_TEXT.length - 1) * T_STAGGER + T_FLY + 200;
+  var T_GLOSS_START = T_HOLD_START + 200;
+  var T_HOLD_END = T_GLOSS_START + T_GLOSS_DUR + 1500;
+  var T_REST2 = T_HOLD_END + 1750;
+  var CYCLES = [null, null], cycRaf = 0, cycShift = 0, cycPause = 0, cycLastDraw = 0;
+
+  function readCycleMs() {
+    var v = getComputedStyle(document.documentElement).getPropertyValue("--wm-cycle");
+    var n = parseFloat(v);
+    if (!n || !isFinite(n)) return 15000;
+    return v.indexOf("ms") > 0 ? n : n * 1000;
+  }
+
+  /* 成型顺序：Fisher-Yates。rank[gi] = 这个字形第几个飞进来。 */
+  function rollOrder(st) {
+    var n = st.spans.length, a = [], i, j, t;
+    for (i = 0; i < n; i++) a.push(i);
+    for (i = n - 1; i > 0; i--) {
+      j = (Math.random() * (i + 1)) | 0;
+      t = a[i]; a[i] = a[j]; a[j] = t;
+    }
+    for (i = 0; i < n; i++) { st.rank[a[i]] = i; st.rdp[i] = Math.random() * 300; }
+  }
+
+  /* 散点：只在「远离正文栏」的那半块里撒。画布左右各外扩 .88em，靠正文那侧的
+     留白不用 —— 否则粒子会出现压着正文飞，那比不散还难看。 */
+  /* 散点 = 回到**自己那枚小字母**身边。这是 G4f 的因果落点：散开不是「字淡成灰」，
+     而是「这些点各自聚到一枚小字母周围，那枚字母显形」——于是屏幕上的小字不是另一层
+     装饰，就是主体摊开的样子。每个点按序号轮流认领自己那侧的一枚小字母（i % n），
+     落点半径 0.35~1.40 倍字高：一部分压在笔画上，更多浮在周围，读起来是「一枚小字，
+     外面一圈细尘」。 */
+  function rollScatter(st, side) {
+    var lets = st.big.__lets || [], n = lets.length, i, p, L, a, rr, r, cs = [];
+    var cr = st.cv.getBoundingClientRect();
+    for (i = 0; i < n; i++) {
+      r = lets[i].getBoundingClientRect();
+      if (!r.width || !r.height) continue;
+      cs.push({ x: r.left - cr.left + r.width * 0.5,
+                y: r.top - cr.top + r.height * 0.5,
+                r: Math.max(10, r.height * 0.80) });
+    }
+    if (!cs.length) {
+      /* 兜底（没有小字母：极窄窗口）：还是撒在远离正文栏的那半块里 */
+      var pad = st.F * 0.88;
+      var x0 = side ? pad + 2 : 2;
+      var x1 = side ? st.w - 2 : st.w - pad - 2;
+      if (x1 <= x0) { x0 = 2; x1 = st.w - 2; }
+      for (i = 0; i < st.dots.length; i++) {
+        p = st.dots[i];
+        p.sx = x0 + Math.random() * (x1 - x0);
+        p.sy = 2 + Math.random() * Math.max(1, st.h - 4);
+        p.sa = 0.045 + Math.random() * 0.030;
+      }
+      return;
+    }
+    for (i = 0; i < st.dots.length; i++) {
+      p = st.dots[i];
+      L = cs[i % cs.length];
+      a = Math.random() * 6.28318;
+      rr = L.r * (0.35 + Math.random() * 1.05);
+      /* x 夹在「不带两侧外扩带」的中间带里（与 layout() 同一份 inL/inR）：
+         光挪小字母不夹落点的话，尘仍会飘到正文栏上。 */
+      var ok0 = (st.big.__inL || 0) + 2, ok1 = st.w - (st.big.__inR || 0) - 2;
+      p.sx = clamp(L.x + Math.cos(a) * rr, ok0, Math.max(ok0 + 1, ok1));
+      p.sy = clamp(L.y + Math.sin(a) * rr, 2, st.h - 2);
+      p.b = (Math.random() * 4) | 0;
+      p.ci = (Math.random() * 7) | 0;
+      p.rotS = (Math.random() - 0.5) * 1.4;
+      /* 散着的那份墨：字形由 DOM 真字出，粒子只当周围那圈细尘 —— 墨量压到
+         0.045~0.075，落在笔画上也不会把小字糊成一团。 */
+      p.sa = 0.045 + Math.random() * 0.030;
+    }
+  }
+
+  /* G4e-6：换位置不能赋值了事。
+     .wm-dots 是 .wm-big 的子元素 —— 元素一换带，整块画布连同里面的点一起瞬移，屏幕上
+     就是「散落的小字母整体跳了一下」，那和凭空出现没区别。所以换带放在**散着的那几秒**
+     里，让云自己飘过去：云和画布一起走，谁也不用做坐标补偿，也不会被画布边缘裁掉。 */
+  /* G4g：位置不再只有「上带 / 下带」两档。用户看到的是「大字永远在上边或下边、
+     中间空」—— 那就是两档造成的规律感。现在整条竖轴均匀随机，两端按字号各留 10px，
+     字不会被视口切掉。 */
+  function pickBand(F) {
+    var H = window.innerHeight || 800, half = (F || 100) * 0.5;
+    /* 两端除了字号安全边，再加一道 8% / 92% 的观感边：实测 8 轮里出现过
+       cyRatio 0.962（字底离视口底 9px），数学上没出屏但看着是「贴着边」。 */
+    var lo = Math.max(0.08, (half + 10) / H);
+    var hi = Math.min(0.92, (H - half - 10) / H);
+    if (hi <= lo) return 0.5;
+    return lo + Math.random() * (hi - lo);
+  }
+
+  /* ty → 相对 #wordmark 的 top（让字形竖直中心落在屏幕 H*ty）。 */
+  function topFor(st, ty) {
+    return (window.innerHeight || 800) * ty - st.F * 0.5 + (st.big.__y0 || 0);
+  }
+
+  /* 小字母重掷：每轮散开前把 17 枚字连同字号一起换新位置，所以「散开的小字」每轮
+     长得都不一样 —— 用户要的「小字位置不要那么规律」。x 仍夹在安全带里（压正文
+     栏是最早那条反馈），y 走整块画布（上、中、下都有）。 */
+  function placeLets(st) {
+    var big = st.big, cv = st.cv, lz = big.__lets || [], i, el, rr, inn;
+    if (!lz.length || !cv) return;
+    var brr = big.getBoundingClientRect(), crr = cv.getBoundingClientRect();
+    /* 画布没量到（display:none / 还没排版）就什么都别做：拿 0×0 的 rect 去算，
+       17 枚字会被扔到盒子左上角外面 —— 探针里已经这么翻过一次车。 */
+    if (crr.width < 20 || crr.height < 20) return;
+    var lox = crr.left - brr.left, loy = crr.top - brr.top;
+    var lww = Math.max(1, crr.width), lhh = Math.max(1, crr.height);
+    var inL = Math.max(0, brr.left - crr.left), inR = Math.max(0, crr.right - brr.right);
+    var px0 = inL + 26, px1 = lww - inR - 26;
+    if (px1 <= px0 + 20) { px0 = 26; px1 = lww - 26; }
+    for (i = 0; i < lz.length; i++) {
+      el = lz[i];
+      el.style.fontSize = (13 + Math.random() * 6).toFixed(1) + "px";
+      el.style.left = (lox + px0 + Math.random() * (px1 - px0)).toFixed(1) + "px";
+      el.style.top = (loy + (0.02 + Math.random() * 0.94) * lhh).toFixed(1) + "px";
+      inn = el.firstChild;
+      if (inn) {
+        inn.style.setProperty("--dur", (9 + Math.random() * 7).toFixed(1) + "s");
+        inn.style.setProperty("--dly", (-(Math.random() * 9)).toFixed(1) + "s");
+        inn.style.setProperty("--dx", (Math.random() * 6 - 3).toFixed(1) + "px");
+        inn.style.setProperty("--dy", (Math.random() * 8 - 4).toFixed(1) + "px");
+        inn.style.setProperty("--r0", (Math.random() * 16 - 8).toFixed(1) + "deg");
+      }
+      /* 热区中心跟着走：放大镜推开与光圈都按 cx/cy 算，字挪了不重量就会吸在旧址。 */
+      rr = el.getBoundingClientRect();
+      if (el.__wm) {
+        el.__wm.cx = rr.left + rr.width * 0.5;
+        el.__wm.cy = rr.top + rr.height * 0.5;
+      }
+    }
+  }
+
+  /* G4g：换位置从「整块缓慢平移」改成「看不见的那一帧一次性重排」。
+     G4e-6 的 migrate() 每帧写 .wm-big 的 top —— 小字和尘都挂在这个盒子里，于是用户
+     看到的是「小字母形成之后整片一起漂走」，正是这一轮反馈里的「整体偏移」。
+     现在的时机卡在三样都看不见的接缝上：大字此刻 opacity 0、小字 lop 0、尘只剩 5%
+     墨，跳一下没人看得出；而每轮的落点、字号、成型位置全是新的。 */
+  function swap(st, side) {
+    st.big.__ty = pickBand(st.F);
+    st.big.style.top = topFor(st, st.big.__ty).toFixed(1) + "px";
+    st.band = null;
+    placeLets(st);
+    remeasure(st);
+    rollScatter(st, side);
+  }
+
+
+  /* 位置一动，热区中心就旧了 —— 不清掉的话「放大镜推开」和光圈会吸在老位置。 */
+  function remeasure(st) {
+    var spans = st.spans, i, r;
+    for (i = 0; i < spans.length; i++) {
+      r = spans[i].getBoundingClientRect();
+      if (spans[i].__wm) {
+        spans[i].__wm.cx = r.left + r.width * 0.5;
+        spans[i].__wm.cy = r.top + r.height * 0.5;
+      }
+    }
+  }
+
+  /* 一道纸白的光斜着扫过：source-atop 只给「已经有墨」的像素上色，所以光带是
+     顺着粒子走的，不会在空白处糊出一条亮带（那是最像「滤镜」的失败形态）。 */
+  function gloss(st, p) {
+    var ctx = st.ctx, W = st.w, H = st.h;
+    var ang = -0.34;
+    var dx = Math.cos(ang), dy = Math.sin(ang);
+    var band = W * 0.55;
+    var cx = -band * 0.6 + p * (W + band * 1.2);
+    var cy = H * 0.5;
+    var g = ctx.createLinearGradient(
+      cx - dx * band * 0.5, cy - dy * band * 0.5,
+      cx + dx * band * 0.5, cy + dy * band * 0.5);
+    /* G4e-2：source-atop 只换颜色、**不改 alpha**（αo = αd），所以「光的强度」只能靠
+       stops 的 alpha 表达。第一版用 .86 —— 实测那一段等于把字擦成纸色（「光走过的地方
+       字没了」），太狠；收到 .58：光芯处字淡到 58% 纸色，扫过去看得见一道亮，但字始终在。
+       光带也从 W*.40 加到 W*.55，核 ~60px 宽（约半个字母），不是一条激光。 */
+    g.addColorStop(0, "rgba(250,249,244,0)");
+    g.addColorStop(0.32, "rgba(250,249,244,0)");
+    g.addColorStop(0.50, "rgba(250,249,244,.58)");
+    g.addColorStop(0.68, "rgba(250,249,244,.14)");
+    g.addColorStop(1, "rgba(250,249,244,0)");
+    ctx.save();
+    ctx.globalCompositeOperation = "source-atop";
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+    ctx.restore();
+  }
+
+  function easeOut3(u) { return 1 - (1 - u) * (1 - u) * (1 - u); }
+
+  function stepSide(st, side, ts) {
+    if (!st || !st.dots.length) return;
+    if (st.big.style.display === "none") return;
+    var P = CYCLE;
+    var t = st.fixed != null ? st.fixed
+      : ((ts - cycShift + (side ? P * 0.5 : 0)) % P + P) % P;
+    var ph = t < T_REST_END ? "rest"
+      : (t < T_HOLD_START ? "gather"
+      : (t < T_HOLD_END ? "hold"
+      : (t < T_REST2 ? "disperse" : "rest")));
+
+    if (ph !== st.phase) {
+      if (ph === "gather") { rollOrder(st); remeasure(st); }
+      if (ph === "disperse") rollScatter(st, side);
+      if (ph === "rest") {
+        /* 第一轮不动（layout 已经把位置排好了）；之后每散完一次就重排一次：
+           换竖排位置 + 17 枚小字母换新位 + 尘换新聚簇，三件事在同一帧做完。 */
+        if (st.bandN) swap(st, side);
+        st.bandN = (st.bandN || 0) + 1;
+      }
+      st.phase = ph;
+    } else if (st.fixed == null && ts - (st.lastDraw || 0) <
+               ((ph === "gather" || ph === "disperse" ||
+                 (ph === "hold" && t >= T_GLOSS_START &&
+                  t <= T_GLOSS_START + T_GLOSS_DUR)) ? 16 : 60)) {
+      /* G4e-3 帧率分档：只有 gather / disperse 和「光泽扫过」需要 60fps。其余相位里
+         粒子的运动是亚像素级的（rest 3px/s、hold 抖动 ±.55px），16fps 与 60fps 肉眼
+         无差 —— 而这是一块 24/7 常驻的壁纸画布，差 3.7 倍的电。相位切换那一帧不节流，
+         免得相位迟到。seek（fixed）状态下不节流，否则探针帧会被吞掉。 */
+      return;
+    }
+    st.lastDraw = ts;
+
+    /* G4g：这里原来是 migrate(st, t) —— 散着的那几秒把整块画布慢慢挪到下一处，
+       也就是用户说的「小字母形成之后整体偏移」。换位置现在由 swap() 在进 rest 的
+       那一帧一次做完，可见窗口里这块盒子一动不动。 */
+
+    /* G4g：换位置（swap）发生在进 rest 的那一帧 —— 那 400 多颗点必须在那一瞬间
+       不存在，否则「5% 墨的一整片点在屏幕上整体换位」还是会闪一下（实测：
+       swap 前后差分 cov8 .0182 / max 31，同条件两帧噪声只有 cov8 .0047，
+       相差 4 倍 = 看得出来）。散开末 260ms 淡到 0、rest 开头 300ms 淡回来，
+       与小字母的淡入同步；周期绕回来的那一段 rest（t < T_REST_END）给 1。 */
+    var senv = 1;
+    if (ph === "disperse") senv = clamp((T_REST2 - t) / 260, 0, 1);
+    else if (ph === "rest" && t > T_REST_END) senv = clamp((t - T_REST2) / 300, 0, 1);
+
+    var i, p, u, e, dxp, dyp, len, arc, on, k;
+    for (i = 0; i < st.dots.length; i++) {
+      p = st.dots[i];
+      if (ph === "gather") {
+        u = clamp((t - T_REST_END - st.rank[p.gi] * T_STAGGER) / T_FLY, 0, 1);
+        /* G4e-6：这里是「被吸过去」，不是「弹出去」—— 起步慢、中段加速、末端收住。 */
+        e = u * u * (3 - 2 * u);
+        dxp = p.tx - p.sx; dyp = p.ty - p.sy;
+        len = Math.sqrt(dxp * dxp + dyp * dyp) || 1;
+        arc = Math.sin(Math.PI * u) * (10 + len * 0.10);
+        p.x = p.sx + dxp * e + (-dyp / len) * arc;
+        p.y = p.sy + dyp * e + (dxp / len) * arc;
+        /* 从「散着的那份墨」长到「字的那份墨」。起点不能是 0 —— 从 0 起步
+           等于这些点是在半空凭空出现的，那就没有「被吸过去」这回事了。 */
+        p.a = p.sa + (p.al - p.sa) * easeOut3(Math.min(1, u * 1.35));
+        p.rot = p.rotS + (p.rotT - p.rotS) * e;
+      } else if (ph === "hold") {
+        p.x = p.tx + Math.sin(ts / 1300 + p.ph) * 0.55;
+        p.y = p.ty + Math.cos(ts / 1700 + p.ph) * 0.55;
+        p.a = p.al;
+        p.rot = p.rotT;
+      } else if (ph === "disperse") {
+        u = clamp((t - T_HOLD_END - p.dp) / (T_REST2 - T_HOLD_END - 450), 0, 1);
+        e = u * u;
+        p.x = p.tx + (p.sx - p.tx) * e + Math.sin(Math.PI * u) * 6;
+        p.y = p.ty + (p.sy - p.ty) * e;
+        /* 散开是「字散成那些小字」，不是「字淡成零」—— 落到 sa 收住。 */
+        p.a = (p.al + (p.sa - p.al) * e) * senv;
+        p.rot = p.rotT + (p.rotS - p.rotT) * e + u * 0.6;
+      } else {
+        p.x = p.sx + Math.sin(ts / 3100 + p.ph) * 5.5;
+        p.y = p.sy + Math.cos(ts / 2600 + p.ph) * 6.5;
+        p.a = p.sa * (0.97 + 0.03 * Math.sin(ts / 2100 + p.ph)) * senv;
+        p.rot = p.rotS + Math.sin(ts / 4300 + p.ph) * 0.10;
+      }
+    }
+
+    /* 底字跟着自己那一枚「成型」的进度显隐：--rev 只写 0/1，过渡交给 CSS。
+       这样 flush() 里那两行行内 opacity（指针推开）一行都不用改，两者相乘。 */
+    for (k = 0; k < st.spans.length; k++) {
+      if (ph === "hold") on = 1;
+      else if (ph === "gather") on = t > T_REST_END + st.rank[k] * T_STAGGER + T_FLY * 0.62 ? 1 : 0;
+      else if (ph === "disperse") on = t < T_HOLD_END + st.rdp[k] ? 1 : 0;
+      else on = 0;
+      if (st.rev[k] !== on) {
+        st.rev[k] = on;
+        if (st.spans[k].firstChild) {
+          st.spans[k].firstChild.style.setProperty("--rev", on ? "1" : "0");
+        }
+      }
+    }
+
+    /* 【G4f】小字母只在「散着」的那段时间存在：散开末段淡入（粒子刚落位）、
+       聚拢一开始就淡出（被吸走）、成型期间恒 0。所以「大字成型的时候屏幕上没有
+       小字」是状态机的硬约束，不是配色问题。CSS 给了 .34s 过渡，这里只写 0/1。 */
+    /* G4g：淡入挪到 rest 开头 —— swap() 正好在进 rest 的那一帧换位，字必须等
+       它换完再显形（原来的 disperse 末 700ms 会让字跟着盒子跳）。rest 相里
+       t < T_REST_END 那一段是周期绕回来的同一个相位，也要给 1。 */
+    var lop = (ph === "rest" && (t > T_REST2 + 300 || t < T_REST_END)) ? 1 : 0;
+    if (st.lop !== lop) {
+      st.lop = lop;
+      var lz = st.big.__lets || [];
+      for (k = 0; k < lz.length; k++) {
+        lz[k].style.opacity = lop ? "1" : "0";
+        if (lz[k].__wm) { lz[k].__wm.baseOp = lop ? "1" : "0"; lz[k].__wm.hid = !lop; }
+      }
+    }
+
+    blit(st);
+    if (ph === "hold" && t >= T_GLOSS_START && t <= T_GLOSS_START + T_GLOSS_DUR) {
+      gloss(st, (t - T_GLOSS_START) / T_GLOSS_DUR);
+    }
+  }
+
+  function cycTick(ts) {
+    cycRaf = requestAnimationFrame(cycTick);
+    if (document.hidden) return;
+    if (ts - cycLastDraw < 17) return;
+    cycLastDraw = ts;
+    for (var i = 0; i < CYCLES.length; i++) if (CYCLES[i]) stepSide(CYCLES[i], i, ts);
+  }
+
+  function cycleAttach(big, idx, st) {
+    if (!st) return;                       /* reduce：不挂引擎，静态帧已画好 */
+    CYCLE = Math.max(T_REST2 + 1200, readCycleMs());
+    CYCLES[idx] = st;
+    rollOrder(st);
+    rollScatter(st, idx);
+    st.phase = "";
+    startCycles();
+  }
+
+  function startCycles() {
+    if (reduced || cycRaf) return;
+    cycRaf = requestAnimationFrame(cycTick);
+  }
+
+  /* 切到后台别烧 CPU：回来时把隐藏的那段时间从时钟里扣掉，免得相位凭空跳一段。 */
+  document.addEventListener("visibilitychange", function () {
+    if (document.hidden) { cycPause = performance.now(); }
+    else if (cycPause) { cycShift += performance.now() - cycPause; cycPause = 0; }
+  });
+
+  /* 探针入口：把一侧钉在某个局部时刻，截图才可能是确定性的（不是 UI 用途）。 */
+  window.__wm2cycle = {
+    seek: function (side, ms) {
+      var st = CYCLES[side];
+      if (!st) return null;
+      st.fixed = ms;
+      st.phase = "";
+      stepSide(st, side, 0);
+      return { phase: st.phase, dots: st.dots.length, w: st.w, h: st.h,
+               F: Math.round(st.F), cycle: CYCLE };
+    },
+    resume: function (side) {
+      var st = CYCLES[side];
+      if (st) { st.fixed = null; st.phase = ""; }
+    },
+    info: function () {
+      return CYCLES.map(function (s) {
+        return s ? { dots: s.dots.length, w: s.w, h: s.h, F: Math.round(s.F),
+                     phase: s.phase, top: s.big.style.top,
+                     lets: (s.big.__lets || []).length, lop: s.lop,
+                     rev: (s.rev || []).join("") } : null;
+      });
+    }
+  };
+  /* ── 指针：一帧一次 ─────────────────────────────────────────────────── */
+  function flush() {
+    queued = false;
+    var i, it, dx, dy, d, f, ang, push, near = 1e9, nearLet = false, nearBig = null;
+    var bigBest = 1e9, bigNear = null;
+    for (i = 0; i < ITEMS.length; i++) {
+      it = ITEMS[i];
+      /* G4f：小字母在成型期间是 opacity 0，还参与热区的话光圈会吸到看不见的
+         字上 —— 隐身即退出。 */
+      if (it.skip || (it.hid && !it.on)) continue;
+      dx = it.cx - mx;
+      dy = it.cy - my;
+      d = Math.sqrt(dx * dx + dy * dy);
+      if (d < it.r) {
+        if (d < near) { near = d; nearLet = !!it.let; nearBig = it.big || null; }
+        /* G4e-5：小字母会游到大字上方，「圆心更近」不等于「压在谁身上」。 */
+        if (it.big && d < bigBest) { bigBest = d; bigNear = it.big; }
+        f = 1 - d / it.r;
+        f = f * f;                              /* 近处陡、远处平：镜片边缘不硬 */
+        ang = Math.atan2(dy, dx) + it.jit;
+        push = it.push * f;
+        it.el.style.transform =
+          "translate3d(" + (Math.cos(ang) * push).toFixed(1) + "px," +
+          (Math.sin(ang) * push).toFixed(1) + "px,0) rotate(" +
+          (it.spin * f * it.dir).toFixed(1) + "deg) scale(" + (1 + 0.3 * f).toFixed(3) + ")";
+        it.el.style.opacity = (1 - 0.5 * f).toFixed(2);
+        it.on = true;
+      } else if (it.on) {
+        it.el.style.transform = "none";
+        it.el.style.opacity = it.baseOp;
+        it.on = false;
+      }
+    }
+    /* G4e-5：指针进到某枚大字的字身范围（0.42×热区半径 ≈ 1.4 倍字高）时，光圈
+       一律按大字走。否则一颗游过字面的小字母会把大圈抢成小圈 —— 那一眼很荒谬。 */
+    if (bigNear && bigBest < BIG_R * 0.42) { nearBig = bigNear; nearLet = false; }
+    /* 粒子层：大字被推开时整层淡下去（原地不动会露馅），只改一个 class */
+    for (i = 0; i < BIGS.length; i++) {
+      BIGS[i].classList.toggle("hot", BIGS[i] === nearBig);
+    }
+    if (LENS) {
+      var show = near < 230;
+      if (show) {
+        LENS.style.left = (mx - LR.left).toFixed(0) + "px";
+        LENS.style.top = (my - LR.top).toFixed(0) + "px";
+      }
+      LENS.classList.toggle("on", show);
+      /* G4d：光圈跟着最近元素的体量走 —— 大字母 132px，小字母 74px（.on-sm 乘 .56） */
+      LENS.classList.toggle("on-sm", show && nearLet);
+    }
+  }
+
+  function onMove(e) {
+    mx = e.clientX;
+    my = e.clientY;
+    if (!queued) { queued = true; requestAnimationFrame(flush); }
+  }
+
+  function resetAll() {
+    mx = my = -99999;
+    for (var i = 0; i < ITEMS.length; i++) {
+      var it = ITEMS[i];
+      if (!it.on) continue;
+      it.el.style.transform = "none";
+      it.el.style.opacity = it.baseOp;
+      it.on = false;
+    }
+    for (i = 0; i < BIGS.length; i++) BIGS[i].classList.remove("hot");
+    if (LENS) { LENS.classList.remove("on"); LENS.classList.remove("on-sm"); }
+  }
+
+  var rzTimer = null;
+  function onResize() {
+    if (rzTimer) clearTimeout(rzTimer);
+    rzTimer = setTimeout(function () { rzTimer = null; layout(); }, 150);
+  }
+
+  build();
+  layout();
+  /* 首帧字体可能还没落定（Segoe UI 兜底），400ms 后按真实句宽再排一次 */
+  setTimeout(layout, 400);
+
+  if (!reduced) {
+    document.addEventListener("pointermove", onMove, { passive: true });
+    window.addEventListener("resize", onResize);
+    window.addEventListener("blur", resetAll);
+    document.addEventListener("mouseleave", resetAll);
+  }
+
+  /* 自检入口（无 UI 用途，供探针/回归脚本读状态） */
+  window.__wm2 = {
+    layout: layout,
+    /* G4f：散点在画布坐标系里的实时位置（探针用：验证它们是不是聚在小字母周围）。 */
+    dots: function (side) {
+      var st = CYCLES[side];
+      if (!st) return null;
+      return st.dots.map(function (p) { return [p.x, p.y]; });
+    },
+    items: function () { return ITEMS; },
+    probe: function (x, y) { mx = x; my = y; flush(); },
+    geo: function () {
+      var c = colRect();
+      return { col: c ? { left: c.left, right: c.right, width: c.width } : null,
+               sb: sideRight(), big: BIGS.map(function (b) {
+                 var r = b.getBoundingClientRect();
+                 return { disp: b.style.display, fs: b.style.fontSize,
+                          left: Math.round(r.left), right: Math.round(r.right),
+                          top: Math.round(r.top) };
+               }) };
+    }
+  };
+})();

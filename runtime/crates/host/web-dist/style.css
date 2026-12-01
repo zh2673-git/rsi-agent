@@ -19,20 +19,30 @@
     --err: #c94f4f;
     --warn: #a8762a;
     --code-bg: #1b1913;     /* 代码块深底 ＝官方暗色 card-hex */
+    --code-fg: var(--code-fg);     /* 代码块正文（原为 4 处硬编码，收进 token） */
+    --code-dim: var(--code-dim);    /* 代码块次要字（语言标签 / 复制键） */
+    --code-line: var(--code-line);   /* 代码块分隔线 */
+    --line: rgba(38,37,30,.10);   /* 被 8 处引用、此前从未定义 —— 缺它时整条 border 声明被丢弃 */
+    --paper: #fbfaf8;       /* 抽屉 / 浮层纸面（比 --panel 略亮一档，靠明度分层而非加边框） */
+    --scroll: var(--scroll);
+    --scroll-h: var(--scroll-h);
     --radius: 10px;
-    --shadow: 0 8px 30px rgba(38,37,29,.06);
+    --shadow: 0 1px 2px rgba(38,37,29,.04), 0 8px 24px rgba(38,37,29,.06);
+    --shadow-lg: 0 2px 6px rgba(38,37,29,.05), 0 24px 56px rgba(38,37,29,.14);
+    --shadow-side-r: -12px 0 32px rgba(38,37,29,.09);
+    --shadow-side-l: 12px 0 32px rgba(38,37,29,.09);
     font-synthesis: none;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body { height: 100%; }
   body {
     background: var(--bg); color: var(--text);
-    font: 14.5px/1.65 "Segoe UI", system-ui, -apple-system, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+    font: 14px/1.65 "Segoe UI", system-ui, -apple-system, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
     display: flex; overflow: hidden;
   }
   ::-webkit-scrollbar { width: 10px; height: 10px; }
-  ::-webkit-scrollbar-thumb { background: #cfc8b8; border-radius: 8px; border: 2px solid transparent; background-clip: content-box; }
-  ::-webkit-scrollbar-thumb:hover { background: #bdb5a2; background-clip: content-box; }
+  ::-webkit-scrollbar-thumb { background: var(--scroll); border-radius: 8px; border: 2px solid transparent; background-clip: content-box; }
+  ::-webkit-scrollbar-thumb:hover { background: var(--scroll-h); background-clip: content-box; }
   button { font: inherit; cursor: pointer; }
   input, textarea, select { font: inherit; color: var(--text); }
 
@@ -44,26 +54,26 @@
     transition: margin-left .2s ease;
   }
   .sidebar.collapsed { margin-left: -264px; }
-  .sidebar .brand { display: flex; align-items: center; gap: 9px; padding: 4px 6px; font-weight: 700; letter-spacing: .3px; }
-  .sidebar .brand .logo { width: 22px; height: 22px; border-radius: 7px;
+  .sidebar .brand { display: flex; align-items: center; gap: 10px; padding: 4px 6px; font-weight: 600; letter-spacing: .3px; }
+  .sidebar .brand .logo { width: 22px; height: 22px; border-radius: 8px;
     background: linear-gradient(135deg, var(--accent), var(--accent-2)); display: grid; place-items: center; color: #fff; font-size: 13px; }
   .newchat { display: flex; align-items: center; justify-content: center; gap: 8px;
     background: var(--accent); color: #fff; border: none; border-radius: 10px; padding: 10px; font-weight: 600; }
   .newchat:hover { background: var(--accent-2); }
-  .newchat.win { background: var(--card); color: var(--text); border: 1px solid var(--border); margin-top: 6px; padding: 8px; font-weight: 500; }
+  .newchat.win { background: var(--card); color: var(--text); border: 1px solid var(--border); margin-top: 6px; padding: 8px; font-weight: 600; }
   .newchat.win:hover { border-color: var(--accent); background: var(--card); }
-  .inst-badge { margin-left: auto; font-size: 10px; font-weight: 700; color: var(--point);
-    border: 1px solid var(--point); border-radius: 6px; padding: 1px 6px; letter-spacing: .5px; }
+  .inst-badge { margin-left: auto; font-size: 11px; font-weight: 600; color: var(--point);
+    border: 1px solid var(--point); border-radius: 6px; padding: 2px 6px; letter-spacing: .5px; }
   .modal-mask { position: fixed; inset: 0; background: rgba(31,31,29,.35); z-index: 90;
     display: flex; align-items: center; justify-content: center; }
   .modal-mask[hidden] { display: none; } /* UA 的 [hidden]{display:none} 会被上面的 display:flex 覆盖——必须显式补回，否则弹窗视觉永远关闭不掉 */
   .modal { width: min(520px, 92vw); background: var(--panel); border: 1px solid var(--border);
-    border-radius: 14px; padding: 20px 22px; box-shadow: 0 18px 50px rgba(31,31,29,.18); }
-  .modal .mhead { font-weight: 700; font-size: 15px; margin-bottom: 14px; }
+    border-radius: 14px; padding: 20px 22px; box-shadow: var(--shadow-lg); }
+  .modal .mhead { font-weight: 600; font-size: 15px; margin-bottom: 14px; }
   .modal .field input { width: 100%; box-sizing: border-box; }
-  .sess-label { color: var(--faint); font-size: 11px; text-transform: uppercase; letter-spacing: .6px; padding: 6px 6px 2px; }
+  .sess-label { color: var(--faint); font-size: 11px; letter-spacing: .3px; padding: 6px 6px 2px; }
   .sessions { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
-  .sess { display: flex; align-items: center; gap: 8px; padding: 9px 10px; border-radius: 10px; color: var(--muted); cursor: pointer; }
+  .sess { display: flex; align-items: center; gap: 8px; padding: 10px 10px; border-radius: 10px; color: var(--muted); cursor: pointer; }
   .sess:hover { background: var(--panel); color: var(--text); }
   .sess.active { background: var(--card); color: var(--text); }
   .sess .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); flex: 0 0 auto; }
@@ -75,7 +85,7 @@
   .sess .ops .ren { font-size: 12px; }
   .sess .ops .ren:hover { color: var(--accent); }
   .sess .ops .del { font-size: 16px; }
-  .sess .ops .del:hover { color: #ff6b6b; }
+  .sess .ops .del:hover { color: var(--err); }
 
 /* ── 左侧看板（任务 + 灵感）：单会话形态 ─────────────────────────────────────
    分区顺序固定、组序由状态机决定——「有约束的排布」是看板可被信任的前提。
@@ -83,26 +93,26 @@
 .board-sec { display: flex; flex-direction: column; gap: 6px; min-height: 0; }
 .board-sec.grow { flex: 1; }
 .sec-head { display: flex; align-items: center; gap: 6px; padding: 6px 6px 2px;
-  color: var(--faint); font-size: 11px; text-transform: uppercase; letter-spacing: .6px; }
-.sec-head .sec-title { font-weight: 700; }
+  color: var(--faint); font-size: 11px; letter-spacing: .3px; }
+.sec-head .sec-title { font-weight: 600; }
 .sec-head .sec-count { margin-left: auto; letter-spacing: 0; text-transform: none; }
 .sec-btn { background: none; border: none; color: var(--faint); cursor: pointer; font-size: 13px;
   padding: 0 2px; line-height: 1; }
 .sec-btn:hover { color: var(--accent); }
 .sec-filter { display: flex; gap: 4px; padding: 0 6px; }
 .sec-filter button { flex: 1; background: var(--card); border: 1px solid var(--border-soft);
-  color: var(--muted); border-radius: 7px; padding: 3px 0; font-size: 11px; cursor: pointer; }
+  color: var(--muted); border-radius: 8px; padding: 4px 0; font-size: 11px; cursor: pointer; }
 .sec-filter button.on { border-color: var(--accent); color: var(--text); }
 /* v12：工作区档位条。与状态筛选条同形但更弱——它是「看哪个账本切片」，
    比「看哪些状态」更少切换，视觉上不该抢眼。 */
 .sec-filter.scope { padding-top: 2px; }
-.sec-filter.scope button { font-size: 10px; opacity: 0.85; }
+.sec-filter.scope button { font-size: 11px; opacity: 0.85; }
 .sec-filter.scope button.on { opacity: 1; }
 .sec-filter button:disabled { opacity: 0.4; cursor: not-allowed; }
 .bw-scope { padding: 6px 0 8px; }
 /* 弹窗任务卡上的归属标签：低对比度的小徽章，除非在看否则不该抢注意力。 */
-.bw-ws { font-size: 10px; color: var(--faint); border: 1px solid var(--border-soft);
-  border-radius: 5px; padding: 1px 5px; margin-left: 4px; }
+.bw-ws { font-size: 11px; color: var(--faint); border: 1px solid var(--border-soft);
+  border-radius: 6px; padding: 2px 6px; margin-left: 4px; }
 .sec-body { overflow-y: auto; display: flex; flex-direction: column; gap: 2px; min-height: 0; }
 #sec-tasks .sec-body { max-height: 46vh; }
 .sec-body .empty { color: var(--faint); font-size: 12px; padding: 10px 8px; line-height: 1.6; }
@@ -110,74 +120,74 @@
 
 /* 任务组（状态机固定 6 组，只显示非空组） */
 .tgroup { display: flex; align-items: center; gap: 6px; padding: 8px 6px 2px;
-  color: var(--faint); font-size: 10.5px; letter-spacing: .4px; }
+  color: var(--faint); font-size: 11px; letter-spacing: .4px; }
 .tgroup .tcnt { margin-left: auto; }
 .tdot { width: 6px; height: 6px; border-radius: 50%; background: var(--faint); flex: 0 0 auto; }
 .tdot.doing { background: var(--accent); }
 .tdot.verifying { background: var(--point); }
 .tdot.done { background: var(--ok); }
-.tdot.blocked { background: #ff6b6b; }
+.tdot.blocked { background: var(--err); }
 .tdot.cancelled { background: var(--border); }
 
 /* 任务行 */
-.trow { padding: 7px 8px; border-radius: 9px; cursor: pointer; display: flex;
+.trow { padding: 8px 8px; border-radius: 10px; cursor: pointer; display: flex;
   flex-direction: column; gap: 4px; border: 1px solid transparent; }
 .trow:hover { background: var(--panel); border-color: var(--border-soft); }
 .trow.st-done .ttitle { color: var(--muted); }
 .trow.st-cancelled .ttitle { color: var(--faint); text-decoration: line-through; }
 .tline { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.tprio { flex: 0 0 auto; font-size: 10px; font-weight: 700; padding: 0 4px; border-radius: 5px;
+.tprio { flex: 0 0 auto; font-size: 11px; font-weight: 600; padding: 0 4px; border-radius: 6px;
   color: var(--muted); border: 1px solid var(--border); line-height: 15px; }
-.tprio.p-P0 { color: #ff6b6b; border-color: #ff6b6b; }
+.tprio.p-P0 { color: var(--err); border-color: var(--err); }
 .tprio.p-P1 { color: var(--point); border-color: var(--point); }
 .ttitle { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  color: var(--text); font-size: 12.5px; }
-.tratio { flex: 0 0 auto; font-size: 10.5px; color: var(--faint); }
+  color: var(--text); font-size: 13px; }
+.tratio { flex: 0 0 auto; font-size: 11px; color: var(--faint); }
 /* v13：任务行上的工作区徽章。
    与 .tprio 同尺寸（都是 15px 行高的小徽章），但更淡——它回答「这条属于哪个项目」，
    是归属信息不是紧急度，不该和优先级抢注意力。本工作区的带 .mine 描边强调。 */
-.tws { flex: 0 0 auto; font-size: 9.5px; padding: 0 4px; border-radius: 5px; line-height: 15px;
+.tws { flex: 0 0 auto; font-size: 11px; padding: 0 4px; border-radius: 6px; line-height: 15px;
   color: var(--faint); border: 1px solid var(--border-soft); white-space: nowrap; max-width: 72px;
   overflow: hidden; text-overflow: ellipsis; }
 .tws.mine { color: var(--accent); border-color: var(--accent); opacity: .9; }
 /* v13：折叠组头上的工作区分布。收起时这一行就是全部线索，所以不能太淡；
    但它是汇总不是条目，仍比正文弱。 */
-.tdist { display: inline-flex; gap: 3px; margin-left: 4px; min-width: 0; overflow: hidden; }
-.tdws { font-size: 9.5px; padding: 0 4px; border-radius: 5px; line-height: 14px;
+.tdist { display: inline-flex; gap: 4px; margin-left: 4px; min-width: 0; overflow: hidden; }
+.tdws { font-size: 11px; padding: 0 4px; border-radius: 6px; line-height: 14px;
   color: var(--faint); border: 1px solid var(--border-soft); white-space: nowrap; }
-.tdws i { font-style: normal; opacity: .65; margin-left: 3px; }
+.tdws i { font-style: normal; opacity: .65; margin-left: 4px; }
 .tdws.mine { color: var(--accent); border-color: var(--accent); opacity: .95; }
 .tdws.more { opacity: .6; }
 /* v13：折叠组里露出的那条「最新」预览。
    它是代表整组的一条，不是普通行：左侧一道竖线 + 略降透明度，读起来像「摘要」
    而不像「组里只完成了这一条」。点击仍可展开详情（它就是个正常 taskRow）。 */
 .trow.tpreview { opacity: .8; margin-left: 8px; border-left: 2px solid var(--border-soft);
-  border-radius: 0 9px 9px 0; padding-left: 6px; }
+  border-radius: 0 10px 10px 0; padding-left: 6px; }
 .trow.tpreview:hover { opacity: 1; }
 .tref, .iref, .iarc { flex: 0 0 auto; background: none; border: none; color: var(--faint);
-  cursor: pointer; font-size: 12px; line-height: 1; padding: 0 1px; opacity: 0; }
+  cursor: pointer; font-size: 12px; line-height: 1; padding: 0 2px; opacity: 0; }
 .trow:hover .tref, .irow:hover .iref, .irow:hover .iarc { opacity: 1; }
 .tref:hover, .iref:hover { color: var(--accent); }
 .iarc:hover { color: var(--ok); }
-.tbar { height: 3px; background: var(--card-2); border-radius: 2px; overflow: hidden; }
+.tbar { height: 3px; background: var(--card-2); border-radius: 4px; overflow: hidden; }
 .tbar i { display: block; height: 100%; background: var(--accent); }
 .tmeta { display: flex; flex-wrap: wrap; gap: 4px; }
-.tmeta span { font-size: 10px; color: var(--faint); border: 1px solid var(--border-soft);
-  border-radius: 5px; padding: 0 4px; }
+.tmeta span { font-size: 11px; color: var(--faint); border: 1px solid var(--border-soft);
+  border-radius: 6px; padding: 0 4px; }
 .tdetail { border-top: 1px dashed var(--border-soft); padding-top: 6px; display: flex;
-  flex-direction: column; gap: 5px; }
-.dsec b { font-size: 10.5px; color: var(--faint); display: block; margin-bottom: 1px; }
-.dsec p { margin: 0; font-size: 11.5px; color: var(--muted); line-height: 1.55; word-break: break-word; }
+  flex-direction: column; gap: 6px; }
+.dsec b { font-size: 11px; color: var(--faint); display: block; margin-bottom: 2px; }
+.dsec p { margin: 0; font-size: 12px; color: var(--muted); line-height: 1.55; word-break: break-word; }
 .dsec ul { margin: 0; padding-left: 14px; }
-.dsec li { font-size: 11.5px; color: var(--muted); line-height: 1.5; }
+.dsec li { font-size: 12px; color: var(--muted); line-height: 1.5; }
 .dplan .pdot { display: inline-block; width: 5px; height: 5px; border-radius: 50%;
-  background: var(--faint); margin-right: 5px; vertical-align: middle; }
+  background: var(--faint); margin-right: 6px; vertical-align: middle; }
 .dplan .pdot.in_progress { background: var(--accent); }
 .dplan .pdot.completed { background: var(--ok); }
 .dplan .pdot.cancelled { background: var(--border); }
 .dacc li::marker { color: var(--point); }
 .dsec a { color: var(--accent); text-decoration: none; }
-.did { font-size: 10px; color: var(--faint); font-family: ui-monospace, monospace; }
+.did { font-size: 11px; color: var(--faint); font-family: ui-monospace, monospace; }
 
 /* 灵感区 */
 .insp-add { display: flex; gap: 4px; padding: 0 6px; }
@@ -187,17 +197,17 @@
 .insp-add button { flex: 0 0 auto; width: 28px; background: var(--card); border: 1px solid var(--border-soft);
   border-radius: 8px; color: var(--muted); cursor: pointer; font-size: 14px; line-height: 1; }
 .insp-add button:hover { border-color: var(--accent); color: var(--accent); }
-.irow { padding: 6px 8px; border-radius: 9px; display: flex; flex-direction: column; gap: 3px; }
+.irow { padding: 6px 8px; border-radius: 10px; display: flex; flex-direction: column; gap: 4px; }
 .irow:hover { background: var(--panel); }
 .irow.st-archived .itext { color: var(--faint); text-decoration: line-through; }
 .irow.st-adopted .itext { color: var(--muted); }
-.iline { display: flex; align-items: flex-start; gap: 5px; }
+.iline { display: flex; align-items: flex-start; gap: 6px; }
 .itext { flex: 1; min-width: 0; font-size: 12px; color: var(--text); line-height: 1.5;
   display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .imeta { display: flex; flex-wrap: wrap; gap: 4px; }
-.itag { font-size: 10px; color: var(--muted); border: 1px solid var(--border-soft);
-  border-radius: 5px; padding: 0 4px; }
-.ist { font-size: 10px; color: var(--faint); }
+.itag { font-size: 11px; color: var(--muted); border: 1px solid var(--border-soft);
+  border-radius: 6px; padding: 0 4px; }
+.ist { font-size: 11px; color: var(--faint); }
 
 /* ── D 轮：看板弹窗（同源布局的宽面）──────────────────────────────────────────
    侧栏（窄栏）与弹窗（宽面）共用同一份 layout.sections 与同一批渲染器；
@@ -207,13 +217,13 @@
   align-items: center; justify-content: center; z-index: 95; padding: 24px; }
 .board-win[hidden] { display: none; }
 .bw-panel { width: min(1080px, 96vw); max-height: 88vh; background: var(--bg);
-  border: 1px solid var(--border-soft); border-radius: 14px; box-shadow: 0 24px 64px rgba(31,31,29,.22);
+  border: 1px solid var(--border-soft); border-radius: 14px; box-shadow: var(--shadow-lg);
   display: flex; flex-direction: column; overflow: hidden; }
 .bw-top { display: flex; align-items: center; gap: 8px; padding: 10px 12px;
   border-bottom: 1px solid var(--border-soft); }
 .bw-tabs { display: flex; gap: 6px; flex: 1; }
 .bw-tabs button { background: transparent; border: 1px solid transparent; color: var(--muted);
-  border-radius: 8px; padding: 5px 12px; font-size: 12.5px; cursor: pointer; }
+  border-radius: 8px; padding: 6px 12px; font-size: 13px; cursor: pointer; }
 .bw-tabs button.on { border-color: var(--accent); color: var(--text); background: var(--card); }
 .bw-close { background: none; border: 0; color: var(--faint); cursor: pointer; font-size: 15px;
   padding: 2px 6px; border-radius: 6px; }
@@ -222,80 +232,80 @@
 .bw-foot2 { padding: 6px 14px 10px; color: var(--faint); font-size: 11px; }
 
 .bw-group { display: flex; align-items: center; gap: 6px; padding: 10px 2px 4px;
-  color: var(--faint); font-size: 10.5px; letter-spacing: .4px; }
+  color: var(--faint); font-size: 11px; letter-spacing: .4px; }
 .bw-group .tcnt { margin-left: auto; }
 
 /* 任务卡：弹窗里默认全展开，两栏栅格——宽面存在的全部理由就是「能摊开看」 */
-.bw-card { border: 1px solid var(--border-soft); border-radius: 11px; padding: 10px 12px;
+.bw-card { border: 1px solid var(--border-soft); border-radius: 10px; padding: 10px 12px;
   margin-bottom: 8px; display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
   gap: 4px 18px; background: var(--card); }
 .bw-card.st-doing { border-color: var(--accent); }
-.bw-card.st-blocked { border-color: #ff6b6b; }
+.bw-card.st-blocked { border-color: var(--err); }
 .bw-head { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; }
-.bw-title { font-weight: 700; font-size: 13.5px; flex: 1; min-width: 0; }
+.bw-title { font-weight: 600; font-size: 13px; flex: 1; min-width: 0; }
 .bw-st { font-size: 11px; color: var(--muted); border: 1px solid var(--border-soft);
-  border-radius: 6px; padding: 0 5px; }
+  border-radius: 6px; padding: 0 6px; }
 .bw-head button { background: none; border: 1px solid var(--border-soft); color: var(--muted);
-  border-radius: 6px; padding: 1px 7px; font-size: 11px; cursor: pointer; white-space: nowrap; }
+  border-radius: 6px; padding: 2px 8px; font-size: 11px; cursor: pointer; white-space: nowrap; }
 .bw-head button:hover { border-color: var(--accent); color: var(--text); }
 .bw-head button:disabled { opacity: .5; cursor: default; }
-.bw-goal { grid-column: 1 / -1; margin: 2px 0 0; font-size: 12.5px; color: var(--muted); }
+.bw-goal { grid-column: 1 / -1; margin: 2px 0 0; font-size: 13px; color: var(--muted); }
 .bw-bar { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; font-size: 11px;
   color: var(--faint); }
-.bw-bar i { display: block; height: 5px; border-radius: 3px; background: var(--accent); }
+.bw-bar i { display: block; height: 5px; border-radius: 4px; background: var(--accent); }
 .bw-bar::before { content: ""; order: -1; }
 .bw-res { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px;
-  font-size: 11.5px; color: var(--text); padding: 4px 0; border-top: 1px dashed var(--border-soft); }
-.bw-k { color: var(--faint); font-size: 10.5px; }
-.bw-skill { font-size: 10.5px; color: var(--muted); border: 1px solid var(--border-soft);
-  border-radius: 5px; padding: 0 4px; }
+  font-size: 12px; color: var(--text); padding: 4px 0; border-top: 1px dashed var(--border-soft); }
+.bw-k { color: var(--faint); font-size: 11px; }
+.bw-skill { font-size: 11px; color: var(--muted); border: 1px solid var(--border-soft);
+  border-radius: 6px; padding: 0 4px; }
 .bw-skill.tool { border-style: dashed; }
 .bw-sec { font-size: 12px; color: var(--text); min-width: 0; }
-.bw-sec b { display: block; color: var(--faint); font-size: 10.5px; font-weight: 700;
+.bw-sec b { display: block; color: var(--faint); font-size: 11px; font-weight: 600;
   letter-spacing: .4px; margin-bottom: 2px; }
 .bw-sec ul { margin: 0; padding-left: 16px; }
 .bw-sec li { line-height: 1.6; }
-.bw-owner { margin-left: 6px; font-size: 10px; color: var(--point);
-  border: 1px solid var(--point); border-radius: 5px; padding: 0 4px; }
+.bw-owner { margin-left: 6px; font-size: 11px; color: var(--point);
+  border: 1px solid var(--point); border-radius: 6px; padding: 0 4px; }
 .bw-owner.o-subagent { color: var(--accent); border-color: var(--accent); }
-.bw-kids { display: flex; flex-wrap: wrap; gap: 5px; }
-.bw-kid { font-size: 11px; border: 1px solid var(--border-soft); border-radius: 7px;
-  padding: 1px 6px; color: var(--muted); }
-.bw-kid i { font-style: normal; color: var(--faint); margin-left: 4px; font-size: 10px; }
+.bw-kids { display: flex; flex-wrap: wrap; gap: 6px; }
+.bw-kid { font-size: 11px; border: 1px solid var(--border-soft); border-radius: 8px;
+  padding: 2px 6px; color: var(--muted); }
+.bw-kid i { font-style: normal; color: var(--faint); margin-left: 4px; font-size: 11px; }
 .bw-kid.st-done { opacity: .65; }
 .bw-meta { grid-column: 1 / -1; border-top: 1px dashed var(--border-soft); padding-top: 4px;
-  font-size: 11.5px; color: var(--muted); }
-.bw-insp { font-size: 10.5px; color: var(--faint); border: 1px solid var(--border-soft);
-  border-radius: 5px; padding: 0 4px; }
-.bw-links { margin-top: 4px; display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
-.bw-turn { font-size: 10.5px; border: 1px solid var(--accent); color: var(--accent);
-  border-radius: 5px; padding: 0 5px; cursor: help; }
-.empty-inline { color: var(--faint); font-size: 11.5px; }
+  font-size: 12px; color: var(--muted); }
+.bw-insp { font-size: 11px; color: var(--faint); border: 1px solid var(--border-soft);
+  border-radius: 6px; padding: 0 4px; }
+.bw-links { margin-top: 4px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.bw-turn { font-size: 11px; border: 1px solid var(--accent); color: var(--accent);
+  border-radius: 6px; padding: 0 6px; cursor: help; }
+.empty-inline { color: var(--faint); font-size: 12px; }
 .bw-foot { margin-top: 4px; }
-.bw-statline { font-size: 11.5px; color: var(--muted); margin: 8px 0 0; }
+.bw-statline { font-size: 12px; color: var(--muted); margin: 8px 0 0; }
 .bw-body.metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
   gap: 8px; align-items: start; }
 .metric.wide { flex-direction: column; align-items: flex-start; gap: 2px; }
 .bw-body.metrics .bw-statline { grid-column: 1 / -1; }
-.bw-insp-row { display: flex; align-items: flex-start; gap: 8px; padding: 7px 8px;
-  border-radius: 9px; border: 1px solid var(--border-soft); margin-bottom: 5px; }
+.bw-insp-row { display: flex; align-items: flex-start; gap: 8px; padding: 8px 8px;
+  border-radius: 10px; border: 1px solid var(--border-soft); margin-bottom: 6px; }
 .bw-insp-row .itext { flex: 1; }
 .bw-insp-meta { display: flex; gap: 4px; align-items: center; flex-wrap: wrap; }
 .bw-insp-act { display: flex; gap: 2px; }
 .bw-insp-act button { background: none; border: 0; color: var(--faint); cursor: pointer;
-  font-size: 12px; padding: 0 3px; }
+  font-size: 12px; padding: 0 4px; }
 .bw-insp-act button:hover { color: var(--accent); }
 .bw-insp-row.st-archived { opacity: .6; }
 
 /* 灵感就地编辑与行内确认（侧栏与弹窗共用） */
-.insp-edit { flex: 1; min-width: 0; font-size: 12px; padding: 2px 5px;
+.insp-edit { flex: 1; min-width: 0; font-size: 12px; padding: 2px 6px;
   border: 1px solid var(--accent); border-radius: 6px; background: var(--card); color: var(--text); }
 .insp-confirm { display: flex; align-items: center; gap: 6px; padding: 4px 6px;
-  font-size: 11.5px; color: var(--muted); background: var(--card-2); border-radius: 7px; }
+  font-size: 12px; color: var(--muted); background: var(--card-2); border-radius: 8px; }
 .insp-confirm span { flex: 1; }
 .insp-confirm button { border: 1px solid var(--border-soft); background: var(--card);
-  color: var(--text); border-radius: 6px; padding: 1px 8px; font-size: 11px; cursor: pointer; }
-.insp-confirm button.yes { border-color: #ff6b6b; color: #ff6b6b; }
+  color: var(--text); border-radius: 6px; padding: 2px 8px; font-size: 11px; cursor: pointer; }
+.insp-confirm button.yes { border-color: var(--err); color: var(--err); }
 .irow .iedit, .irow .irm { background: none; border: 0; color: var(--faint); cursor: pointer;
   font-size: 11px; padding: 0 2px; }
 .irow .iedit:hover, .irow .irm:hover { color: var(--accent); }
@@ -303,35 +313,35 @@
 /* ── 左侧看板（任务 + 灵感）：单会话形态 ─────────────────────────────────────
    分区顺序固定、组序由状态机决定——「有约束的排布」是看板可被信任的前提。
    折叠复用既有 .sidebar.collapsed（margin-left:-264px），故分区必须撑满同一宽度。 */
-.ist { font-size: 10px; color: var(--faint); }
+.ist { font-size: 11px; color: var(--faint); }
 
 /* ── C 轮：评价体系与布局驱动章节 ─────────────────────────────────────────────
    1. 验收结论徽章（行内）+ 可执行检查列表（详情里）——把「自证」变成「证据」的可见面。
    2. 指标卡（metrics 章节）：看板自己回答「有多少活没跑验收」。
    3. #board-sections 是章节容器：kind 顺序由 app-board.js 钉死（任务→指标→灵感）。 */
-.tverdict { flex: 0 0 auto; font-size: 10px; padding: 0 5px; border-radius: 5px; line-height: 15px;
+.tverdict { flex: 0 0 auto; font-size: 11px; padding: 0 6px; border-radius: 6px; line-height: 15px;
   border: 1px solid var(--border); color: var(--muted); }
 .tverdict.v-pass { color: var(--ok); border-color: var(--ok); }
-.tverdict.v-fail { color: #ff6b6b; border-color: #ff6b6b; }
+.tverdict.v-fail { color: var(--err); border-color: var(--err); }
 .tverdict.v-pending { color: var(--point); border-color: var(--point); }
 .dchecks { margin: 0; padding-left: 14px; }
-.dchecks li { display: flex; align-items: baseline; gap: 5px; font-size: 11.5px; color: var(--muted); }
+.dchecks li { display: flex; align-items: baseline; gap: 6px; font-size: 12px; color: var(--muted); }
 .cdot { width: 6px; height: 6px; border-radius: 50%; background: var(--faint); flex: 0 0 auto; }
 .cdot.pass { background: var(--ok); }
-.cdot.fail { background: #ff6b6b; }
+.cdot.fail { background: var(--err); }
 .cdot.skip { background: var(--border); }
-.cmeta { margin-left: auto; font-size: 10px; color: var(--faint); font-family: ui-monospace, monospace; }
+.cmeta { margin-left: auto; font-size: 11px; color: var(--faint); font-family: ui-monospace, monospace; }
 .dverdict { margin: 4px 0 0; font-size: 11px; color: var(--muted); }
 .dverdict.v-pass { color: var(--ok); }
-.dverdict.v-fail { color: #ff6b6b; }
+.dverdict.v-fail { color: var(--err); }
 
 /* 指标卡：两列网格（标签 + 值），hint 占整行 */
 .sec-body.metrics { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 2px 6px; }
-.metric { display: flex; flex-direction: column; gap: 1px; padding: 7px 8px; border-radius: 9px;
+.metric { display: flex; flex-direction: column; gap: 2px; padding: 8px 8px; border-radius: 10px;
   background: var(--card); border: 1px solid var(--border-soft); min-width: 0; }
-.metric .mlabel { font-size: 10px; color: var(--faint); letter-spacing: .3px; }
-.metric .mvalue { font-size: 15px; font-weight: 700; color: var(--text); }
-.metric .mhint { grid-column: 1 / -1; font-size: 10px; color: var(--faint); }
+.metric .mlabel { font-size: 11px; color: var(--faint); letter-spacing: .3px; }
+.metric .mvalue { font-size: 15px; font-weight: 600; color: var(--text); }
+.metric .mhint { grid-column: 1 / -1; font-size: 11px; color: var(--faint); }
 
 /* 章节容器：与既有分区同宽，撑满侧栏（折叠仍复用 .sidebar.collapsed） */
 #board-sections { display: flex; flex-direction: column; gap: 10px; min-height: 0; flex: 1; }
@@ -341,7 +351,7 @@
 
   .main { flex: 1; display: flex; flex-direction: column; min-width: 0; background: var(--panel); }
   header {
-    display: flex; align-items: center; gap: 12px; padding: 11px 16px;
+    display: flex; align-items: center; gap: 12px; padding: 12px 16px;
     border-bottom: 1px solid var(--border-soft); background: var(--panel);
   }
   header .toggle { background: none; border: 1px solid var(--border); color: var(--muted);
@@ -351,8 +361,8 @@
   header .title small { color: var(--faint); font-weight: 400; margin-left: 8px; font-size: 12px; }
   header .spacer { flex: 1; }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); transition: background .2s; }
-  .dot.live { background: var(--ok); box-shadow: 0 0 0 3px rgba(61,138,95,.18); }
-  header .status { color: var(--muted); font-size: 12.5px; }
+  .dot.live { background: var(--ok); box-shadow: 0 0 0 3px rgba(61,138,95,.16); }
+  header .status { color: var(--muted); font-size: 13px; }
   header .gear { background: none; border: 1px solid var(--border); color: var(--muted);
     border-radius: 8px; padding: 6px 12px; }
   header .gear:hover { color: var(--text); border-color: var(--accent); }
@@ -362,17 +372,17 @@
 
   /* ── 消息 ── */
   .ev.user { display: flex; justify-content: flex-end; align-items: center; gap: 8px; }
-  .ev.user .bubble { background: var(--card-2); color: var(--text); border: 1px solid var(--border-soft); padding: 10px 15px; border-radius: 16px 16px 4px 16px;
+  .ev.user .bubble { background: var(--card-2); color: var(--text); border: 1px solid var(--border-soft); padding: 10px 16px; border-radius: 14px 14px 4px 14px;
     max-width: 78%; word-break: break-word; line-height: 1.6; }
   .ev.user .bubble .txt { white-space: pre-wrap; }
   .ev.assistant .card { background: var(--card); border: 1px solid var(--border-soft); border-radius: var(--radius);
     padding: 14px 18px; }
-  .ev.assistant .meta { color: var(--faint); font-size: 11.5px; margin-bottom: 8px; display: flex; align-items: center; gap: 7px; }
+  .ev.assistant .meta { color: var(--faint); font-size: 12px; margin-bottom: 8px; display: flex; align-items: center; gap: 8px; }
   .ev.assistant .meta .who { color: var(--point); font-weight: 600; }
 
   /* ── 回滚 / 重新生成（R2）：hover 显现 ── */
   .rb-btn, .rg-btn { opacity: 0; pointer-events: none; transition: opacity .12s; background: var(--card-2);
-    border: 1px solid var(--border); color: var(--muted); border-radius: 8px; padding: 4px 11px; font-size: 11.5px; white-space: nowrap; }
+    border: 1px solid var(--border); color: var(--muted); border-radius: 8px; padding: 4px 12px; font-size: 12px; white-space: nowrap; }
   .ev.user:hover .rb-btn, .ev.assistant:hover .rg-btn { opacity: 1; pointer-events: auto; }
   .rb-btn:hover, .rg-btn:hover { color: var(--text); border-color: var(--accent); }
   .ev.assistant .meta .rg-btn { margin-left: auto; }
@@ -380,17 +390,17 @@
   /* ── 附件（R3）：气泡内重放 + composer 待发条 ── */
   .batts { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
   .batt-img { max-width: 240px; max-height: 180px; border-radius: 10px; display: block; border: 1px solid var(--border-soft); }
-  .batt-file { background: var(--card); border: 1px solid var(--border-soft); border-radius: 8px; padding: 3px 10px; font-size: 12px; color: var(--muted); }
+  .batt-file { background: var(--card); border: 1px solid var(--border-soft); border-radius: 8px; padding: 4px 10px; font-size: 12px; color: var(--muted); }
   .atts { max-width: 820px; margin: 0 auto 8px; display: flex; gap: 8px; flex-wrap: wrap; }
-  .att { display: flex; align-items: center; gap: 7px; background: var(--card-2); border: 1px solid var(--border-soft);
+  .att { display: flex; align-items: center; gap: 8px; background: var(--card-2); border: 1px solid var(--border-soft);
     border-radius: 8px; padding: 4px 8px; font-size: 12px; }
   .att img { width: 40px; height: 40px; object-fit: cover; border-radius: 6px; }
   .att .rm { cursor: pointer; color: var(--faint); font-size: 14px; }
   .att .rm:hover { color: var(--err); }
   .ev.error .banner { background: rgba(201,79,79,.08); border: 1px solid rgba(201,79,79,.4); color: var(--err);
-    border-radius: 10px; padding: 9px 14px; font-family: Consolas, monospace; font-size: 12.5px; white-space: pre-wrap; }
+    border-radius: 10px; padding: 10px 14px; font-family: Consolas, monospace; font-size: 13px; white-space: pre-wrap; }
   .ev.compaction { text-align: center; color: var(--faint); font-size: 12px; }
-  .ev.compaction .line { display: inline-block; padding: 3px 14px; border: 1px dashed var(--border); border-radius: 12px; }
+  .ev.compaction .line { display: inline-block; padding: 4px 14px; border: 1px dashed var(--border); border-radius: 10px; }
   .ev.subagent .card { background: linear-gradient(0deg, var(--accent-soft), transparent); border: 1px solid rgba(38,37,30,.2);
     border-radius: var(--radius); padding: 10px 16px; color: var(--muted); }
   .ev.subagent .card b { color: var(--point); }
@@ -399,9 +409,9 @@
   details.think { margin: 0 0 10px; background: var(--accent-soft); border: 1px solid var(--border-soft);
     border-radius: 10px; overflow: hidden; }
   details.think[hidden] { display: none; }
-  details.think summary { cursor: pointer; padding: 7px 12px; list-style: none; font-size: 12.5px;
-    color: var(--muted); display: flex; align-items: center; gap: 7px; user-select: none; }
-  details.think .think-body { padding: 2px 12px 11px; color: var(--faint); font-size: 12.5px;
+  details.think summary { cursor: pointer; padding: 8px 12px; list-style: none; font-size: 13px;
+    color: var(--muted); display: flex; align-items: center; gap: 8px; user-select: none; }
+  details.think .think-body { padding: 2px 12px 12px; color: var(--faint); font-size: 13px;
     white-space: pre-wrap; word-break: break-word; line-height: 1.65; max-height: 320px; overflow: auto; }
   /* 过程链框：思考段 + 工具卡统一收纳（回合级），最终答案在框外。
      固定宽度不随屏幕延伸；pbody 定高内部滚动（内容再多框不变长）。
@@ -410,8 +420,8 @@
      回看靠 pbody 滚动条。 */
   details.process { margin: 0; max-width: 820px; background: var(--accent-soft); border: 1px solid var(--border-soft);
     border-radius: 10px; overflow: hidden; }
-  details.process summary { cursor: pointer; padding: 7px 12px; list-style: none; font-size: 12.5px;
-    color: var(--muted); display: flex; align-items: center; gap: 7px; user-select: none; }
+  details.process summary { cursor: pointer; padding: 8px 12px; list-style: none; font-size: 13px;
+    color: var(--muted); display: flex; align-items: center; gap: 8px; user-select: none; }
   details.process .plabel { font-weight: 600; color: var(--text); }
   details.process .pbody { padding: 2px 10px 10px; display: flex; flex-direction: column; gap: 8px;
     max-height: 16vh; overflow-y: auto; }
@@ -419,20 +429,20 @@
      时子项被等比压扁（工具卡挤成 2px 横条、看不到溢出滚动条）。flex-shrink:0 让子项保持
      自然高度，超出部分交由 overflow-y: auto 滚动。 */
   details.process .pbody > * { flex-shrink: 0; }
-  details.process .think-body { padding: 2px 4px 0; color: var(--muted); font-size: 12.5px;
+  details.process .think-body { padding: 2px 4px 0; color: var(--muted); font-size: 13px;
     white-space: pre-wrap; word-break: break-word; line-height: 1.65; }
-  details.process .think-label, details.subagent .think-label { padding: 2px 4px 0; font-size: 11.5px;
+  details.process .think-label, details.subagent .think-label { padding: 2px 4px 0; font-size: 12px;
     color: var(--point); font-weight: 600; }
   details.process details.tool { background: var(--card); }
-  .ev.assistant .stats { margin-top: 9px; padding-top: 8px; border-top: 1px dashed var(--border-soft);
-    color: var(--faint); font-size: 11.5px; display: flex; gap: 14px; flex-wrap: wrap; }
+  .ev.assistant .stats { margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--border-soft);
+    color: var(--faint); font-size: 12px; display: flex; gap: 14px; flex-wrap: wrap; }
   .ev.assistant .stats[hidden] { display: none; }
   .ev.assistant.streaming .md::after { content: "\2588"; color: var(--point); animation: blink 1s step-end infinite; }
   @keyframes blink { 50% { opacity: 0; } }
 
   /* ── 工具卡片 ── */
   details.tool { background: var(--card); border: 1px solid var(--border-soft); border-radius: var(--radius); overflow: hidden; }
-  details.tool summary { cursor: pointer; padding: 11px 15px; list-style: none; display: flex; align-items: center; gap: 10px; font-size: 13.5px; }
+  details.tool summary { cursor: pointer; padding: 12px 16px; list-style: none; display: flex; align-items: center; gap: 10px; font-size: 13px; }
   details.tool summary::-webkit-details-marker { display: none; }
   .statedot { width: 9px; height: 9px; border-radius: 50%; flex: 0 0 auto; background: var(--faint); position: relative; }
   details.tool:not(.done):not(.fail) .statedot { background: var(--accent); }
@@ -445,34 +455,34 @@
   details.tool summary .ms { color: var(--muted); margin-left: auto; font-size: 12px; }
   details.tool summary .chev { color: var(--faint); transition: transform .15s; }
   details.tool[open] summary .chev { transform: rotate(90deg); }
-  details.tool .body { padding: 4px 15px 14px; border-top: 1px solid var(--border-soft); }
+  details.tool .body { padding: 4px 16px 14px; border-top: 1px solid var(--border-soft); }
   details.tool .body .sec { margin-top: 10px; }
-  details.tool .body .sec .lbl { color: var(--faint); font-size: 11px; text-transform: uppercase; letter-spacing: .5px; margin-bottom: 5px; }
+  details.tool .body .sec .lbl { color: var(--faint); font-size: 11px; letter-spacing: .5px; margin-bottom: 6px; }
   @keyframes pulse { 0% { transform: scale(.8); opacity: .7; } 100% { transform: scale(1.6); opacity: 0; } }
 
   /* ── 代码块 + markdown ── */
-  pre.code { background: var(--code-bg); border: 1px solid var(--border-soft); border-radius: 10px; margin: 10px 0; overflow: hidden; color: #e8e4da; }
-  pre.code .cb-head { display: flex; align-items: center; padding: 6px 12px; border-bottom: 1px solid #3a382f; }
-  pre.code .cb-lang { color: #a39e92; font-size: 11.5px; font-family: Consolas, monospace; }
-  pre.code .cb-copy { margin-left: auto; background: none; border: 1px solid #4a463c; color: #a39e92;
-    border-radius: 6px; padding: 2px 9px; font-size: 11.5px; }
-  pre.code .cb-copy:hover { color: #e8e4da; border-color: var(--accent); }
-  pre.code pre { margin: 0; padding: 12px 14px; overflow-x: auto; font: 12.5px/1.55 Consolas, "SF Mono", monospace; white-space: pre; color: #e8e4da; }
+  pre.code { background: var(--code-bg); border: 1px solid var(--border-soft); border-radius: 10px; margin: 10px 0; overflow: hidden; color: var(--code-fg); }
+  pre.code .cb-head { display: flex; align-items: center; padding: 6px 12px; border-bottom: 1px solid var(--code-line); }
+  pre.code .cb-lang { color: var(--code-dim); font-size: 12px; font-family: Consolas, monospace; }
+  pre.code .cb-copy { margin-left: auto; background: none; border: 1px solid var(--code-line); color: var(--code-dim);
+    border-radius: 6px; padding: 2px 10px; font-size: 12px; }
+  pre.code .cb-copy:hover { color: var(--code-fg); border-color: var(--accent); }
+  pre.code pre { margin: 0; padding: 12px 14px; overflow-x: auto; font: 13px/1.55 Consolas, "SF Mono", monospace; white-space: pre; color: var(--code-fg); }
   .md h1, .md h2, .md h3 { margin: 14px 0 8px; line-height: 1.3; }
-  .md h1 { font-size: 1.45em; font-weight: 600; } .md h2 { font-size: 1.25em; font-weight: 600; } .md h3 { font-size: 1.1em; }
+  .md h1 { font-size: 20px; font-weight: 600; } .md h2 { font-size: 17px; font-weight: 600; } .md h3 { font-size: 15px; font-weight: 600; }
   .md p { margin: 8px 0; }
   .md ul, .md ol { margin: 8px 0 8px 24px; }
-  .md li { margin: 3px 0; }
-  .md code { background: var(--card-2); border: 1px solid var(--border-soft); border-radius: 5px; padding: 1px 5px; font: 12.5px Consolas, monospace; color: var(--text); }
+  .md li { margin: 4px 0; }
+  .md code { background: var(--card-2); border: 1px solid var(--border-soft); border-radius: 6px; padding: 2px 6px; font: 13px Consolas, monospace; color: var(--text); }
   .md pre code { border: none; background: none; padding: 0; color: inherit; }
   .md a { color: var(--point); text-decoration: none; }
   .md a:hover { text-decoration: underline; }
   .md blockquote { border-left: 3px solid var(--border); padding-left: 12px; color: var(--muted); margin: 8px 0; }
   .md table { border-collapse: collapse; margin: 8px 0; }
-  .md th, .md td { border: 1px solid var(--border); padding: 5px 10px; font-size: 13px; text-align: left; }
+  .md th, .md td { border: 1px solid var(--border); padding: 6px 10px; font-size: 13px; text-align: left; }
   .md th { background: var(--card-2); font-weight: 600; }
   .md .result-pre { background: var(--code-bg); border-radius: 8px; padding: 10px 12px; overflow-x: auto;
-    font: 12.5px/1.5 Consolas, monospace; white-space: pre-wrap; word-break: break-all; color: #e8e4da; margin-top: 4px; }
+    font: 13px/1.5 Consolas, monospace; white-space: pre-wrap; word-break: break-all; color: var(--code-fg); margin-top: 4px; }
 
   /* ── composer ── */
   footer { border-top: 1px solid var(--border-soft); background: var(--panel); padding: 14px 16px; }
@@ -492,49 +502,49 @@
     display: flex; flex-direction: column; z-index: 20; box-shadow: var(--shadow); }
   #drawer.open { right: 0; }
   #drawer .dhead { display: flex; align-items: center; padding: 14px 18px; border-bottom: 1px solid var(--border-soft); font-weight: 600; }
-  #drawer .dhead .close { margin-left: auto; cursor: pointer; color: var(--muted); background: none; border: none; font-size: 18px; }
+  #drawer .dhead .close { margin-left: auto; cursor: pointer; color: var(--muted); background: none; border: none; font-size: 17px; }
   #drawer .tabs { display: flex; border-bottom: 1px solid var(--border-soft); }
-  #drawer .tabs button { flex: 1; background: none; border: none; color: var(--muted); padding: 11px 0; border-bottom: 2px solid transparent; }
+  #drawer .tabs button { flex: 1; background: none; border: none; color: var(--muted); padding: 12px 0; border-bottom: 2px solid transparent; }
   #drawer .tabs button.on { color: var(--text); border-bottom-color: var(--accent); }
   #drawer .body { flex: 1; overflow-y: auto; padding: 18px; }
   .field { margin-bottom: 14px; }
-  .field label { display: block; color: var(--muted); font-size: 12px; margin-bottom: 5px; }
+  .field label { display: block; color: var(--muted); font-size: 12px; margin-bottom: 6px; }
   .field input, .field select, .field textarea { width: 100%; background: var(--card-2); color: var(--text);
-    border: 1px solid var(--border); border-radius: 9px; padding: 9px 11px; outline: none; }
+    border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; outline: none; }
   .field input:focus, .field select:focus, .field textarea:focus { border-color: var(--accent); }
-  .field textarea { font: 12.5px/1.55 Consolas, monospace; min-height: 280px; resize: vertical; }
-  .btn { background: var(--accent); color: #fff; border: none; border-radius: 9px; padding: 9px 20px; }
+  .field textarea { font: 13px/1.55 Consolas, monospace; min-height: 280px; resize: vertical; }
+  .btn { background: var(--accent); color: #fff; border: none; border-radius: 10px; padding: 10px 20px; }
   .btn:hover { background: var(--accent-2); }
   .btn:disabled { opacity: .5; cursor: default; }
   .btn.ghost { background: none; border: 1px solid var(--border); color: var(--text); }
   .btn.ghost:hover { background: var(--card-2); border-color: var(--accent); }
   .btn.danger { background: none; border: 1px solid var(--err); color: var(--err); }
-  .row { display: flex; gap: 9px; align-items: center; }
-  .hint { color: var(--faint); font-size: 12px; margin: 9px 0; line-height: 1.5; }
+  .row { display: flex; gap: 10px; align-items: center; }
+  .hint { color: var(--faint); font-size: 12px; margin: 10px 0; line-height: 1.5; }
   .site-link { color: var(--point); font-size: 12px; white-space: nowrap; text-decoration: none; }
   .site-link:hover { text-decoration: underline; }
   .flash { font-size: 12px; } .flash.ok { color: var(--ok); } .flash.err { color: var(--err); }
   /* 上游本地网关状态灯（magpie） */
-  .up-state { font-size: 12px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); white-space: nowrap; }
+  .up-state { font-size: 12px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); white-space: nowrap; }
   .up-state.up { color: var(--ok); border-color: var(--ok); }
   .up-state.down { color: var(--warn); border-color: var(--warn); }
-  .toolitem { display: flex; align-items: center; gap: 10px; padding: 9px 11px; border: 1px solid var(--border-soft);
-    border-radius: 9px; margin-bottom: 6px; background: var(--card); cursor: pointer; }
+  .toolitem { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--border-soft);
+    border-radius: 10px; margin-bottom: 6px; background: var(--card); cursor: pointer; }
   .toolitem:hover { border-color: var(--accent); }
   .toolitem input { width: auto; }
   .toolitem .name { font-weight: 600; }
   /* ── MCP 区块（§八）：server 状态行 + 状态徽章 ── */
-  .mcp-server { display: flex; align-items: center; gap: 10px; padding: 7px 11px; margin-bottom: 6px;
-    border: 1px dashed var(--border-soft); border-radius: 9px; background: var(--card); }
+  .mcp-server { display: flex; align-items: center; gap: 10px; padding: 8px 12px; margin-bottom: 6px;
+    border: 1px dashed var(--border-soft); border-radius: 10px; background: var(--card); }
   .mcp-server .name { font-weight: 600; }
   .mcp-server .cnt { color: var(--faint); font-size: 12px; margin-left: auto; }
-  .mcp-status { font-size: 11px; padding: 2px 8px; border-radius: 99px; letter-spacing: .4px; }
+  .mcp-status { font-size: 11px; padding: 2px 8px; border-radius: 999px; letter-spacing: .4px; }
   .mcp-status.st-ready { background: rgba(61,138,95,.14); color: var(--ok); }
   .mcp-status.st-failed { background: rgba(201,79,79,.13); color: var(--err); cursor: help; }
   .mcp-status.st-starting, .mcp-status.st-stopped { background: var(--accent-soft); color: var(--muted); }
   /* ── 技能/MCP 池折叠分组：组头（总开关+来源名+计数+状态灯）默认收起 ── */
-  .tghead { display: flex; align-items: center; gap: 9px; padding: 7px 11px; margin-bottom: 5px;
-    border: 1px dashed var(--border-soft); border-radius: 9px; background: var(--card); cursor: pointer; }
+  .tghead { display: flex; align-items: center; gap: 10px; padding: 8px 12px; margin-bottom: 6px;
+    border: 1px dashed var(--border-soft); border-radius: 10px; background: var(--card); cursor: pointer; }
   .tghead:hover { background: var(--card-2); }
   .tghead .tname { font-weight: 600; }
   .tghead .chev { margin-left: auto; color: var(--faint); font-size: 12px; }
@@ -547,34 +557,34 @@
   .poolhead.collapsible:hover .plabel { color: var(--text); }
   .poolhead .chev { font-size: 11px; color: var(--faint); }
   .poolhead.closed { opacity: .75; }
-  .poolhead .plabel { font-size: 12px; font-weight: 700; letter-spacing: .6px; color: var(--muted); }
+  .poolhead .plabel { font-size: 12px; font-weight: 600; letter-spacing: .3px; color: var(--muted); }
   .poolhead .pcnt { font-size: 11px; color: var(--faint); }
-  .poolhint { font-size: 11.5px; color: var(--faint); margin: -2px 0 6px; }
+  .poolhint { font-size: 12px; color: var(--faint); margin: -2px 0 6px; }
   /* ── P2-D 路由组面板：成员标签与组内 code 片段 ── */
-  .rg-mem { display: inline-block; font: 11.5px Consolas, monospace; color: var(--muted);
-    background: var(--card-2); border: 1px solid var(--border-soft); border-radius: 5px;
-    padding: 1px 6px; margin: 0 4px 4px 0; }
+  .rg-mem { display: inline-block; font: 12px Consolas, monospace; color: var(--muted);
+    background: var(--card-2); border: 1px solid var(--border-soft); border-radius: 6px;
+    padding: 2px 6px; margin: 0 4px 4px 0; }
   .rg-mem:hover { border-color: var(--accent); color: var(--text); }
   #sec-routegroups code { background: var(--card-2); border: 1px solid var(--border-soft);
-    border-radius: 4px; padding: 0 4px; font: 11.5px Consolas, monospace; color: var(--text); }
+    border-radius: 4px; padding: 0 4px; font: 12px Consolas, monospace; color: var(--text); }
   #rg-members { width: 100%; font: 12px Consolas, monospace; }
   .toolitem .chev { margin-left: auto; color: var(--faint); font-size: 12px; transition: transform .15s; }
   .toolitem.open { border-color: var(--accent); }
   .toolitem .badge { margin-left: 6px; }
-  .tooldetail { margin: -4px 0 8px; padding: 9px 12px; border: 1px solid var(--border-soft);
-    border-radius: 0 9px 9px 9px; background: var(--card-2); }
-  .tooldetail .tdesc { font-size: 12.5px; color: var(--muted); line-height: 1.55; white-space: pre-wrap; }
-  .tooldetail .tparams { margin: 7px 0 0; padding: 8px 10px; background: var(--code-bg); color: #e8e2d4;
-    border-radius: 7px; font-size: 11.5px; line-height: 1.6; overflow-x: auto; font-family: Consolas, monospace; white-space: pre; }
-  .skillitem { display: flex; align-items: center; gap: 10px; padding: 9px 11px; border: 1px solid var(--border-soft);
-    border-radius: 9px; margin-bottom: 6px; background: var(--card); cursor: pointer; }
+  .tooldetail { margin: -4px 0 8px; padding: 10px 12px; border: 1px solid var(--border-soft);
+    border-radius: 0 10px 10px 10px; background: var(--card-2); }
+  .tooldetail .tdesc { font-size: 13px; color: var(--muted); line-height: 1.55; white-space: pre-wrap; }
+  .tooldetail .tparams { margin: 8px 0 0; padding: 8px 10px; background: var(--code-bg); color: var(--code-fg);
+    border-radius: 8px; font-size: 12px; line-height: 1.6; overflow-x: auto; font-family: Consolas, monospace; white-space: pre; }
+  .skillitem { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--border-soft);
+    border-radius: 10px; margin-bottom: 6px; background: var(--card); cursor: pointer; }
   .skillitem:hover { border-color: var(--accent); }
   .skillitem .name { font-weight: 600; white-space: nowrap; }
   .skillitem .desc { color: var(--muted); font-size: 12px; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .skillitem .rev { cursor: pointer; opacity: .55; font-size: 13px; }
   .skillitem .rev:hover { opacity: 1; }
   /* Phase A 来源徽章：内置（preset，删除保护）/ 用户（user，可删） */
-  .badge { flex: none; font-size: 11px; line-height: 1; padding: 3px 7px; border-radius: 999px;
+  .badge { flex: none; font-size: 11px; line-height: 1; padding: 4px 8px; border-radius: 999px;
     border: 1px solid var(--border-soft); color: var(--muted); background: transparent; }
   .badge.b-user { color: var(--accent); border-color: var(--accent); }
   .badge.b-skill { color: var(--point); border-color: var(--point); } /* 工具来源徽章：技能名 / MCP server 名 */
@@ -595,7 +605,7 @@
   .sd-overlay { position: fixed; inset: 0; background: rgba(31,31,29,.35); z-index: 95; display: none; }
   .sd-overlay.open { display: block; }
   .sd-panel { position: absolute; top: 0; right: 0; height: 100%; width: min(440px, 92vw);
-    background: var(--paper, #fff); border-left: 1px solid var(--line); box-shadow: -12px 0 32px rgba(31,31,29,.12);
+    background: var(--paper, #fff); border-left: 1px solid var(--line); box-shadow: var(--shadow-side-r);
     display: flex; flex-direction: column; animation: sd-in .18s ease-out; }
   @keyframes sd-in { from { transform: translateX(24px); opacity: .5; } to { transform: none; opacity: 1; } }
   .sd-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px;
@@ -613,7 +623,7 @@
   .fp-overlay { display: none; position: fixed; inset: 0; background: rgba(31,31,29,.45); z-index: 90;
     align-items: center; justify-content: center; }
   .fp-box { display: flex; flex-direction: column; width: min(860px, 92vw); height: min(640px, 88vh);
-    background: var(--paper, #fff); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+    background: var(--paper, #fff); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
   .fp-head { display: flex; align-items: center; justify-content: space-between; gap: 12px;
     padding: 10px 16px; border-bottom: 1px solid var(--line); }
   .fp-name { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -634,52 +644,52 @@
   .si-dot.pending { background: var(--accent); }
   .si-tag { color: var(--accent); font-size: 11px; }
   .si-note { font-size: 12px; color: var(--muted); }
-  .si-enable { padding: 5px 14px; font-size: 12px; }
+  .si-enable { padding: 6px 14px; font-size: 12px; }
   .empty { color: var(--faint); font-size: 13px; padding: 8px 2px; }
 
 
   /* MCP 服务配置区（组内）：env key 输入 + 独立保存 */
-  .tgcfg { margin: 10px 0 4px; padding: 9px 11px; border: 1px dashed var(--border-soft); border-radius: 9px; background: var(--card); }
-  .tgcfg-title { font-size: 12px; font-weight: 700; margin-bottom: 8px; color: var(--muted); }
+  .tgcfg { margin: 10px 0 4px; padding: 10px 12px; border: 1px dashed var(--border-soft); border-radius: 10px; background: var(--card); }
+  .tgcfg-title { font-size: 12px; font-weight: 600; margin-bottom: 8px; color: var(--muted); }
   .tgcfg .field { margin-bottom: 8px; }
 
   /* ── V1 工具卡内联 diff / bash 命令回显（2026-09-08） ── */
-  .diff { margin: 5px 0 0; padding: 6px 8px; background: var(--card-2); border: 1px solid var(--border-soft); border-radius: 8px; font: 12px/1.55 Consolas, ui-monospace, monospace; overflow: auto; max-height: 320px; }
-  .dl { display: block; min-height: 1.45em; white-space: pre-wrap; word-break: break-all; padding: 0 7px; border-radius: 4px; }
+  .diff { margin: 6px 0 0; padding: 6px 8px; background: var(--card-2); border: 1px solid var(--border-soft); border-radius: 8px; font: 12px/1.55 Consolas, ui-monospace, monospace; overflow: auto; max-height: 320px; }
+  .dl { display: block; min-height: 1.45em; white-space: pre-wrap; word-break: break-all; padding: 0 8px; border-radius: 4px; }
   .dl.add { background: rgba(61, 138, 95, .13); color: #2e6b34; }
   .dl.del { background: rgba(194, 106, 69, .13); color: #8a3b1f; }
-  .diff-stats, .cmd-echo { margin: 5px 0 0; padding: 7px 10px; background: var(--card-2); border: 1px solid var(--border-soft); border-radius: 8px; font: 12.5px/1.55 Consolas, ui-monospace, monospace; white-space: pre-wrap; word-break: break-all; color: var(--text); }
+  .diff-stats, .cmd-echo { margin: 6px 0 0; padding: 8px 10px; background: var(--card-2); border: 1px solid var(--border-soft); border-radius: 8px; font: 13px/1.55 Consolas, ui-monospace, monospace; white-space: pre-wrap; word-break: break-all; color: var(--text); }
   .cmd-echo { color: var(--muted); }
 
   /* ── V2 变更聚合：头部 chip + 抽屉条目（2026-09-08） ── */
-  .fcchip { display: inline-flex; align-items: center; gap: 5px; padding: 6px 13px; border-radius: 9px; border: 1px solid var(--border-soft); background: var(--card); color: var(--text); font-size: 12.5px; cursor: pointer; }
+  .fcchip { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 10px; border: 1px solid var(--border-soft); background: var(--card); color: var(--text); font-size: 13px; cursor: pointer; }
   .fcchip:hover { border-color: var(--accent); }
-  .fcchip .cnt { font-weight: 700; }
+  .fcchip .cnt { font-weight: 600; }
   .fc-item { display: flex; align-items: baseline; gap: 8px; cursor: pointer; }
   .fc-item:hover { background: var(--card-2); }
-  .fc-op { flex: 0 0 auto; font-size: 11px; font-weight: 700; padding: 1px 8px; border-radius: 999px; }
+  .fc-op { flex: 0 0 auto; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; }
   .fc-op.write { background: rgba(61, 138, 95, .14); color: var(--ok); }
   .fc-op.edit { background: rgba(194, 106, 69, .15); color: #b45a35; }
-  .fc-path { flex: 1; font: 12.5px Consolas, ui-monospace, monospace; word-break: break-all; color: var(--text); }
+  .fc-path { flex: 1; font: 13px Consolas, ui-monospace, monospace; word-break: break-all; color: var(--text); }
   .fc-empty { color: var(--faint); font-size: 13px; padding: 10px 2px; }
-  .fc-item .fc-diff { flex: 0 0 auto; margin-left: auto; padding: 2px 9px; font-size: 11px; }
-  .fp-note { padding: 5px 12px; font-size: 12px; color: var(--muted); background: var(--card); border-bottom: 1px solid var(--border-soft); }
+  .fc-item .fc-diff { flex: 0 0 auto; margin-left: auto; padding: 2px 10px; font-size: 11px; }
+  .fp-note { padding: 6px 12px; font-size: 12px; color: var(--muted); background: var(--card); border-bottom: 1px solid var(--border-soft); }
   details.tool.fc-flash { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 10px; transition: outline-color .3s; }
 
   /* ── W14 工作区文件树（左侧滑出面板 + 头部入口）2026-09-08 ── */
-  .treebtn { padding: 6px 13px; border-radius: 9px; border: 1px solid var(--border-soft); background: var(--card); color: var(--text); font-size: 12.5px; cursor: pointer; }
+  .treebtn { padding: 6px 12px; border-radius: 10px; border: 1px solid var(--border-soft); background: var(--card); color: var(--text); font-size: 13px; cursor: pointer; }
   .treebtn:hover { border-color: var(--accent); }
   .wsp-overlay { position: fixed; inset: 0; background: rgba(31, 31, 29, .28); display: none; z-index: 90; }
   .wsp-overlay.open { display: block; }
-  .wsp-panel { position: absolute; left: 0; top: 0; bottom: 0; width: min(320px, 86vw); background: var(--bg); border-right: 1px solid var(--border-soft); box-shadow: 12px 0 32px rgba(31,31,29,.12); display: flex; flex-direction: column; }
-  .wsp-head { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--border-soft); font-weight: 700; font-size: 13.5px; }
+  .wsp-panel { position: absolute; left: 0; top: 0; bottom: 0; width: min(320px, 86vw); background: var(--bg); border-right: 1px solid var(--border-soft); box-shadow: var(--shadow-side-l); display: flex; flex-direction: column; }
+  .wsp-head { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--border-soft); font-weight: 600; font-size: 13px; }
   .wsp-cnt { margin-left: auto; color: var(--faint); font-weight: 400; font-size: 12px; }
   .wsp-body { flex: 1; overflow: auto; padding: 10px 12px; font-size: 13px; }
-  .wsp-dir details { margin: 1px 0; }
-  .wsp-dir summary { cursor: pointer; padding: 3px 6px; border-radius: 6px; color: var(--text); list-style-position: outside; }
+  .wsp-dir details { margin: 2px 0; }
+  .wsp-dir summary { cursor: pointer; padding: 4px 6px; border-radius: 6px; color: var(--text); list-style-position: outside; }
   .wsp-dir summary:hover { background: var(--card-2); }
   .wsp-dir .wsp-dir { padding-left: 14px; border-left: 1px dashed var(--border-soft); margin-left: 8px; }
-  .wsp-file { padding: 3px 6px 3px 24px; border-radius: 6px; cursor: pointer; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .wsp-file { padding: 4px 6px 4px 24px; border-radius: 6px; cursor: pointer; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .wsp-file:hover { background: var(--card-2); color: var(--accent); }
   .wsp-empty { color: var(--faint); padding: 12px 4px; font-size: 13px; }
   /* Q1：待发指令队列抽屉（默认空隐藏；与 composer 同一 footer，沿用按钮族） */
@@ -698,12 +708,12 @@
 #queue-list .qitem.resume { outline: 1px dashed var(--muted); }
   #queue-list .qitem .qrun { color: var(--muted); font-size: 12px; padding: 0 6px; }
   /* K1：断线未发出的条目——用警示色边框，和「待续跑」（虚线灰）区分开。 */
-  #queue-list .qitem.offline { outline: 1px solid var(--warn, #c9a227); }
-  #queue-list .qitem.offline .qrun { color: var(--warn, #c9a227); }
+  #queue-list .qitem.offline { outline: 1px solid var(--warn, var(--warn)); }
+  #queue-list .qitem.offline .qrun { color: var(--warn, var(--warn)); }
   /* Q7（I-20261114-03）：停止/刷新后保留下来的待发项——虚线暖色边，可重发可删除。
      与「待续跑」（灰虚线，会自动跑）区分：这两种都不会自己动，等用户决定。 */
-  #queue-list .qitem.halted { outline: 1px dashed var(--warn, #c9a227); }
-  #queue-list .qitem.halted .qrun { color: var(--warn, #c9a227); }
+  #queue-list .qitem.halted { outline: 1px dashed var(--warn, var(--warn)); }
+  #queue-list .qitem.halted .qrun { color: var(--warn, var(--warn)); }
   #queue-list .qitem.restored .qrun { opacity: .8; }
   #queue-list button:disabled { opacity: .35; cursor: default; }
 /* ── F1：折叠与视觉层次 ──────────────────────────────────────────────────────
@@ -715,16 +725,16 @@
    解法只两条，都落在「视觉权重」而不是「藏功能」：
    ① 组头可折叠，落定组（done/cancelled/已采纳/已归档）默认收起成一行；
    ② 活跃组头加深、折叠组头淡出——层次靠对比，不靠加装饰。 */
-.tgroup { cursor: pointer; user-select: none; border-radius: 7px; position: relative; }
+.tgroup { cursor: pointer; user-select: none; border-radius: 8px; position: relative; }
 .tgroup:hover { background: var(--accent-soft); color: var(--muted); }
-.tgroup .tchev { font-size: 9px; opacity: .8; width: 9px; flex: 0 0 auto; }
+.tgroup .tchev { font-size: 11px; opacity: .8; width: 9px; flex: 0 0 auto; }
 /* 折叠的落定组：整体淡出 + 左侧一道细竖线，暗示「这是一段已结束的历史」 */
 .tgroup.shut { opacity: .72; }
 .tgroup.shut::before { content: ""; position: absolute; left: 1px; top: 7px; bottom: 1px;
   width: 2px; border-radius: 2px; background: var(--border); }
 /* 活跃组（计划/进行/验收）：题名加深——这是「现在该看」的那一段 */
 #board-sections > .board-sec[data-kind="tasks"] .tgroup:not(.shut) { color: var(--muted); }
-#board-sections > .board-sec[data-kind="tasks"] .tgroup:not(.shut) span:nth-child(3) { font-weight: 700; }
+#board-sections > .board-sec[data-kind="tasks"] .tgroup:not(.shut) span:nth-child(3) { font-weight: 600; }
 .tgroup.insp-g { padding-top: 10px; }
 
 /* 注意：本文件上方「左侧看板」样式块历史上被整段复制过两次（同一选择器重复声明
@@ -741,63 +751,62 @@
    缺什么不是 UI 忘了做，而是「新增该由观察产生」。 */
 .mem-bar { display: flex; align-items: center; gap: 8px; margin: 4px 0 10px; }
 .mem-bar .btn { padding: 2px 10px; font-size: 12px; }
-.mem-stat { flex: 1; color: var(--faint); font-size: 11.5px; }
+.mem-stat { flex: 1; color: var(--faint); font-size: 12px; }
 .mem-warn { border: 1px solid var(--point); color: var(--point); border-radius: 8px;
-  padding: 7px 10px; font-size: 11.5px; margin-bottom: 8px; line-height: 1.5; }
+  padding: 8px 10px; font-size: 12px; margin-bottom: 8px; line-height: 1.5; }
 .mem-head { display: flex; align-items: baseline; gap: 8px; margin: 14px 0 4px;
   padding-top: 10px; border-top: 1px solid var(--border-soft); }
 .mem-head:first-child { border-top: 0; padding-top: 0; margin-top: 4px; }
-.mem-head .mem-t { font-weight: 700; font-size: 12.5px; }
-.mem-head .mem-m { margin-left: auto; color: var(--faint); font-size: 10.5px; }
+.mem-head .mem-t { font-weight: 600; font-size: 13px; }
+.mem-head .mem-m { margin-left: auto; color: var(--faint); font-size: 11px; }
 .mem-g { display: flex; flex-direction: column; gap: 4px; }
 .mem-g.domain { margin-left: 12px; border-left: 2px solid var(--border-soft); padding-left: 10px; }
-.mem-sec { border: 1px solid var(--border-soft); border-radius: 9px; padding: 7px 10px;
+.mem-sec { border: 1px solid var(--border-soft); border-radius: 10px; padding: 8px 10px;
   background: var(--card); }
-.mem-sh { display: flex; align-items: center; gap: 6px; margin-bottom: 3px; }
-.mem-sid { font-family: ui-monospace, monospace; font-size: 10px; color: var(--faint); }
+.mem-sh { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
+.mem-sid { font-family: ui-monospace, monospace; font-size: 11px; color: var(--faint); }
 .mem-stitle { font-size: 12px; font-weight: 600; flex: 1; min-width: 0;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mem-sbody { font-size: 12px; color: var(--muted); line-height: 1.6; white-space: pre-wrap;
   word-break: break-word; }
-.mem-kind { flex: 0 0 auto; font-size: 10px; border: 1px solid var(--border); border-radius: 5px;
+.mem-kind { flex: 0 0 auto; font-size: 11px; border: 1px solid var(--border); border-radius: 6px;
   padding: 0 4px; color: var(--muted); }
 .mem-kind.k-user { color: var(--point); border-color: var(--point); }
 .mem-kind.k-model { color: var(--accent); border-color: var(--accent); }
-.mem-note { display: flex; align-items: baseline; gap: 6px; font-size: 11.5px;
-  padding: 3px 6px; border-radius: 7px; color: var(--muted); }
+.mem-note { display: flex; align-items: baseline; gap: 6px; font-size: 12px;
+  padding: 4px 6px; border-radius: 8px; color: var(--muted); }
 .mem-note:hover { background: var(--panel); }
 .mem-ntext { flex: 1; min-width: 0; line-height: 1.55; }
-.mem-nid { font-family: ui-monospace, monospace; font-size: 9.5px; color: var(--faint); }
-.mem-ntags { display: flex; gap: 3px; }
+.mem-nid { font-family: ui-monospace, monospace; font-size: 11px; color: var(--faint); }
+.mem-ntags { display: flex; gap: 4px; }
 .mem-del { background: none; border: 0; color: var(--faint); cursor: pointer; font-size: 12px;
-  padding: 0 3px; opacity: 0; }
+  padding: 0 4px; opacity: 0; }
 .mem-sec:hover .mem-del, .mem-note:hover .mem-del, .mem-domain-head:hover .mem-del { opacity: 1; }
 .mem-del:hover { color: var(--err); }
-.mem-domain-head { display: flex; align-items: center; gap: 7px; margin: 10px 0 2px;
-  padding: 3px 6px; border-radius: 7px; background: var(--card-2); }
-.mem-dname { font-weight: 700; font-size: 12px; font-family: ui-monospace, monospace; }
-.mem-cur { font-size: 10px; color: var(--ok); border: 1px solid var(--ok); border-radius: 5px;
+.mem-domain-head { display: flex; align-items: center; gap: 8px; margin: 10px 0 2px;
+  padding: 4px 6px; border-radius: 8px; background: var(--card-2); }
+.mem-dname { font-weight: 600; font-size: 12px; font-family: ui-monospace, monospace; }
+.mem-cur { font-size: 11px; color: var(--ok); border: 1px solid var(--ok); border-radius: 6px;
   padding: 0 4px; }
-.mem-dcnt { margin-left: auto; font-size: 10.5px; color: var(--faint); }
+.mem-dcnt { margin-left: auto; font-size: 11px; color: var(--faint); }
 
 /* ── F3：能力总览（设置抽屉的目录页）─────────────────────────────────────────
    三列并排表达「谁做的决定」，窄屏退化为单列。视觉上刻意做成**目录**而不是仪表盘：
    行可点、字小、没有图表——用户来这里是为了知道「去哪改」，不是为了看报表。 */
-.ov { border: 1px solid var(--border-soft); border-radius: 10px; padding: 9px 11px;
+.ov { border: 1px solid var(--border-soft); border-radius: 10px; padding: 10px 12px;
   margin-bottom: 12px; background: var(--card); }
-.ov-title { font-size: 11px; font-weight: 700; color: var(--faint); letter-spacing: .6px;
-  text-transform: uppercase; margin-bottom: 7px; }
+.ov-title { font-size: 11px; font-weight: 600; color: var(--faint); letter-spacing: .3px; margin-bottom: 8px; }
 .ov-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 4px 14px; }
 .ov-col { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.ov-h { font-size: 11px; font-weight: 700; color: var(--muted); padding: 2px 0 3px;
+.ov-h { font-size: 11px; font-weight: 600; color: var(--muted); padding: 2px 0 4px;
   border-bottom: 1px solid var(--border-soft); margin-bottom: 2px; }
 .ov-row { display: flex; align-items: baseline; gap: 6px; background: none; border: 0;
-  border-radius: 6px; padding: 3px 4px; cursor: pointer; text-align: left; width: 100%; }
+  border-radius: 6px; padding: 4px 4px; cursor: pointer; text-align: left; width: 100%; }
 .ov-row:hover { background: var(--card-2); }
-.ov-k { font-size: 11.5px; color: var(--text); flex: 0 0 auto; }
+.ov-k { font-size: 12px; color: var(--text); flex: 0 0 auto; }
 .ov-v { font-size: 11px; color: var(--faint); margin-left: auto; min-width: 0;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ov-note { font-size: 10.5px; color: var(--faint); line-height: 1.55; margin-top: 8px;
+.ov-note { font-size: 11px; color: var(--faint); line-height: 1.55; margin-top: 8px;
   padding-top: 6px; border-top: 1px dashed var(--border-soft); }
 .bw-trend { grid-column: 1 / -1; margin-top: 10px; }
 .bw-trend-hint { margin-left: 8px; font-size: 11px; color: var(--faint); }
@@ -805,23 +814,23 @@
   padding: 0 2px; }
 .bw-bar-col { flex: 1; display: flex; flex-direction: column; align-items: center;
   justify-content: flex-end; gap: 2px; height: 100%; min-width: 0; }
-.bw-bar-n { font-size: 9.5px; color: var(--faint); line-height: 1; }
+.bw-bar-n { font-size: 11px; color: var(--faint); line-height: 1; }
 /* 柱高 = 当日更新件数；柱内实心 = 其中验收通过的比例 */
-.bw-bar-t { width: 100%; max-width: 34px; background: var(--card-2); border-radius: 3px 3px 0 0;
+.bw-bar-t { width: 100%; max-width: 34px; background: var(--card-2); border-radius: 4px 4px 0 0;
   display: flex; align-items: flex-end; overflow: hidden; min-height: 2px; }
 .bw-bar-t i { display: block; width: 100%; background: var(--ok); }
-.bw-bar-l { font-size: 9.5px; color: var(--faint); line-height: 1; }
-.bw-trend-note { font-size: 10.5px; color: var(--faint); line-height: 1.5; margin-top: 6px; }
+.bw-bar-l { font-size: 11px; color: var(--faint); line-height: 1; }
+.bw-trend-note { font-size: 11px; color: var(--faint); line-height: 1.5; margin-top: 6px; }
 
 /* G5（I-20261108-04 第 3 条）：任务结论区。左侧一道竖线把「结果」从过程里拎出来——
    用户要先知道做成了什么，再决定要不要看计划和人财物。专业结论默认折叠：
    它是给 agent 归纳用的，对人不该是首屏噪音。 */
 .doutcome { border-left: 2px solid var(--accent); padding-left: 8px; }
-.doutcome .obrief { font-size: 12.5px; line-height: 1.6; color: var(--text); margin: 4px 0 0; }
+.doutcome .obrief { font-size: 13px; line-height: 1.6; color: var(--text); margin: 4px 0 0; }
 .doutcome .opro { margin-top: 6px; }
 .doutcome .opro summary { cursor: pointer; font-size: 11px; color: var(--faint); }
 .doutcome .opro summary:hover { color: var(--accent); }
-.doutcome .opro p { font-size: 11.5px; line-height: 1.6; color: var(--muted); margin: 4px 0 0; white-space: pre-wrap; }
+.doutcome .opro p { font-size: 12px; line-height: 1.6; color: var(--muted); margin: 4px 0 0; white-space: pre-wrap; }
 
 /* 车道条（I-20261108-14）：一个任务一条车道，车道 = session（内核按 session_id 上闸，
    并行只可能跨 session）。单车道时整条隐藏——多任务才有意义，单任务多一栏只是噪音。
@@ -830,20 +839,20 @@
    #lanes 是滚动容器 #stream 的首子元素；历史记录自动置底会把整条滚到视口上方
    （实测 top=-4995），含 QQ 车道在内的整排按钮全部不可见。sticky + top:0 让它
    始终停在 #stream 可视区顶部；不透明 --panel 背景遮住下方滚过的消息。 */
-#lanes { display: flex; gap: 6px; align-items: center; padding: 6px 14px; overflow-x: auto; flex: 0 0 auto; border-bottom: 1px solid var(--line, #2a2f3a); position: sticky; top: 0; z-index: 5; background: var(--panel, #f7f7f4); }
+#lanes { display: flex; gap: 6px; align-items: center; padding: 6px 14px; overflow-x: auto; flex: 0 0 auto; border-bottom: 1px solid var(--line, var(--border-soft)); position: sticky; top: 0; z-index: 5; background: var(--panel, #f7f7f4); }
 #lanes[hidden] { display: none; }
-.lane { flex: 0 0 auto; max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; line-height: 1.5; padding: 3px 10px; border: 1px solid var(--line, #2a2f3a); border-radius: 999px; background: var(--card-2, transparent); color: var(--muted); cursor: pointer; }
+.lane { flex: 0 0 auto; max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 1.5; padding: 4px 10px; border: 1px solid var(--line, var(--border-soft)); border-radius: 999px; background: var(--card-2, transparent); color: var(--muted); cursor: pointer; }
 .lane:hover { color: var(--text); border-color: var(--accent); }
 .lane.on { color: var(--text); border-color: var(--accent); font-weight: 600; }
 /* 运行中（后台车道）：左侧脉动圆点。用户要先知道「那边还在干活」才敢切走。 */
-.lane.busy::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); margin-right: 5px; vertical-align: 1px; animation: lanePulse 1.2s ease-in-out infinite; }
+.lane.busy::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); margin-right: 6px; vertical-align: 1px; animation: lanePulse 1.2s ease-in-out infinite; }
 @keyframes lanePulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.25; } }
 
 /* V14（I-20261115-03）：看板弹窗的组级折叠 + 状态筛选条。
    折叠沿用侧栏 .tgroup 的视觉语言（tchev 三角 + shut 淡出），但用 .bw-group
    自己的类名——弹窗组头字号更小、字距更宽，不必强行与侧栏同款。 */
 .bw-group { cursor: pointer; user-select: none; }
-.bw-group .tchev { font-size: 9px; opacity: .8; width: 9px; flex: 0 0 auto; }
+.bw-group .tchev { font-size: 11px; opacity: .8; width: 9px; flex: 0 0 auto; }
 .bw-group.shut { opacity: .72; }
 .bw-group:hover { color: var(--muted); }
 .bw-filter { margin-bottom: 6px; }
@@ -853,35 +862,1846 @@
    152 个模型平铺成下拉是这轮要解决的问题，故这里必须 !important 压掉行内 display。 */
 #tab-llm #llm-model { display: none !important; }
 .mpick-cur { display: inline-flex; align-items: baseline; gap: 6px; max-width: 100%; overflow: hidden;
-  padding: 6px 10px; border-radius: 9px; background: var(--card-2); border: 1px solid var(--border); font-size: 12.5px; }
+  padding: 6px 10px; border-radius: 10px; background: var(--card-2); border: 1px solid var(--border); font-size: 13px; }
 .mpick-cur b { font-weight: 600; word-break: break-all; }
 .mpick-cur.warn { border-color: var(--warn); }
 .mpick-tag { color: var(--faint); font-size: 11px; white-space: nowrap; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.chip { display: inline-flex; align-items: center; gap: 5px; padding: 5px 8px 5px 10px; border-radius: 999px;
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 6px 8px 6px 10px; border-radius: 999px;
   border: 1px solid var(--border); background: var(--card-2); font-size: 12px; cursor: pointer; }
 .chip:hover { border-color: var(--accent); }
 .chip.on { background: var(--accent); border-color: var(--accent); color: #fff; }
 .chip.miss { border-color: var(--warn); }
 .chip.miss .chip-x { color: var(--warn); }
-.chip-x { border: none; background: none; color: var(--faint); font-size: 10px; line-height: 1; padding: 0 0 0 2px; }
+.chip-x { border: none; background: none; color: var(--faint); font-size: 11px; line-height: 1; padding: 0 0 0 2px; }
 .chip.on .chip-x { color: rgba(255,255,255,.75); }
 .chip-x:hover { color: var(--err); }
 .mpick-groups { max-height: 340px; overflow: auto; padding: 4px 6px;
-  border: 1px solid var(--border); border-radius: 9px; background: var(--card-2); }
+  border: 1px solid var(--border); border-radius: 10px; background: var(--card-2); }
 .mpick-group + .mpick-group { border-top: 1px solid var(--border-soft); }
-.mpick-gh { display: flex; align-items: baseline; gap: 8px; padding: 5px 4px; cursor: pointer; user-select: none; }
+.mpick-gh { display: flex; align-items: baseline; gap: 8px; padding: 6px 4px; cursor: pointer; user-select: none; }
 .mpick-gh:hover .mpick-gn { color: var(--text); }
-.mpick-gh .chev { width: 10px; font-size: 10px; color: var(--faint); }
-.mpick-gn { font-size: 12px; font-weight: 700; letter-spacing: .4px; color: var(--muted); }
+.mpick-gh .chev { width: 10px; font-size: 11px; color: var(--faint); }
+.mpick-gn { font-size: 12px; font-weight: 600; letter-spacing: .4px; color: var(--muted); }
 .mpick-gc { font-size: 11px; color: var(--faint); }
 .mpick-group.shut .mpick-gn { opacity: .78; }
 .mpick-gb { padding: 0 0 6px 18px; }
-.mpick-item { display: flex; align-items: baseline; gap: 8px; padding: 4px 6px; border-radius: 7px;
-  cursor: pointer; font-size: 12.5px; }
+.mpick-item { display: flex; align-items: baseline; gap: 8px; padding: 4px 6px; border-radius: 8px;
+  cursor: pointer; font-size: 13px; }
 .mpick-item:hover { background: var(--card); }
 .mpick-item.on { background: var(--accent-soft); font-weight: 600; }
 .mpick-nm { font-family: Consolas, monospace; font-size: 12px; word-break: break-all; }
-.mpick-dn { font-size: 11.5px; color: var(--muted); }
+.mpick-dn { font-size: 12px; color: var(--muted); }
 .mpick-star { margin-left: auto; padding: 0 2px; border: none; background: none; color: var(--faint); font-size: 12px; }
 .mpick-star:hover, .mpick-star.on { color: var(--point); }
+
+/* ════════════════════════════════════════════════════════════════════════════
+   POLISH 层（unslop / Light slop）2026-12-01
+   ────────────────────────────────────────────────────────────────────────────
+   原则：只做「同一套设计语言内的收敛与打磨」——不换色板、不换字族、不改布局
+   骨架。CURSOR 暖色 token（文件头 4-25 行）是 2026-09-06 用户反馈后定下的，
+   属「已经做过的决定」，本轮不动。
+
+   顺序遵循 unslop 九遍：间距 → 文案 → 字阶 → 颜色 → 布局 → 细节 → 视觉 → 动效。
+   本层全部为「新增规则」，不覆盖结构性声明；补丁锚点（730-735 行附近）未触碰。
+   ════════════════════════════════════════════════════════════════════════════ */
+
+/* ── 1. 间距：8px 节奏 + 两栏留白同档 ────────────────────────────────────────
+   原来侧栏 12/10、主区 header 11/16、footer 14/16、抽屉 18 —— 四处各说各话，
+   并排看就是「没对齐」。统一到 8 的倍数，栏与栏之间用同一档，界面立刻安静。 */
+.sidebar { padding: 12px; gap: 12px; }
+header { padding: 12px 16px; }
+footer { padding: 16px; }
+#drawer .body { padding: 16px 20px; }
+#drawer .dhead { padding: 16px 20px; }
+.bw-top { padding: 12px 16px; }
+.bw-root { padding: 12px 16px 4px; }
+.bw-foot2 { padding: 8px 16px 12px; }
+.wrap { gap: 16px; }
+.composer { gap: 12px; }
+.sec-head { padding: 8px 8px 4px; }
+.sec-filter { padding: 0 8px; gap: 6px; }
+.insp-add { padding: 0 8px; }
+.tgroup { padding: 10px 8px 4px; }
+.bw-group { padding: 12px 4px 6px; }
+.sd-head { padding: 14px 18px; }
+.sd-body { padding: 8px 18px 18px; }
+.wsp-head { padding: 14px 16px; }
+.wsp-body { padding: 12px 14px; }
+
+/* ── 2. 文案：把「控件名」从符号里解出来 ────────────────────────────────────
+   图标已经由 .ico 承担语义，按钮里再写「⚙ 设置」就是重复表达。JS 侧的 emoji
+   已换成 inline SVG；HTML 侧的纯文本按钮统一留文字、去符号（见 index.html）。 */
+
+/* ── 3. 字阶：正文 14px/1.7，标题靠字距收紧而不是靠加粗 ─────────────────────
+   字重已全表收敛到 400/600 两档（19 处 700 归并）——多一级粗体带来的是「平」，
+   不是「强」。标题的层级改由字距 + 行高承担。 */
+body { font-size: 14px; line-height: 1.7; }
+.md h1, .md h2, .md h3 { letter-spacing: -.01em; }
+.md h1 { line-height: 1.35; }
+.md h2 { line-height: 1.4; }
+.md p { margin: 9px 0; line-height: 1.75; }
+.md li { margin: 4px 0; }
+.md table th, .md table td { font-size: 13px; }
+header .title { letter-spacing: -.005em; }
+.bw-title { letter-spacing: -.005em; }
+/* 数字要能竖着对齐——徽章 / 计数 / 比例全部等宽数字 */
+.tprio, .tratio, .tdws, .tws, .badge, .bw-st, .bw-kid i, .mem-dcnt,
+.metric .mvalue, .bw-bar-n, .bw-bar-l, .qcnt, #queue-count, .tcnt, .sec-count,
+.did, .mem-nid, .sd-item .sd-idx { font-variant-numeric: tabular-nums; }
+/* 等宽族统一（原来 ui-monospace / Consolas / monospace 三种混用） */
+.did, .cmeta, .mem-sid, .mem-nid, .mem-dname, .fc-path, .mpick-nm,
+.tooldetail .tparams, pre.code, .md .result-pre, .diff, .cmd-echo {
+  font-family: Consolas, ui-monospace, "SF Mono", monospace; }
+
+/* ── 4. 颜色：只补「纸面」这一档，不改色板 ──────────────────────────────────
+   卡片原来是 --card(#f2f1ed) 压在 --panel(#f7f7f4) 上，明度差 5 —— 几乎看不出
+   边界，只能靠描边硬撑，于是满屏细框。改为「纸面浮起」：卡片用 --paper 略亮于
+   底，再配一层 1px 投影。这是同色系内的明度微调，不是换色。 */
+.ev.assistant .card,
+details.tool,
+.artcard,
+.metric,
+.mem-sec,
+.ov,
+.bw-card,
+.toolitem,
+.skillitem,
+.mcp-server,
+.tghead,
+.fcchip,
+.treebtn {
+  background: var(--paper);
+  border-color: var(--line);
+  box-shadow: 0 1px 2px rgba(38,37,29,.035);
+}
+.ev.user .bubble { background: var(--card-2); border-color: var(--line); }
+/* 代码块：底色不动，但「标签栏」与「正文」拉开一档，复制键不再是浮字 */
+pre.code { border-color: rgba(38,37,29,.22); }
+pre.code .cb-head { background: rgba(255,255,255,.04); }
+pre.code pre { line-height: 1.6; }
+.md code { border-color: var(--line); background: var(--card-2); }
+/* 表格：文档感——去掉外框，只留行分隔（框线一多，表格就变 Excel） */
+.md table { border: 0; }
+.md table th, .md table td { border: 0; border-bottom: 1px solid var(--line); padding: 7px 10px; }
+.md table th { background: transparent; border-bottom-color: var(--border); }
+/* 选中色：默认蓝与暖灰打架，改用 accent-soft 的同源强调 */
+::selection { background: rgba(194,106,69,.22); color: var(--text); }
+
+/* ── 5. 布局：两栏的分隔线降到 hairline，视觉上「一片纸」而不是「两个框」 ── */
+.sidebar { border-right-color: var(--line); }
+header { border-bottom-color: var(--line); }
+footer { border-top-color: var(--line); }
+#lanes { border-bottom-color: var(--line); }
+
+/* ── 6. 细节：控件一致性（高度 / 圆角 / 描边一档） ─────────────────────────
+   可点区域最小 28px 高；同一行的按钮高度必须相等——这是「做过的」和「随手搭
+   的」最容易被看出来的地方。 */
+.btn, .treebtn, .fcchip, .sec-filter button, .bw-tabs button,
+.bw-head button, .sd-item .open, #drawer .tabs button { min-height: 30px; }
+.btn { padding: 7px 18px; }
+.btn.ghost { border-color: var(--line); }
+.btn.ghost:hover { border-color: var(--accent); background: var(--card-2); }
+.treebtn, .fcchip { padding: 6px 12px; }
+header .gear, header .toggle { height: 32px; }
+header .gear { padding: 0 12px; }
+.toolitem, .skillitem { padding: 10px 12px; border-radius: 10px; }
+.bw-card { border-radius: 10px; padding: 12px 14px; }
+.modal { border-radius: 14px; }
+.bw-panel { border-radius: 14px; }
+.tooldetail { border-radius: 0 10px 10px 10px; }
+/* 徽章统一：6px 圆角、行高 16、左右 6px —— 原来 5/6/7/8px 四种圆角混在一起 */
+.badge, .tprio, .tws, .tdws, .tverdict, .bw-st, .bw-kid, .bw-skill, .bw-owner,
+.bw-insp, .mem-kind, .mem-cur, .itag, .tmeta span, .bw-ws {
+  border-radius: 6px; padding: 0 6px; line-height: 16px; }
+/* 焦点：键盘可见、鼠标不打扰。原来只有 6 个控件有 focus 态，其余靠 UA 默认蓝环。 */
+:focus-visible { outline: 2px solid var(--point); outline-offset: 2px; border-radius: 6px; }
+input:focus-visible, textarea:focus-visible, select:focus-visible { outline-offset: 1px; }
+/* G2（2026-12-01 反馈）：输入框外圈的珊瑚色外环不协调，取消——键盘焦点仍由
+   内侧炭黑边线（:focus 规则，--accent）承担，hover 时也亮起同一条线。 */
+.composer textarea:focus-visible { outline: none; }
+.composer textarea:hover { border-color: var(--accent); }
+/* 滚动条细一档，颜色入 token */
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-thumb { border-width: 2px; }
+
+/* ── 7. 视觉：图标位（inline SVG，lucide path，无 CDN / 无 icon font） ──────
+   16px 视觉尺寸、1.5 线宽、currentColor —— 换主题色不用改图标。
+   基线用 vertical-align 调，避免与中文混排时上下跳。 */
+.ico {
+  display: inline-block; width: 16px; height: 16px; flex: 0 0 auto;
+  stroke: currentColor; fill: none; stroke-width: 1.5;
+  stroke-linecap: round; stroke-linejoin: round;
+  vertical-align: -3px;
+}
+.ico.sm { width: 13px; height: 13px; vertical-align: -2px; }
+.ico.lg { width: 18px; height: 18px; vertical-align: -4px; }
+/* 按钮里「图标 + 文字」统一 6px 间距（原来靠全角空格和 emoji 自带留白） */
+button > .ico + span, a > .ico + span, .newchat > .ico, .treebtn > .ico,
+header .gear > .ico, .bw-head button > .ico { margin-right: 6px; }
+.artcard .ico { line-height: 1; width: 18px; height: 18px; color: var(--muted); }
+.srcchip .ico, .fcchip .ico { color: var(--muted); }
+.fcchip .cnt, .srcchip .cnt { color: var(--text); }
+
+/* 折叠三角：不再依赖字体里的 ▾/▸（不同字体粗细与位置都不一致），改纯 CSS 三角。
+   JS 里那些 `textContent = "▾"` 的赋值仍然会写，但 font-size:0 让它不可见——
+   这样不必改 8 个 vendor 文件的状态机，视觉已统一。 */
+.tchev, .chev {
+  display: inline-block; font-size: 0 !important; line-height: 0; overflow: hidden;
+  width: 0 !important; height: 0 !important; flex: 0 0 auto; vertical-align: 1px;
+  border-left: 4.5px solid currentColor;
+  border-top: 3.5px solid transparent;
+  border-bottom: 3.5px solid transparent;
+  transition: transform .15s ease;
+}
+details.tool[open] summary .chev,
+.tgroup:not(.shut) .tchev,
+.bw-group:not(.shut) .tchev,
+.poolhead:not(.closed) .chev,
+.tghead.open .chev,
+.toolitem.open .chev,
+.mpick-group:not(.shut) .chev { transform: rotate(90deg); }
+
+/* ── 8. 动效：只保留有信息量的三处，其余一律 120ms 淡入 ────────────────────
+   三处 infinite 都有语义（流式光标 = 还在写；工具脉冲 = 还在跑；车道脉动 =
+   那边还有活在干），不是装饰，保留。其余过渡收敛到 120ms、只动颜色与透明度。 */
+.btn, .treebtn, .fcchip, .trow, .irow, .sess, .toolitem, .skillitem,
+.chip, .lane, .bw-tabs button, #drawer .tabs button, .mpick-item, .ov-row {
+  transition: background-color .12s ease, border-color .12s ease, color .12s ease;
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important;
+    transition-duration: .001ms !important; }
+}
+
+/* ── 9. 图标在不同上下文里的尺寸（同一套 16px 网格，小控件缩到 13） ────────── */
+#queue-list button .ico,
+.mem-del .ico,
+.bw-insp-act button .ico,
+.tref .ico, .iref .ico, .iarc .ico,
+.sess .ops .ico,
+.sec-btn .ico,
+.irow .iedit .ico, .irow .irm .ico { width: 13px; height: 13px; vertical-align: -2px; }
+.artcard > .ico { width: 16px; height: 16px; color: var(--muted); }
+.skillitem .rev .ico { width: 14px; height: 14px; color: var(--faint); }
+.bw-head button .ico, .bw-link .ico { width: 13px; height: 13px; vertical-align: -2px; }
+.qexec .ico, .qup .ico, .qedit .ico, .qcp .ico, .qrm .ico { width: 13px; height: 13px; vertical-align: -2px; }
+/* 图标按钮：不再有「文字基线偏移」问题，统一居中。
+   ⚠ 原来这条是 `button > .ico:only-child { display: block }`，是个真 bug：
+   `:only-child` 只数**元素**子节点，数不到旁边那个文字节点，于是「图标 + 文字」的
+   按钮也被判成纯图标 → svg 变块级、独占一行，文字被挤到第二行。全站实测 44 个
+   按钮中招；只有 #gear 看得出来，因为它高度写死 32px（scrollHeight 40 / clientHeight
+   30，文字从下沿漏出框外），而 .treebtn 被两行内容撑到 52px，把问题藏在了高度里。
+   纯图标按钮（toggle / attach / close）改由 flex 居中，见文末「V1 头部控件」一节；
+   这条只留真正需要 block 的那几个。 */
+.mem-del > .ico, .irow .iedit > .ico, .irow .irm > .ico {
+  display: block; margin: 0 auto; }
+.sub-text .ico, .banner .ico { width: 14px; height: 14px; vertical-align: -2px; margin-right: 4px; }
+.think-label .ico, details.process .think-label .ico { width: 13px; height: 13px; vertical-align: -2px; }
+/* 星标：描边 = 未收藏，实心 = 已收藏（同一个 path，只换 fill） */
+.ico-on { fill: currentColor; stroke: currentColor; }
+.mpick-star .ico { width: 14px; height: 14px; vertical-align: -2px; }
+.chip-x .ico { width: 12px; height: 12px; vertical-align: -2px; }
+
+/* 字重收两档：正文 400 / 强调 600。strong/b 显式定死，避免 bolder 在 600 父级上算出 700 */
+strong, b, .md strong, .md b, .md h1, .md h2, .md h3, .md h4,
+.sd-item b, .ev .card b, .tooldetail b { font-weight: 600; }
+.md h1, .md h2 { font-weight: 600; }
+
+/* ════════════════════════════════════════════════════════════════════════════
+   V 轮（2026-12-01）：玻璃层 + 镜头光 + 头部控件对齐
+
+   三件事各自独立，互不依赖：
+     1. 头部控件对齐 —— 同一行四个按钮原来是 32 / 32 / 52 / 52 三种高度。高的那两个
+        不是「设计成 52」，而是被「图标 + 文字被挤成两行」撑出来的（真因见上方
+        「图标按钮」那条注释）。改成 inline-flex 单行居中后，高度自然收敛到 34。
+     2. 玻璃层 —— 只给「浮在内容之上」的六块面板（抽屉 / 模态 / 看板 / 文件预览 /
+        侧滑 / 工作区树）。半透明 + 背景模糊 + 1px 内高光；暖色 token 一个不动：
+        玻璃感来自「透出后面的东西」，不来自加色，所以这里没有任何新的色值，
+        只有 --paper 的 72% 透明版本。@supports 兜底，不支持 backdrop-filter 的
+        浏览器保持原不透明底色，不退化成「半透明糊字」。
+     3. 镜头光 —— 光点跟指针走。CSS 负责画（radial-gradient），JS 只写 --mx/--my
+        两个变量（vendor/app-gloss.js）。刻意不做「装饰性反光」：光的位置由指针
+        决定，指针不动它就是一张静止的纸。
+   ════════════════════════════════════════════════════════════════════════════ */
+
+/* ── V1. 头部控件：一行四钮同高 ───────────────────────────────────────────────
+   .treebtn 原来是 padding 6px + 两行内容 = 52.1px，.gear 写死 32px（于是文字漏出），
+   #toggle 是 32×32 方钮。统一到 34px：34 = 16px 图标 + 上下各 9px 呼吸，与 8px
+   间距节奏同源，也正好是 min-height 30 那一档之上最小的一级。 */
+header .treebtn, header .gear, header .toggle { height: 34px; }
+header .treebtn, header .gear { padding: 0 12px; }
+header .toggle { width: 34px; height: 34px; }
+/* 图标 + 文字一律 flex 单行居中。`button:has(> .ico)` 是兜底：JS 动态生成的按钮
+   （重新生成 / 工具行 / 记忆行）不写类名，只能按「有直接图标子节点」认。 */
+.treebtn, .gear, .newchat, .fcchip, .bw-head button, .sd-item .open,
+button:has(> .ico) {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+}
+/* 原来靠 .ico 的 margin-right: 6px 顶间距（1037-1038 行），改 flex + gap 后会和
+   gap 叠加成 12px，故清零；图标自身的 vertical-align 在 flex 里也不再生效。 */
+.treebtn > .ico, .gear > .ico, .newchat > .ico, .fcchip > .ico,
+.bw-head button > .ico, .sd-item .open > .ico,
+button:has(> .ico) > .ico { margin-right: 0; }
+
+/* ── V2. 玻璃层：只给「浮在内容之上」的六块面板 ───────────────────────────────
+   注意是「面板」不是「卡片」：正文里的卡片若也半透明，滚动时后面的文字会透出来，
+   那是廉价玻璃，不是毛玻璃。 */
+:root {
+  --glass: rgba(251, 250, 248, .72);       /* = --paper #fbfaf8 的 72% 版本，同一个暖白 */
+  --glass-line: rgba(255, 255, 255, .65);  /* 上沿 1px 内高光 —— 玻璃的「厚度」就这一笔 */
+}
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  #drawer, .modal, .bw-panel, .fp-box, .sd-panel, .wsp-panel {
+    background: var(--glass);
+    -webkit-backdrop-filter: blur(18px) saturate(1.4);
+    backdrop-filter: blur(18px) saturate(1.4);
+  }
+  /* 各自的投影不一样（抽屉 / 侧滑往侧面投，弹窗往四周投），逐块保留原投影，
+     只把内高光叠在最前面 —— 不要用一个统一阴影把既有层次抹平。 */
+  #drawer { box-shadow: inset 0 1px 0 var(--glass-line), var(--shadow-side-r); }
+  .sd-panel { box-shadow: inset 0 1px 0 var(--glass-line), var(--shadow-side-r); }
+  .wsp-panel { box-shadow: inset 0 1px 0 var(--glass-line), var(--shadow-side-l); }
+  .modal, .bw-panel, .fp-box { box-shadow: inset 0 1px 0 var(--glass-line), var(--shadow-lg); }
+}
+/* 遮罩统一到 .30：四个浮层原来 .34 / .35 / .35 / .28 各不相同，深浅不一在互相切换
+   时会「闪一下」。统一后模糊透出的底色也稳定，不会一深一浅显脏。 */
+.modal-mask, .board-win, .sd-overlay, .wsp-overlay { background: rgba(31, 31, 29, .30); }
+
+/* ── V3. 镜头光：光点跟指针走 ─────────────────────────────────────────────────
+   --mx/--my 由 vendor/app-gloss.js 写入；默认值 50% / 0% 是「脚本没跑起来」时的
+   静态顶部反光 —— 所以这个效果在 JS 挂掉时退化为一块静止高光，不会变成死白，
+   也不会因为变量缺失整条 background 失效。 */
+.treebtn, .gear, .newchat, .chip,
+.ev.assistant .card, .bw-card, .trow, .ov-row { position: relative; }
+.treebtn::after, .gear::after, .newchat::after, .chip::after,
+.ev.assistant .card::after, .bw-card::after, .trow::after, .ov-row::after {
+  content: ""; position: absolute; inset: 0; border-radius: inherit;
+  pointer-events: none; opacity: 0; transition: opacity .18s ease;
+}
+/* 小控件（按钮 / chip）：面积小、文字短，光可以亮一点，读得出来是「打光」 */
+.treebtn::after, .gear::after, .newchat::after, .chip::after {
+  background: radial-gradient(200px circle at var(--mx, 50%) var(--my, 0%),
+    rgba(255, 255, 255, .34), rgba(255, 255, 255, .07) 42%, transparent 68%);
+}
+/* 大面（卡片 / 列表行）：同一束光摊在整块面上，峰值必须压下来，否则会洗掉正文。
+   0.16 是在 14px/1.7 正文上肉眼「有反光但不影响读」的上限。 */
+.ev.assistant .card::after, .bw-card::after, .trow::after, .ov-row::after {
+  background: radial-gradient(260px circle at var(--mx, 50%) var(--my, 0%),
+    rgba(255, 255, 255, .16), rgba(255, 255, 255, .04) 42%, transparent 70%);
+}
+.treebtn:hover::after, .gear:hover::after, .newchat:hover::after, .chip:hover::after,
+.ev.assistant .card:hover::after, .bw-card:hover::after,
+.trow:hover::after, .ov-row:hover::after { opacity: 1; }
+/* 触摸屏没有 hover 语义，别留一块常亮的光 */
+@media (hover: none) {
+  .treebtn::after, .gear::after, .newchat::after, .chip::after,
+  .ev.assistant .card::after, .bw-card::after, .trow::after, .ov-row::after { display: none; }
+}
+
+/* ── V4. 抽屉 tab：7 个挤在 419px 里，每个 60px ───────────────────────────────
+   实测每个 tab 恰好 60px（flex:1 均分），文字 14px 是正文档，而同类控件（.bw-tabs）
+   已经是 13px。降到 13px 与控件档一致，60px 的格子里就多出 6px 余量，中文不再贴边。 */
+#drawer .tabs button { font-size: 13px; letter-spacing: .2px; }
+
+/* ════════════════════════════════════════════════════════════════════════════
+   V 轮（2026-12-01）：玻璃层 + 镜头光 + 头部控件对齐
+
+   三件事各自独立，互不依赖：
+     1. 头部控件对齐 —— 同一行四个按钮原来是 32 / 32 / 52 / 52 三种高度。高的那两个
+        不是「设计成 52」，而是被「图标 + 文字被挤成两行」撑出来的（真因见上方
+        「图标按钮」那条注释）。改成 inline-flex 单行居中后，高度自然收敛到 34。
+     2. 玻璃层 —— 只给「浮在内容之上」的六块面板（抽屉 / 模态 / 看板 / 文件预览 /
+        侧滑 / 工作区树）。半透明 + 背景模糊 + 1px 内高光；暖色 token 一个不动：
+        玻璃感来自「透出后面的东西」，不来自加色，所以这里没有任何新的色值，
+        只有 --paper 的 72% 透明版本。@supports 兜底，不支持 backdrop-filter 的
+        浏览器保持原不透明底色，不退化成「半透明糊字」。
+     3. 镜头光 —— 光点跟指针走。CSS 负责画（radial-gradient），JS 只写 --mx/--my
+        两个变量（vendor/app-gloss.js）。刻意不做「装饰性反光」：光的位置由指针
+        决定，指针不动它就是一张静止的纸。
+   ════════════════════════════════════════════════════════════════════════════ */
+
+/* ── V1. 头部控件：一行四钮同高 ───────────────────────────────────────────────
+   .treebtn 原来是 padding 6px + 两行内容 = 52.1px，.gear 写死 32px（于是文字漏出），
+   #toggle 是 32×32 方钮。统一到 34px：34 = 16px 图标 + 上下各 9px 呼吸，与 8px
+   间距节奏同源，也正好是 min-height 30 那一档之上最小的一级。 */
+header .treebtn, header .gear, header .toggle { height: 34px; }
+header .treebtn, header .gear { padding: 0 12px; }
+header .toggle { width: 34px; height: 34px; }
+/* 图标 + 文字一律 flex 单行居中。`button:has(> .ico)` 是兜底：JS 动态生成的按钮
+   （重新生成 / 工具行 / 记忆行）不写类名，只能按「有直接图标子节点」认。 */
+.treebtn, .gear, .newchat, .fcchip, .bw-head button, .sd-item .open,
+button:has(> .ico) {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+}
+/* 原来靠 .ico 的 margin-right: 6px 顶间距（1037-1038 行），改 flex + gap 后会和
+   gap 叠加成 12px，故清零；图标自身的 vertical-align 在 flex 里也不再生效。 */
+.treebtn > .ico, .gear > .ico, .newchat > .ico, .fcchip > .ico,
+.bw-head button > .ico, .sd-item .open > .ico,
+button:has(> .ico) > .ico { margin-right: 0; }
+
+/* ── V2. 玻璃层：只给「浮在内容之上」的六块面板 ───────────────────────────────
+   注意是「面板」不是「卡片」：正文里的卡片若也半透明，滚动时后面的文字会透出来，
+   那是廉价玻璃，不是毛玻璃。 */
+:root {
+  --glass: rgba(251, 250, 248, .72);       /* = --paper #fbfaf8 的 72% 版本，同一个暖白 */
+  --glass-line: rgba(255, 255, 255, .65);  /* 上沿 1px 内高光 —— 玻璃的「厚度」就这一笔 */
+}
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  #drawer, .modal, .bw-panel, .fp-box, .sd-panel, .wsp-panel {
+    background: var(--glass);
+    -webkit-backdrop-filter: blur(18px) saturate(1.4);
+    backdrop-filter: blur(18px) saturate(1.4);
+  }
+  /* 各自的投影不一样（抽屉 / 侧滑往侧面投，弹窗往四周投），逐块保留原投影，
+     只把内高光叠在最前面 —— 不要用一个统一阴影把既有层次抹平。 */
+  #drawer { box-shadow: inset 0 1px 0 var(--glass-line), var(--shadow-side-r); }
+  .sd-panel { box-shadow: inset 0 1px 0 var(--glass-line), var(--shadow-side-r); }
+  .wsp-panel { box-shadow: inset 0 1px 0 var(--glass-line), var(--shadow-side-l); }
+  .modal, .bw-panel, .fp-box { box-shadow: inset 0 1px 0 var(--glass-line), var(--shadow-lg); }
+}
+/* 遮罩统一到 .30：四个浮层原来 .34 / .35 / .35 / .28 各不相同，深浅不一在互相切换
+   时会「闪一下」。统一后模糊透出的底色也稳定，不会一深一浅显脏。 */
+.modal-mask, .board-win, .sd-overlay, .wsp-overlay { background: rgba(31, 31, 29, .30); }
+
+/* ── V3. 镜头光：光点跟指针走 ─────────────────────────────────────────────────
+   --mx/--my 由 vendor/app-gloss.js 写入；默认值 50% / 0% 是「脚本没跑起来」时的
+   静态顶部反光 —— 所以这个效果在 JS 挂掉时退化为一块静止高光，不会变成死白，
+   也不会因为变量缺失整条 background 失效。 */
+.treebtn, .gear, .newchat, .chip,
+.ev.assistant .card, .ev.user .bubble, .bw-card, .trow, .ov-row { position: relative; }
+.treebtn::after, .gear::after, .newchat::after, .chip::after,
+.ev.assistant .card::after, .ev.user .bubble::after, .bw-card::after, .trow::after, .ov-row::after {
+  content: ""; position: absolute; inset: 0; border-radius: inherit;
+  pointer-events: none; opacity: 0; transition: opacity .18s ease;
+}
+/* 小控件（按钮 / chip）：面积小、文字短，光可以亮一点，读得出来是「打光」 */
+.treebtn::after, .gear::after, .newchat::after, .chip::after {
+  background: radial-gradient(200px circle at var(--mx, 50%) var(--my, 0%),
+    rgba(255, 255, 255, .34), rgba(255, 255, 255, .07) 42%, transparent 68%);
+}
+/* 大面（卡片 / 列表行）：同一束光摊在整块面上，峰值必须压下来，否则会洗掉正文。
+   0.16 是在 14px/1.7 正文上肉眼「有反光但不影响读」的上限。 */
+.ev.assistant .card::after, .bw-card::after, .trow::after, .ov-row::after {
+  background: radial-gradient(260px circle at var(--mx, 50%) var(--my, 0%),
+    rgba(255, 255, 255, .16), rgba(255, 255, 255, .04) 42%, transparent 70%);
+}
+/* G 轮 G3：用户气泡同款镜头光，但气泡底色比卡片高（更接近白），峰值压一档防糊字 */
+.ev.user .bubble::after {
+  background: radial-gradient(240px circle at var(--mx, 50%) var(--my, 0%),
+    rgba(255, 255, 255, .26), rgba(255, 255, 255, .05) 42%, transparent 70%);
+}
+.treebtn:hover::after, .gear:hover::after, .newchat:hover::after, .chip:hover::after,
+.ev.assistant .card:hover::after, .ev.user .bubble:hover::after, .bw-card:hover::after,
+.trow:hover::after, .ov-row:hover::after { opacity: 1; }
+/* G 轮 G3：消息悬浮（Gemini 式）——微微抬起 + 一道暖影。位移 1px、周期 .18s，
+   与「动效只动 transform/opacity/box-shadow」的口径一致；reduce 名单在文件尾归零。 */
+.ev.assistant .card { transition: transform .18s ease, box-shadow .18s ease; }
+.ev.user .bubble { transition: transform .18s ease, box-shadow .18s ease; }
+.ev.user .bubble:hover, .ev.assistant .card:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 3px 12px rgba(28, 27, 25, .07);
+}
+/* 触摸屏没有 hover 语义，别留一块常亮的光 */
+@media (hover: none) {
+  .treebtn::after, .gear::after, .newchat::after, .chip::after,
+  .ev.assistant .card::after, .ev.user .bubble::after, .bw-card::after, .trow::after, .ov-row::after { display: none; }
+}
+
+/* ── V4. 抽屉 tab：7 个挤在 419px 里，每个 60px ───────────────────────────────
+   实测每个 tab 恰好 60px（flex:1 均分），文字 14px 是正文档，而同类控件（.bw-tabs）
+   已经是 13px。降到 13px 与控件档一致，60px 的格子里就多出 6px 余量，中文不再贴边。 */
+#drawer .tabs button { font-size: 13px; letter-spacing: .2px; }
+
+/* ════════════════════════════════════════════════════════════════════════════
+   L 轮（2026-12-01）：布局五条里的 L1–L4 全部落地，L5 只做头部那一条
+
+   上一轮报告 §9 只给了建议没动手，理由是 L4 要动结构。用户说「完全实施」，
+   于是这里把四条的**实测判据**也写在注释里：每条都能在 chk_layout.js 里对上
+   一个数字，不是「看起来顺眼了」。
+   ════════════════════════════════════════════════════════════════════════════ */
+
+/* ── L1. 头部状态：一个 8px 的点 + 一段 26px 的字，各占一个 flex 位 ───────────
+   实测改前：#conn 8px ⊕ gap 12 ⊕ #status 26px，两侧再各留 12px —— 46px 的横向
+   成本只买到「一个点」和「一段孤立文字」，读起来是两件事而不是一个状态。
+   改成一个 chip：点画在 #status::before 上，颜色由 :has(#conn.live) 决定 ——
+   `.live` 的增删本来就是 app-events.js 的连接生命周期，这里不复制那份判断，
+   只读它的结果。@supports 兜底：不支持 :has() 的浏览器保持原样（原样能用）。
+   注：#status 为空串 = 连接正常（onopen 时 setStatus("")），此时 chip 收成一个
+   小圆点，也正好把原来那条 26px 的空 span 收掉。 */
+@supports selector(:has(*)) {
+  header #conn { display: none; }
+  header .status {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 4px 9px; border-radius: 999px; line-height: 1;
+    border: 1px solid var(--border-soft); background: var(--card);
+    font-size: 12px; color: var(--muted);
+  }
+  header .status:empty { padding: 4px; }
+  header .status::before {
+    content: ''; width: 7px; height: 7px; border-radius: 50%;
+    background: var(--faint); flex: 0 0 auto; transition: background .2s;
+  }
+  header:has(#conn.live) .status::before {
+    background: var(--ok); box-shadow: 0 0 0 3px rgba(61, 138, 95, .14);
+  }
+}
+
+/* ── L2. 侧栏：任务区 46vh 小滚动框 + 灵感区 flex:1 = 一块吃不完的死白 ────────
+   实测改前：任务区 sec-body clientH 414（=46vh）/ scrollH 778（13 件，内部滚），
+   灵感区 sec 高 237.7 而内容只有 58.4 —— 179px 死白，而且它把任务区挤成了
+   「小窗口里再滚一次」。
+   改法是把两层滚动收成一层：整个 #board-sections 滚，任务区不再自带 max-height，
+   灵感区不再吃剩余空间（flex:0 0 auto = 有多高要多高）。 */
+#board-sections { overflow-y: auto; overflow-x: hidden; }
+#board-sections > .board-sec[data-kind="tasks"] .sec-body { max-height: none; overflow: visible; }
+#board-sections > .board-sec[data-kind="inspirations"] { flex: 0 0 auto; min-height: 0; }
+
+/* ── L3. 抽屉 tab：7 格 × 60px，加图标后改两行（图标在上、文字在下）─────────
+   标记侧的图标见 index.html 的 .tabs；这里只给排版。高度仍是 48px（改前 48.1），
+   所以抽屉头部总高不变，正文不会跟着跳。 */
+#drawer .tabs button {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 3px; padding: 7px 0 6px;
+}
+#drawer .tabs button .ico { width: 15px; height: 15px; opacity: .85; }
+#drawer .tabs button.on .ico { opacity: 1; }
+
+/* ── L4. 看板弹窗：1755px 的内容塞进 690px，滚 2.5 屏才看到第二件事 ──────────
+   分栏：左边一列是「这一屏到底有几件事」，右边是挑中那件的全部细节。
+   左边每行 27px 上下，13 件也才 350px —— 一屏装得下，滚轮只剩右边一张卡。
+   （渲染侧改动见 vendor/app-board.js 的 renderWinTasks，那里才是卡片生成地） */
+.bw-body.bw-split {
+  display: grid; grid-template-columns: minmax(240px, 340px) minmax(0, 1fr);
+  gap: 14px; align-items: start;
+}
+.bw-list { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.bw-row {
+  display: flex; align-items: center; gap: 7px; width: 100%; min-width: 0;
+  padding: 6px 8px; border-radius: 8px; text-align: left;
+  background: none; border: 1px solid transparent; color: var(--text); cursor: pointer;
+}
+.bw-row:hover { background: var(--card); }
+.bw-row.on { background: var(--card); border-color: var(--border); }
+.bw-row .bw-rtitle {
+  flex: 1; min-width: 0; font-size: 13px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.bw-row .bw-prog { font-size: 11px; color: var(--faint); font-family: ui-monospace, monospace; }
+.bw-row .tverdict { flex: 0 0 auto; }
+.bw-row .tdot { flex: 0 0 auto; }
+.bw-detail { min-width: 0; }
+.bw-detail > .bw-card { margin-bottom: 0; }
+
+/* ── L5（只做头部这一条）：header 上下各 12px 的内边距，34px 的按钮只撑到 59px ──
+   收到 8px → 50px，首屏多回 9px。其余「三个 lane 标题吃纵向」属于信息架构，不动。 */
+header { padding: 8px 16px; }
+
+/* ── L 轮 U8：验收量出来的两处偏差（U5 写的是意图，这里是实测后的修正）───────
+   1. `.board-sec` 的 flex 是 `0 1 auto` —— 可以收缩。把 max-height 拿掉之后，
+      任务区的内容需要 971px，而它被压到 589px：内容不是被裁掉，而是溢出到灵感区
+      上面（overflow:visible），量出来 sec-body 的 scrollHeight - clientHeight = 382。
+      不收缩才谈得上「整列一层滚动」。
+   2. 抽屉 tab 的行高继承了正文的 22.1px（1.7），两行排下来 55.1px，比改前的 48.1
+      高了 7px —— 抽屉正文会跟着往下跳。tab 是控件不是正文，按 1.15 收回来。 */
+#board-sections > .board-sec { flex: 0 0 auto; }
+#drawer .tabs button { line-height: 1.15; }
+
+/* ════════════════════════════════════════════════════════════════════════════
+   T 轮（2026-12-01）：观感重塑 —— 六条建议全量落地
+
+   §10 诊断出的根因是「细节改了，层级还是平的」，量化如下（改前实测）：
+     1. 首屏 67,305 个字符里 54,670 个是 14px/400（81%），最大字号 17px 只承担
+        15 个字符 —— 整个界面只有「正文」和「略小一点的正文」两档，没有标题层；
+     2. 首屏 298 个元素带 1px 边框，其中 105 个在第 2 层、111 个在第 3 层
+        —— 卡片套工具卡套代码块，每层都描边；
+     3. 面板 #f7f7f4 与卡片 #fbfaf8 的相对亮度只差 7.2/255，底与面板同色
+        —— 分层几乎不可见，只能靠描边硬撑（这正是第 2 条的成因）；
+     4. 间距取值里 6px 出现 114 次、8px 97 次、4px 87 次 —— 碎到没有节奏；
+        圆角 14 种取值；
+     5. 消息卡 780px 撑满主区，左右留白只靠 20px padding；
+     6. 陶土 --point 散在 28 处浅底上，没有一处「看一眼就记住」的地方。
+
+   本层六条逐一对应，判据全部机检：.scratch/chk_t.js（15 条断言，改前 15/15 FAIL，
+   改后须全 PASS）。所有改动都在暖色 token 的骨架内，不换色板、不换字族。
+   ════════════════════════════════════════════════════════════════════════════ */
+
+/* ── T0. 先修 5 个「从来没生效过」的 token（真 bug，不是风格问题）──────────
+   文件头把它们写成了自引用：`--code-fg: var(--code-fg)`。自定义属性的自引用
+   是**循环引用**，按 CSS 规范整条声明在计算值阶段被丢弃，变量于是「未定义」。
+   后果是实测出来的：pre.code 的 color 回落到继承的 --text(#26251e)，压在
+   --code-bg(#1b1913) 上 —— 对比度 1.14:1，深底印深字，等于看不见。
+   滚动条同理：`background: var(--scroll)` 无效 → 退回浏览器默认滚动条。
+   这几个值本来就是「把硬编码收进 token」那次重构留下的空壳，现在补真值。 */
+:root {
+  --code-fg: #e9e2d4;                        /* 深底上的正文 */
+  --code-dim: #98907f;                       /* 语言标签 / 复制键 */
+  --code-line: rgba(255, 255, 255, .09);     /* 代码块分隔线 */
+  --scroll: rgba(38, 37, 30, .17);
+  --scroll-h: rgba(38, 37, 30, .30);
+}
+
+/* ── T1. 明度阶梯：232 / 243 / 254，每档差 11 ─────────────────────────────
+   原来是 236.7(页底) / 236.7(面板) / 243.9(卡)：底与面板同色，卡片只差 7.2。
+   现在页底最暗、主区中间、卡片几乎纯白 —— 三层靠明度说清「谁浮在谁上面」，
+   卡片于是不再需要 1px 描边来证明自己是卡片（这是 T2 的前提）。 */
+:root {
+  --bg: #ebe8e0;        /* 页底 / 侧栏：最暗一档 */
+  --panel: #f6f3ec;     /* 主区面板：中间一档 */
+  --card: #f0ece3;      /* 内嵌块 / 中性填充 */
+  --card-2: #e6e1d6;    /* 输入框 / 用户气泡 / hover */
+  --paper: #fffefb;     /* 卡片 / 浮层纸面：最亮一档 */
+  --line: rgba(38, 37, 30, .085);
+  --shadow: 0 1px 2px rgba(38, 37, 29, .05), 0 10px 28px rgba(38, 37, 29, .07);
+}
+
+/* ── T2. 减边框：同一片区域最多一层框，其余交给底色差 ─────────────────────
+   首屏 298 个带框元素，216 个在第 2 层及更深。规则不是「一律去线」，而是
+   「明度能分开的地方就不画线」：消息卡（白）浮在面板上不再描边；工具卡折叠
+   时干脆不要底色（55 条折行变成干净的文本行，展开才显形）。 */
+.ev.assistant .card,
+.ev.subagent .card {
+  border: 0;
+  box-shadow: 0 1px 2px rgba(38, 37, 29, .045), 0 2px 10px rgba(38, 37, 29, .05);
+}
+details.process { border: 0; background: rgba(38, 37, 30, .045); }
+details.tool { border: 0; background: transparent; box-shadow: none; border-radius: 10px; }
+details.process details.tool { background: transparent; }
+details.tool:hover { background: rgba(38, 37, 30, .055); }
+/* 展开态才「显形」：一次只说一件事，收起时它只是一行摘要 */
+details.tool[open], details.tool[open]:hover { background: var(--card); }
+details.tool .body { border-top: 1px solid var(--line); padding: 8px 16px 16px; }
+/* 深底代码块自己就是边界，不需要再描一圈 */
+pre.code { border: 0; }
+.md code { border: 0; }
+.sidebar { border-right-color: transparent; }
+
+/* ── T3. 标题层：26 / 19 / 16 / 15 四级阶梯 ───────────────────────────────
+   改前 h1=20 h2=17 h3=15 而正文 14 —— 四级里三级几乎重合，读起来像「同一段
+   话的一部分」。现在正文 15、h3 16、h2 19、h1 26：相邻两级至少差 1.5px，
+   主标题与正文差 11px。大字号靠收紧字距（-.022em）保持紧凑，不靠加粗。 */
+.md { font-size: 15px; line-height: 1.78; }
+.md h1 { font-size: 26px; font-weight: 700; line-height: 1.24; letter-spacing: -.022em; margin: 30px 0 14px; }
+.md h2 { font-size: 19px; font-weight: 600; line-height: 1.35; letter-spacing: -.016em; margin: 26px 0 10px; }
+.md h3 { font-size: 16px; font-weight: 600; line-height: 1.4;  letter-spacing: -.008em; margin: 20px 0 8px; }
+.md p { margin: 12px 0; line-height: 1.78; }
+.md ul, .md ol { margin: 12px 0 12px 26px; }
+.md li { margin: 6px 0; }
+.md > :first-child { margin-top: 0; }
+.md > :last-child { margin-bottom: 0; }
+header .title { font-size: 16px; letter-spacing: -.015em; }
+header .title small { font-size: 12.5px; letter-spacing: 0; }
+#drawer .dhead, .modal .mhead { font-size: 16.5px; letter-spacing: -.01em; }
+.bw-title { font-size: 14px; }
+.sec-head { letter-spacing: .06em; }
+.poolhead .plabel { font-size: 13px; }
+details.tool summary { font-size: 13.5px; }
+details.tool summary .name { letter-spacing: -.005em; }
+
+/* ── T4. 栅格：间距只留 4/8/12/16/24/32，圆角只留 6/10/14 ─────────────────
+   间距节奏改了 5 处（都在首屏可见区），圆角从 14 种收到 3 种。留白放在
+   纵向：`#stream` 上下 32/24、消息之间 24、卡片内 18/24 —— 横向列宽反而
+   收到 736，因为一行 90 个汉字读起来是「表格」不是「文章」。 */
+.wrap { gap: 24px; max-width: 800px; padding: 0 32px; }
+#stream { padding: 32px 0 24px; }
+.ev.assistant .card { padding: 18px 24px; }
+.ev.assistant .meta { margin-bottom: 10px; }
+footer { padding: 16px 24px; }
+.sidebar { padding: 16px 12px; gap: 12px; }
+.sec-body { gap: 4px; }
+.sec-head { padding: 12px 8px 4px; }
+.trow { padding: 8px 10px; }
+.tgroup { padding: 12px 8px 4px; }
+/* 圆角三档：小件 6 / 面 10 / 浮层 14 */
+.tprio, .tws, .tdws, .badge, .itag, .bw-st, .bw-kid, .bw-skill, .bw-owner,
+.bw-insp, .mem-kind, .mem-cur, .tmeta span, .bw-ws, .md code,
+.att, .batt-file, .sec-filter button, .bw-tabs button,
+.insp-add input, .insp-add button { border-radius: 6px; }
+.treebtn, .fcchip, .btn, .toolitem, .skillitem, .bw-card,
+.metric, .ov, .mem-sec, .artcard { border-radius: 10px; }
+.modal, .bw-panel { border-radius: 14px; }
+
+/* ── T5. 一个视觉锚点：陶土只出现在「品牌 / 当前 / 焦点」三处 ──────────────
+   改前 --point 散在 28 处浅底 + 1 处实色上，散而不聚，等于没有品牌色。
+   主 CTA 保持炭黑（2026-09-06 的反馈：大面积橙刺眼），陶土只承担「标识」——
+   品牌 logo、指针所在的行、焦点环。三处之外不出现，它才记得住。 */
+.sidebar .brand { padding: 8px 10px 14px; margin-bottom: 4px; gap: 10px;
+  border-bottom: 1px solid var(--line); font-size: 14.5px; }
+.sidebar .brand .logo { width: 24px; height: 24px; border-radius: 7px; font-weight: 700;
+  background: linear-gradient(140deg, #dc8055, var(--point) 58%, #8c462a);
+  box-shadow: 0 2px 6px rgba(194, 106, 69, .30), inset 0 1px 0 rgba(255, 255, 255, .28); }
+.trow:hover { background: rgba(194, 106, 69, .07); border-color: transparent; }
+.irow:hover { background: rgba(194, 106, 69, .07); }
+.bw-row.on { background: rgba(194, 106, 69, .09); border-color: rgba(194, 106, 69, .32); }
+
+/* ── T6. 可读性收口：承载信息的次要文字一律 --muted，不留在 --faint ────────
+   T1 把侧栏压到 235 之后，逐对量对比度（.scratch/chk_visual2.js）暴露出四个
+   2.5–3.0 的地方 —— 全是 --faint(#99948a) 压在浅暖底上：
+       消息 meta 2.99 / 工具轮次 2.72 / 侧栏区块标题 2.47 / 侧栏比例 2.47
+   （WCAG AA 正文要 4.5，12px 也不能例外。）这不是「颜色浅一点更好看」的
+   问题，是「读不清」。处理分两档，不搞一刀切：
+     · 承载信息的那几处（谁说的/耗时/第几轮/区块名/进度）提到 --muted；
+     · --faint 整体上提一档，只留给真正的装饰（分隔标签、时间戳）。
+   陶土同理：--point(#c26a45) 压白底只有 3.85 —— 小字用它读起来发飘，
+   故新增 --point-ink(#a8542f) 专供文字，--point 继续做面（logo、圆点、焦点环）。 */
+:root {
+  --faint: #8c8678;
+  --point-ink: #a8542f;
+}
+.ev.assistant .meta { color: var(--muted); }
+details.tool summary .round, details.tool summary .ms { color: var(--muted); }
+.sec-head { color: var(--muted); }
+.tratio, .tdws { color: var(--muted); }
+.md a, .ev.assistant .meta .who, .site-link,
+details.process .think-label, details.subagent .think-label { color: var(--point-ink); }
+
+/* ── T7. --muted 再压一档：4.40 → 4.69 ───────────────────────────────────
+   T6 之后仍有 2 处在 4.4（侧栏最深底 #ebe8e0 上的 --muted）。差别只有 0.1，
+   但 4.5 是条线：要么过，要么不算过。--muted 是「次要正文」层，不是装饰，
+   它必须过线，故 #6e6a61 → #6a665d（每通道 -4，肉眼几乎不动，读数过线）。 */
+:root { --muted: #6a665d; }
+
+/* ── T8. 玻璃层跟上新纸面 ──────────────────────────────────────────────────
+   V2 的 --glass 写的是 `rgba(251,250,248,.72)`，注释也写着「= --paper 的 72%
+   版本」。T1 把 --paper 换成 #fffefb 之后，这条就悄悄和纸面对不上了 —— 浮层
+   比卡片暗半档，并排看会有「发灰」感。这里跟着纸面走，语义重新一致。 */
+:root { --glass: rgba(255, 254, 251, .72); }
+
+/* ════════════════════════════════════════════════════════════════════════════
+   C 轮（2026-12-01）：换配色 —— Claude 奶油白 + 玻璃通透质感
+
+   T 轮把层级做出来了，但色板选错了：为了让「明度阶梯」好看，页底被压到
+   #ebe8e0（L* 92）—— 那是燕麦/卡其灰，整页像蒙了一层旧纸；面板 #f6f3ec 的
+   HSL 饱和度 35.7%，比 Claude 任何一档都黄；卡片却近纯白 #fffefb。冷白卡片
+   贴在黄灰底上，反差不是「层次」而是「发脏」。实测：首屏三层的色相全落在
+   42-44°，是最难看的那个「暖灰」区间。
+
+   Claude 的做法正好相反：底就给它最亮的奶油白（#FAF9F5，L* 97.5），层次不
+   靠压暗，靠「半透明的玻璃片浮在带光的纸上」—— 卡片是磨砂白，面板是半透
+   明，边界靠 1px 内高光和柔和投影，而不是描边。
+
+   所以这一层做两件事，都在这套暖色骨架内（不换字族、不动主 CTA 的炭黑）：
+     1. 色板重定三档：页底 L*96 奶油 / 侧栏 L*95 磨砂 / 卡片 L*100 纯白；
+        文字压到 #1c1b19（Claude 的近黑），次要字 #57554b，三级字 #6b6960
+        —— 顺带修掉 T 轮的漏网：--faint #8c8678 曾被用到 11px 徽章字上，
+        在旧底上只有 2.96:1（量表只抽了 13 个代表元素，没扫到）。
+     2. 玻璃从「六块浮层」扩到「结构与卡片」：body 铺一层带暖光的纸
+        （陶土 12% / 蜜黄 18% 的径向光 + 奶油渐变），侧栏、主区、头部、底部、
+        消息卡全部半透明 + backdrop-filter。T 轮诊断里「底与面板同色」的问题
+        在这里换了个解法：不靠明度差硬撑，靠「透」。
+   ════════════════════════════════════════════════════════════════════════════ */
+
+/* ── C1. 色板：奶油白三档 + Claude 近黑 ───────────────────────────────────────
+   暖度用 R−B 卡住：太小是灰白（不是 Claude），太大是土黄（就是 T 轮的毛病）。
+   主区 #f6f4ec 的 R−B=9、L*=96 —— 落在 Claude #FAF9F5(R−B=5,L*97.5) 与
+   侧栏 #F0EEE6(R−B=10,L*92) 之间，是「有暖意但不脏」的那一档。 */
+:root {
+  --bg: #f3f0e6;          /* 页底兜底（= 渐变最暗端） */
+  --panel: #f6f4ed;       /* 不透明面板兜底（不支持 backdrop-filter 时） */
+  --paper: #ffffff;       /* 纸面 / 卡片 / 浮层：最亮一档 */
+  --card: #f4f1e9;        /* 内嵌块 / 中性填充 */
+  --card-2: #efece2;      /* 输入框 / 气泡 / hover */
+  --line: rgba(20, 20, 19, .055);
+  --border: rgba(20, 20, 19, .10);
+  --border-soft: rgba(20, 20, 19, .045);
+  --text: #1c1b19;
+  --muted: #57554b;
+  --faint: #6b6960;       /* 4.98:1 on 卡片，4.83:1 on 侧栏 —— 11px 徽章字也过 AA */
+  --point: #d97757;       /* Claude 珊瑚橙：只做面（logo / 当前行 / 焦点环），不做文字 */
+  --point-ink: #a8542f;   /* 珊瑚的小字版：4.78:1，能当正文用 */
+  --ok: #2d7452;
+  --err: #b3403f;
+  --warn: #8f6120;
+  --accent: rgba(28, 27, 25, .82);      /* 主 CTA 仍是炭黑，沿用 2026-09-06 的决定 */
+  --accent-2: rgba(20, 19, 17, .92);
+  --accent-soft: rgba(20, 20, 19, .04);
+  --scroll: rgba(20, 20, 19, .14);
+  --scroll-h: rgba(20, 20, 19, .26);
+  --glass: rgba(253, 252, 249, .66);
+  --glass-line: rgba(255, 255, 255, .85);
+  --shadow: 0 1px 2px rgba(24, 23, 19, .03), 0 8px 24px -14px rgba(24, 23, 19, .12);
+  --shadow-lg: 0 2px 8px rgba(24, 23, 19, .05), 0 30px 70px -24px rgba(24, 23, 19, .24);
+}
+
+/* ── C2. 纸：一层带暖光的渐变底 ───────────────────────────────────────────────
+   玻璃必须「有东西可透」。纯色底上的 backdrop-filter 只会把一种颜色模糊成自己，
+   看起来和没做一样 —— 这是上一版玻璃感偏弱的原因。所以底色先铺三团极淡的
+   暖光（左上陶土、右上蜜黄、下方回光），像素级强度只有 6%-18%，肉眼看是
+   「纸上有光」，不是「有颜色」。 */
+html { background: #f3f0e6; }
+body {
+  background-color: #f6f4ed;
+  background-image:
+    radial-gradient(1100px 620px at 4% -14%, rgba(217, 119, 87, .12), rgba(217, 119, 87, 0) 60%),
+    radial-gradient(920px 560px at 97% 0%, rgba(233, 203, 158, .18), rgba(233, 203, 158, 0) 62%),
+    radial-gradient(900px 700px at 50% 118%, rgba(217, 119, 87, .06), rgba(217, 119, 87, 0) 60%),
+    linear-gradient(176deg, #fcfbf7 0%, #f4f1e8 60%, #f9f7f1 100%);
+  background-attachment: fixed;
+}
+
+/* ── C3. 玻璃结构：侧栏 / 主区 / 头 / 尾 ──────────────────────────────────────
+   T 轮把它们做成「三档实色」，现在是「一档实色 + 三层玻璃」：
+     侧栏 .72 透明度 + blur 24 —— 最厚的一块磨砂，左上有陶土光透上来；
+     主区 .88 + blur 12 —— 几乎看透，只把背后的暖光糊匀；
+     头 / 尾 .68 / .60 + blur 20 —— 悬浮玻璃条，上沿各一条 1px 内高光。
+   半透明会让人担心「文字压在花底上」，实测合成后主区仍是 #f6f4ec、卡片
+   #fdfcfb，正文对比度 15.6:1，比 T 轮还高（底色变亮了）。 */
+.sidebar {
+  background: rgba(241, 238, 229, .72);
+  -webkit-backdrop-filter: blur(24px) saturate(1.3);
+  backdrop-filter: blur(24px) saturate(1.3);
+  border-right: 1px solid rgba(20, 20, 19, .05);
+  box-shadow: inset -1px 0 0 rgba(255, 255, 255, .55);
+}
+.main {
+  background: rgba(246, 244, 237, .88);
+  -webkit-backdrop-filter: blur(12px) saturate(1.06);
+  backdrop-filter: blur(12px) saturate(1.06);
+}
+header {
+  background: rgba(252, 251, 247, .68);
+  -webkit-backdrop-filter: blur(20px) saturate(1.3);
+  backdrop-filter: blur(20px) saturate(1.3);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .6), inset 0 -1px 0 rgba(20, 20, 19, .045);
+}
+footer {
+  background: rgba(251, 250, 246, .60);
+  -webkit-backdrop-filter: blur(20px) saturate(1.3);
+  backdrop-filter: blur(20px) saturate(1.3);
+  box-shadow: inset 0 1px 0 rgba(20, 20, 19, .045);
+}
+
+/* ── C4. 卡片 = 磨砂玻璃片 ────────────────────────────────────────────────────
+   T 轮靠「白底 + 投影」做出卡片；现在白底本身半透明（.80），后面主区的暖光
+   会微微透上来，卡片边缘因此有一点点「厚度」。上沿那条 1px 白色内高光是
+   玻璃的关键一笔 —— 没有它，半透明白会读成「脏白」。 */
+.ev.assistant .card,
+.ev.subagent .card {
+  background: rgba(255, 255, 255, .80);
+  -webkit-backdrop-filter: blur(18px) saturate(1.12);
+  backdrop-filter: blur(18px) saturate(1.12);
+  border: 0;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .9),
+              0 1px 2px rgba(24, 23, 19, .03),
+              0 14px 34px -22px rgba(24, 23, 19, .22);
+}
+/* 输入框：比卡片更透一点，让「你写字的这张纸」贴在底部玻璃条上 */
+.composer textarea {
+  background: rgba(255, 255, 255, .74);
+  border: 1px solid rgba(20, 20, 19, .07);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .85);
+}
+.composer button.attach { background: rgba(255, 255, 255, .6); }
+
+/* ── C5. 工具块 / 折叠行：回到「纸上的字」────────────────────────────────────
+   T2 已经把折叠态的底色去掉了，这里只把展开态从 --card（会跟着变深）改成
+   半透明白，和卡片同一家族 —— 展开是「显形」，不是「换个颜色」。 */
+details.process { background: rgba(28, 27, 25, .028); }
+details.tool:hover { background: rgba(28, 27, 25, .04); }
+details.tool[open],
+details.tool[open]:hover { background: rgba(255, 255, 255, .72); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .85); }
+details.tool .body { border-top: 1px solid rgba(20, 20, 19, .06); }
+
+/* ── C6. 品牌锚点换 Claude 珊瑚 ─────────────────────────────────────────────
+   陶土 #c26a45 在暖黄底上会「闷」，珊瑚 #d97757 更亮、更偏橙，是 Claude 的
+   识别色。仍然只出现在三处：logo、指针所在行、焦点环。 */
+.sidebar .brand .logo {
+  background: linear-gradient(140deg, #e6906c, #d97757 56%, #b0563a);
+  box-shadow: 0 2px 8px rgba(217, 119, 87, .30), inset 0 1px 0 rgba(255, 255, 255, .4);
+}
+.trow:hover { background: rgba(217, 119, 87, .075); }
+.irow:hover { background: rgba(217, 119, 87, .075); }
+.bw-row.on { background: rgba(217, 119, 87, .10); border-color: rgba(217, 119, 87, .32); }
+
+/* ── C7. 遮罩跟着变轻 ─────────────────────────────────────────────────────────
+   玻璃浮层后面压 .30 的黑会把「透」压没；.26 让抽屉边缘还能看见底下的暖光。 */
+.modal-mask, .board-win, .sd-overlay, .wsp-overlay { background: rgba(28, 27, 24, .26); }
+
+/* ── C 轮第二稿（同轮修正）：把黄度砍半 ───────────────────────────────────────
+   第一稿只把页底提亮（#ebe8e0 → L*96），主区却留着 #f6f4ed —— 那个值的
+   HSL 饱和度仍是 35.6%，和旧的 #f6f3ec（35.7%）几乎同一块黄。用户眼里「整片
+   发黄」的主体是主区，所以第一稿等于没换色。
+
+   根因是暖度用错了度量：R−B 只说明「有暖意」，说明不了「黄不黄」。同样 R−B=10，
+   #f6f3ec 的通道差 (10,9,0) 是"米黄"，Claude 的 #FAF9F5 是 (250,249,245)，
+   通道差只有 5 —— 差别在**delta 的大小**，不在差值方向。
+
+   这一稿把每一层的 R/G/B 差压到一半：#f6f4ed(10) → #faf9f5(5)，即 Claude
+   画布真值。明度同时抬到 L* 97.6，卡片仍是纯白，两者相对亮度差 13.7/255
+   —— 比 T 轮的 7.2 大一倍，玻璃还是浮得起来。
+
+   代价是底色更白，"玻璃"更容易看不见了，所以暖光斑保留（陶土 10% / 蜜黄 14%），
+   让侧栏那块磨砂仍然有东西可透。 */
+:root {
+  --bg: #f6f4ec;          /* 页底兜底（渐变最暗端） */
+  --panel: #faf9f5;       /* 主区兜底 = Claude canvas 真值 */
+  --paper: #ffffff;
+  --card: #f5f3ec;
+  --card-2: #efece3;
+  --line: rgba(20, 20, 19, .05);
+  --border: rgba(20, 20, 19, .09);
+  --border-soft: rgba(20, 20, 19, .04);
+}
+html { background: #f6f4ec; }
+body {
+  background-color: #faf9f5;
+  background-image:
+    radial-gradient(1100px 620px at 4% -14%, rgba(217, 119, 87, .10), rgba(217, 119, 87, 0) 60%),
+    radial-gradient(920px 560px at 97% 0%, rgba(233, 203, 158, .14), rgba(233, 203, 158, 0) 62%),
+    radial-gradient(900px 700px at 50% 118%, rgba(217, 119, 87, .05), rgba(217, 119, 87, 0) 60%),
+    linear-gradient(176deg, #fdfcfa 0%, #f7f5ee 58%, #fbf9f4 100%);
+  background-attachment: fixed;
+}
+.sidebar { background: rgba(245, 243, 236, .72); }
+.main { background: rgba(250, 249, 245, .92); }
+header { background: rgba(253, 252, 249, .70); }
+footer { background: rgba(252, 251, 247, .62); }
+
+/* ════════════════════════════════════════════════════════════════════════════
+   D 轮（2026-12-01）：换质感 —— DeepSeek 式玻璃通透
+
+   C 轮把颜色换对了，但「玻璃」只是个名字：卡片 .80、主区 .92 的白，在 L*97.6
+   的奶油底上合成出来就是一块实心卡片，blur 完全看不见。实测（chk_glass.js，
+   64px 黑白竖条探针）：卡片区域透射率 τ=0.054 —— 玻璃片后面 95% 的光被挡住。
+   这就是「不像玻璃」的量化定义。
+
+   去 deepseek.com 读了它的实际参数（只取结构，不取颜色）：
+     卡片 .ds-glass-card   : rgba(255,255,255,.36) + blur(12px) + border 2px rgba(255,255,255,.25)
+     按钮 .ds-btn-secondary: rgba(255,255,255,.40) + blur(12px) + border 1px rgba(9,45,78,.18)
+     header.is-scrolled    : rgba(255,255,255,.45) + blur(12px) + border 1px rgba(0,0,0,.1)
+     hero 底               : linear-gradient(rgb(156,193,231), transparent) + 全屏 flow-field canvas
+   翻成人话四条：
+     ① 玻璃片的白只有 .36-.45（我这轮之前是 .62-.92）—— 透，比糊更「玻璃」；
+     ② blur 全站只有 12px 一档（我之前 12/18/20/24 四种）—— 模糊越重越像磨砂塑料；
+     ③ 白描边画满一圈（我之前只有上沿一道内高光）—— 围得出形状才叫玻璃片；
+     ④ 底不是纯色，是「有色的渐变 + 流动光场」—— 玻璃必须透得到东西。
+
+   还有一条最关键的、我上一轮做错的：DeepSeek 的页面底色是**不透明**的，玻璃片
+   是浮在它上面的**小块**。我却把主区做成 .92 的半透明大面板 —— 大面积面板背后
+   没有「更下面的东西」可透，只会当衰减器，把卡片那层玻璃的透光再乘掉 0.08。
+   所以这一轮：主区交还给光场（透明），侧栏留一块薄玻璃（.38），其余玻璃片单层。
+
+   判据 chk_glass.js 改前 8/8 FAIL：τ=0.054 / blur 四种 / 无白描边 / 光场起伏 2.6。
+   ════════════════════════════════════════════════════════════════════════════ */
+
+/* ── D1. 光场：顶部有色 → 向下淡出 ───────────────────────────────────────────
+   DeepSeek 的底是 rgb(156,193,231)（饱和蓝）渐到透明，跨度极大。这里换成同明度
+   的中性暖灰 #eeede6（R−B=8，不偏黄，L*93.6），只占顶部 ~26%，中部回到 #faf9f5。
+   右侧无文字竖条的 L* 跨度因此从 2.6 拉到 6 —— 玻璃透过去的不是一块死白。 */
+html { background: #f4f2ea; }
+body {
+  background-color: #faf9f5;
+  background-image:
+    radial-gradient(1150px 700px at 0% -16%, rgba(217, 119, 87, .20), rgba(217, 119, 87, 0) 62%),
+    radial-gradient(1000px 620px at 100% -10%, rgba(236, 216, 182, .26), rgba(236, 216, 182, 0) 64%),
+    radial-gradient(980px 740px at 46% 118%, rgba(214, 150, 110, .12), rgba(214, 150, 110, 0) 62%),
+    linear-gradient(172deg, #eeede6 0%, #f6f4ec 26%, #faf9f5 54%, #f4f1e8 100%);
+  background-attachment: fixed;
+}
+
+/* ── D2. 面板：主区交还给光场，侧栏留一块薄玻璃 ───────────────────────────── */
+.main {
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.sidebar {
+  background: rgba(250, 248, 242, .38);
+  -webkit-backdrop-filter: blur(12px) saturate(1.25);
+  backdrop-filter: blur(12px) saturate(1.25);
+  border-right: 0;
+  box-shadow: inset -1px 0 0 rgba(255, 255, 255, .70),
+              1px 0 0 rgba(20, 20, 19, .05);
+}
+
+/* ── D3. 玻璃片：单层 alpha + 一圈白描边 ───────────────────────────────────────
+   白描边用 box-shadow 的 ring 写（0 0 0 1px 白），不占布局、不吃 box-sizing。 */
+header {
+  background: rgba(255, 254, 251, .46);
+  -webkit-backdrop-filter: blur(12px) saturate(1.2);
+  backdrop-filter: blur(12px) saturate(1.2);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .95),
+              0 0 0 1px rgba(255, 255, 255, .45),
+              0 1px 0 rgba(20, 20, 19, .05);
+}
+footer {
+  background: rgba(255, 254, 251, .40);
+  -webkit-backdrop-filter: blur(12px) saturate(1.2);
+  backdrop-filter: blur(12px) saturate(1.2);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .95),
+              0 -1px 0 rgba(20, 20, 19, .05);
+}
+.ev.assistant .card,
+.ev.subagent .card {
+  background: rgba(255, 255, 255, .52);
+  -webkit-backdrop-filter: blur(12px) saturate(1.15);
+  backdrop-filter: blur(12px) saturate(1.15);
+  border: 0;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .98),
+              0 0 0 1px rgba(255, 255, 255, .55),
+              0 1px 2px rgba(24, 23, 19, .04),
+              0 18px 44px -28px rgba(24, 23, 19, .28);
+}
+.composer textarea {
+  background: rgba(255, 255, 255, .40);
+  border: 1px solid rgba(20, 20, 19, .06);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .95),
+              0 0 0 1px rgba(255, 255, 255, .40);
+}
+.composer button.attach { background: rgba(255, 255, 255, .34); }
+details.tool[open],
+details.tool[open]:hover {
+  background: rgba(255, 255, 255, .42);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .95),
+              0 0 0 1px rgba(255, 255, 255, .40);
+}
+
+/* ── D4. 浮层（抽屉 / 看板 / 弹窗）：厚玻璃，但要保可读 ─────────────────────
+   浮层下面压着遮罩，没有「有内容的背景」可透，alpha 比卡片高一档（.58），
+   否则白字会浮在灰上。blur 仍统一 12px。 */
+#drawer, .sd-panel, .modal, .bw-panel, .fp-box, .wsp-panel {
+  -webkit-backdrop-filter: blur(12px) saturate(1.15);
+  backdrop-filter: blur(12px) saturate(1.15);
+}
+:root { --glass: rgba(253, 252, 249, .58); }
+
+/* ── D5. 光场降温：质感靠明度梯度，不靠黄 ─────────────────────────────────────
+   D1 的光场是「陶土 .20 + 蜜黄 .26 + 暖渐变」，整页像素读数 R−B 从 5.9 升到 8.7
+   —— 质感是有了，但颜色被推回偏黄那一边（用户上一轮否掉的就是这个方向）。
+   用户这次的要求是「要它的质感，不是它的颜色」，那就把起伏的来源从**色相**换成
+   **明度**：顶部 #eaeae7（R−B=3，中性，L*92.6）渐变到中部 #faf9f5（L*97.6），
+   跨 5 个 L* —— 玻璃透过去的是一段明暗，不是一片黄。暖光斑降回 .14/.16，
+   只保留「纸上有光」的存在感。 */
+html { background: #f1f0ec; }
+body {
+  background-color: #faf9f5;
+  background-image:
+    radial-gradient(1150px 700px at 0% -16%, rgba(217, 119, 87, .14), rgba(217, 119, 87, 0) 62%),
+    radial-gradient(1000px 620px at 100% -10%, rgba(228, 214, 192, .16), rgba(228, 214, 192, 0) 64%),
+    radial-gradient(980px 740px at 46% 118%, rgba(212, 164, 132, .08), rgba(212, 164, 132, 0) 62%),
+    linear-gradient(172deg, #eaeae7 0%, #f2f1ec 26%, #faf9f5 54%, #f4f3ee 100%);
+  background-attachment: fixed;
+}
+
+
+/* ── D5. 光场降温：质感靠明度梯度，不靠黄 ─────────────────────────────────────
+   D1 的光场是「陶土 .20 + 蜜黄 .26 + 暖渐变」，整页像素读数 R−B 从 5.9 升到 8.7
+   —— 质感是有了，但颜色被推回偏黄那一边（用户上一轮否掉的就是这个方向）。
+   用户这次的要求是「要它的质感，不是它的颜色」，那就把起伏的来源从**色相**换成
+   **明度**：顶部 #eaeae7（R−B=3，中性，L*92.6）渐变到中部 #faf9f5（L*97.6），
+   跨 5 个 L* —— 玻璃透过去的是一段明暗，不是一片黄。暖光斑降回 .14/.16，
+   只保留「纸上有光」的存在感。 */
+/* ── D5. 光场降温：质感靠明度梯度，不靠黄 ─────────────────────────────────────
+   D1 的光场是「陶土 .20 + 蜜黄 .26 + 暖渐变」，整页像素读数 R−B 从 5.9 升到 8.7
+   —— 质感是有了，但颜色被推回偏黄那一边（用户上一轮否掉的就是这个方向）。
+   用户这次的要求是「要它的质感，不是它的颜色」，那就把起伏的来源从**色相**换成
+   **明度**：顶部 #eaeae7（R−B=3，中性，L*92.6）渐变到中部 #faf9f5（L*97.6），
+   跨 5 个 L* —— 玻璃透过去的是一段明暗，不是一片黄。暖光斑降回 .14/.16，
+   只保留「纸上有光」的存在感。 */
+/* ── D6. 光场提亮 + 交给画布（D 轮收口） ─────────────────────────────────────
+   D5 把起伏从色相换到明度，方向是对的，但压过头：顶部 #eaeae7 只有 L*92.6，
+   整页 L* 中位从 97.6 掉到 96.5，用户的第一反应是「颜色太深」。玻璃要透的是
+   光，不是灰。两条口径：
+     1. 梯度整体上移：顶 92.6 → 95.8（#f4f3ee），中 97.9 → 98.3（#fbfaf7），
+        跨度从 5.3 个 L* 收到 2.5 —— 起伏交给画布去动，底色不必自己扛对比。
+     2. 底色搬到 html、body 交还给画布。绘制顺序是「根背景 → 负 z-index →
+        块级元素背景」，所以 body 只要留着不透明背景，z-index:-1 的画布就
+        永远压在纸下面看不见。见 vendor/flow-field.js。
+
+   #flowfield 的低分辨率放大是刻意的：内部只画到 1/4 尺寸，再靠 CSS 的
+   blur(40px) 糊成「光」而不是「一个模糊的圆」。全尺寸逐帧画径向渐变在
+   1440×900@2x 下是 2.6Mpx/帧，1/4 尺寸只有 162kpx，差 16 倍。 */
+/* E1. 暖度回补（#fbfaf7 → #fbf9f3）
+   提亮到 L*98.3 之后 chk_color 的 A3 掉了：整页 R−B 只剩 4，判据要 5..14。
+   这不是「仪器挑刺」—— R−B 4 的底在屏幕上是冷白，和 C 轮定下的奶油白不是一件事；
+   Claude 的纸色之所以像纸，就因为它偏暖 6~9 而不是偏冷。同时 A4（卡片−主区 ≥6）
+   也掉到 5.8：卡片是 .52 的白玻璃，底越亮它越浮不起来，压一点底的 Y 就同时补回
+   这两条 —— 但只动 B/G，不动 R，所以视觉上「亮」没变，变的只是「暖」。 */
+html {
+  background-color: #fbf9f3;
+  background-image:
+    radial-gradient(1150px 700px at 0% -16%, rgba(217, 119, 87, .05), rgba(217, 119, 87, 0) 62%),
+    radial-gradient(1000px 620px at 100% -10%, rgba(228, 214, 192, .05), rgba(228, 214, 192, 0) 64%),
+    radial-gradient(980px 740px at 46% 118%, rgba(212, 164, 132, .03), rgba(212, 164, 132, 0) 62%),
+    linear-gradient(172deg, #fbf9f3 0%, #fcfaf5 26%, #fdfcf7 54%, #fbf9f3 100%);
+  background-attachment: fixed;
+}
+body {
+  /* 底色留在 html：body 一旦有背景就会盖住 z-index:-1 的画布（见上）。 */
+  background-color: transparent;
+  background-image: none;
+}
+
+/* 全屏流动光场。pointer-events: none 是硬要求 —— 它盖满整页，能点就是整页失灵。
+   inset 取负值：blur(40px) 会把边缘自身的 alpha 一起糊掉，正巧 inset:0 时四边
+   会出现一圈「变亮的框」，退到视口外就看不出接缝。 */
+#flowfield {
+  position: fixed;
+  /* ⚠ canvas 是 replaced element：`inset: -60px` 只挪位置、不撑尺寸，没有
+     width/height 时它退回 300×150 的固有尺寸 —— 1/4 渲染之后只剩 75×38，
+     整页光场糊成一块纯色（实测抓到的就是这个）。必须显式给尺寸。 */
+  top: -60px;
+  left: -60px;
+  width: calc(100% + 120px);
+  height: calc(100% + 120px);
+  z-index: -1;
+  pointer-events: none;
+  opacity: .9;
+  /* 40px 模糊把 1/4 尺寸的插值痕迹抹平。不写也会被浏览器线性放大，但那留下的
+     是「四分之一分辨率的台阶」，不是光。saturate 略提一点：玻璃后面的光从来不是
+     灰的，但也别过 —— 1.06 只是把白光的冷暖和回来。 */
+  filter: blur(40px) saturate(1.06);
+}
+/* 动效偏好：canvas 由 JS 侧停掉（flow-field.js 用 matchMedia 读，命中就不启动），
+   这里只是兜底 —— 万一脚本先跑一步，也别让它在「减少动效」下动起来。 */
+@media (prefers-reduced-motion: reduce) {
+  #flowfield { display: none; }
+}
+
+/* ══ G4. 背景水印：空白处的大字 + 散落小簇（参照 deepmind gemini 页）══════════
+   用户：「背景空白处显示大的 rsi-agent 字样 + 若干小 rsi-agent 字母，鼠标靠近
+   微微散开；大字母处有放大镜般效果，但不要喧宾夺主」。
+
+   分层：与 #flowfield 同为 z-index:-1 但 DOM 在后 → 画在光场之上、一切内容之下；
+   主区透明（D 轮把 .main 交给光场），所以空白区直接可见，侧栏/头部玻璃的
+   backdrop-filter 会把它磨砂。本体是纯样式（字体/颜色/探照光），指针逻辑在
+   vendor/app-wordmark.js —— 本文件挂掉也只是「不散开、没探照光」，不会白屏。
+
+   颜色纪律：大字 4.5% 碳、小簇 6% 碳 —— 只是「存在感」不是「水印打印」；
+   探照光用珊瑚 13%（--point 家族），只在指针伸进大字热区时亮（.on），离开即灭。
+   动效口径：只动 transform/opacity（散开是 transform，探照光淡入是 opacity），
+   不引入常驻动画；reduce 名单在 F2 的 reduce 块里补归零。 */
+#wordmark { position: fixed; inset: -40px; z-index: -1; overflow: hidden;
+  pointer-events: none; user-select: none; }
+.wm-main {
+  position: absolute; left: 50%; top: 42%; transform: translate(-50%, -50%);
+  font: 800 min(11vw, 148px)/1 "Segoe UI", system-ui, sans-serif;
+  letter-spacing: .02em; color: rgba(28, 27, 25, .045);
+  white-space: nowrap;
+}
+.wm-main::after {
+  content: ""; position: absolute; inset: -12% -8%; border-radius: 24px;
+  background: radial-gradient(300px circle at var(--mx, 50%) var(--my, 50%),
+    rgba(217, 119, 87, .13), rgba(217, 119, 87, 0) 72%);
+  opacity: 0; transition: opacity .3s ease; pointer-events: none;
+}
+.wm-main.on::after { opacity: 1; }
+.wm-tag {
+  position: absolute; transform: none;
+  font-weight: 650; color: rgba(28, 27, 25, .06);
+  transition: transform .35s cubic-bezier(.22, .61, .36, 1);
+  letter-spacing: .02em;
+}
+/* ── G4 end ── */
+/* ══ G4b. 背景水印 V2：两侧大字 + 散落单字母 + 放大镜雪花 ═══════════════════
+   G4（上一版）把大字钉在页面正中 42% 处，正好压在 800px 正文栏上。用户三条反馈，
+   逐条对应到下面三组规则：
+
+   1. 「大字应该放在两边的空白处」→ 改成**两枚**大字，各占左右空白栏。空白栏由
+      JS 实测（正文栏 = #feed 的 rect，左沿从 #sidebar 右沿起算），字号按空白栏宽
+      反解（先量 100px 时的整句宽度再折算），所以窄窗口自动缩小、gutter < 96px
+      直接不画 —— 不写 min(11vw,...) 这种「猜」出来的字号，那正是上一版压到正文
+      栏上的原因。
+   2. 「鼠标过去要像放大镜的雪花，不是整体选中的感觉」→ 删掉旧的
+      `.wm-main::after` 整词探照光（那就是「整体选中」的来源），改为**逐字母**
+      径向推开：位移 + 轻微放大 + 淡出，方向再带 ±43° 抖动，所以是「涣散」不是
+      「整词被拖走」。逐字母的 transform 由 vendor/app-wordmark.js 写，这里只给
+      过渡曲线。
+   3. 「灰色不好看」→ 中性炭黑 rgba(28,27,25,·) 换成暖陶土（与珊瑚点同色相），
+      大字 .165、单字母 .19 起跳；压在奶油纸上合成出来是 #efe0d5 一族，不再是灰。
+
+   为什么另起 .wm-big / .wm-let 而不复用 .wm-main / .wm-tag：G4 那批规则里有
+   `left:50% / translate(-50%,-50%)` 的居中硬编码，复用就得层层覆盖；而 G4 的补丁
+   文本不能再改（改了会被判「未应用」整段重放，见 T53 注释里的坑）。旧类名留着
+   不产生 DOM，等于死样式，收口轮随 C/D 重复块一起删。
+
+   分层与位移纪律不变：仍在 #wordmark 里（z-index:-1、pointer-events:none），
+   只动 transform / opacity，没有常驻位移动画（单字母的浮动也是 transform）。 */
+
+:root {
+  --wm-ink: rgba(176, 92, 58, .165);       /* 大字：暖陶土，与 --point 同色相 */
+  --wm-ink-soft: rgba(160, 84, 52, .19);   /* 单字母：略强半档 —— 它太小了 */
+}
+
+#wordmark .wm-big,
+#wordmark .wm-let {
+  position: absolute; line-height: 1; white-space: nowrap;
+  font-family: "Segoe UI", system-ui, sans-serif;
+  pointer-events: none; user-select: none;
+}
+#wordmark .wm-big {
+  font-weight: 800; letter-spacing: -.012em; color: var(--wm-ink);
+  display: none;                            /* 由 JS 按空白栏宽度决定是否显形 */
+  will-change: transform;
+}
+/* 逐字母：inline-block 才吃得下 transform；字母间的空白是零宽（JS 不插空白节点），
+   否则每个 span 之间会多出一个空格的宽度，整句会散开。 */
+#wordmark .wm-big > span {
+  display: inline-block; transform-origin: 50% 50%;
+  transition: transform .16s cubic-bezier(.22, .61, .36, 1), opacity .2s ease;
+  will-change: transform, opacity;
+}
+#wordmark .wm-let {
+  display: none; font-weight: 650; color: var(--wm-ink-soft);
+  transition: transform .3s cubic-bezier(.22, .61, .36, 1), opacity .34s ease;
+  will-change: transform, opacity;
+}
+/* 浮动挂在内层 i 上：外层被 JS 写 transform（推开），内层跑 keyframes（飘）。
+   两层分开是硬约束 —— CSS 动画的优先级高于行内 style，合在一层会让推开失效。 */
+#wordmark .wm-let > i {
+  display: inline-block; font-style: normal;
+  animation: wm-drift var(--dur, 12s) ease-in-out var(--dly, 0s) infinite;
+}
+@keyframes wm-drift {
+  0%, 100% { transform: translate3d(0, 0, 0) rotate(var(--r0, 0deg)); }
+  50%      { transform: translate3d(var(--dx, 2px), var(--dy, -3px), 0)
+                        rotate(calc(var(--r0, 0deg) + 2.5deg)); }
+}
+/* 放大镜本体：跟着指针的极淡暖光斑。尺寸 260px、峰值 alpha .09 —— 是「玻璃边缘
+   折了一点光」，不是探照灯；离开即灭（opacity 过渡 .3s）。 */
+#wordmark .wm-lens {
+  position: absolute; width: 260px; height: 260px; margin: -130px 0 0 -130px;
+  border-radius: 50%; pointer-events: none; opacity: 0;
+  background: radial-gradient(circle,
+    rgba(217, 119, 87, .09), rgba(217, 119, 87, .03) 52%, rgba(217, 119, 87, 0) 74%);
+  transition: opacity .3s ease;
+}
+#wordmark .wm-lens.on { opacity: 1; }
+
+@media (prefers-reduced-motion: reduce) {
+  #wordmark .wm-big > span, #wordmark .wm-let { transform: none !important; opacity: 1 !important; }
+  #wordmark .wm-let > i { animation: none !important; transform: rotate(var(--r0, 0deg)) !important; }
+  #wordmark .wm-lens { display: none; }
+}
+/* ── G4b end ── */
+/* ══ G4b2. 水印配色：从「一层淡褐薄雾」改成「纸被压出字」 ══════════════════
+   用户反馈：「这个配色感觉有点脏兮兮的，有点劣质水印的感觉。」
+
+   这不是「再调淡一点」能解的 —— 先把「脏」量化出来（同窗口、同裁剪，像素统计
+   见 outputs/ui-polish-report.md §21 与 outputs/ui9-wm-colors.png）：
+
+     现状 V2  字区最暗 L* 224.8 / 纸面 249.1（ΔL 24.3）
+              bbox 内 27.6% 的像素低于 235，而低于 220 的像素几乎为 0。
+
+   即「大面积 + 浅深度 + 没有棱线」的一层薄雾。这才是污渍/劣质水印的量化特征：
+   正常的字覆盖率只有 8~15%，且一定有 220 以下的实心笔画。而现状是整块区域被
+   均匀压暗十几点、最深也到不了 220 —— 眼睛读到的不是「字」，是「这块纸脏了」。
+   叠加的色相还偏暖 +4.3（纸面本身 R−B≈9），薄雾发褐，于是更像茶渍。
+
+   所以这一版**不动位置、不动动效**，只换上色方式：
+
+   1. 不铺整片色，改成**压印**：极浅的暖墨面 + 紧贴下方的纸色高光
+      （text-shadow 0 2px 0）。字读起来是「被压进纸里」，不是「刷了层色」。
+      实测 ΔL 12.8、覆盖率 3%（只剩笔画边缘），暖度 +0.8。
+   2. 暖度只留一点点：比纸暖一点 = 纸的本色；比纸冷或中和 = 灰；暖得多 = 褐渍。
+      中间那档最像脏。现状 +4.3 是褐，中性 0 是灰，+0.8 才是「暖纸上的压痕」。
+   3. 逐字母 alpha 斜坡取消（JS 里那条 .175→.099 用 !important 压平）——
+      同色字忽深忽浅本身就像印不匀。小字母比大字强半档，仍然统一。
+   4. 颜色收进 :root 变量。以后再调色**只追加一条重定义变量的短补丁**，
+      不要改本文件的 patch 文本：改了会被判「未应用」整段重放，插出第二份块，
+      旧块靠后反而赢（T53 注释里那个坑）。
+
+   位置/字号/放大镜推开的逻辑一律不在这里，见 app-wordmark.js 与 G4b 块。 */
+
+:root {
+  --wm-big-ink: rgba(120, 100, 80, .10);   /* 大字：极浅暖墨面（不含中彩度） */
+  --wm-let-ink: rgba(120, 100, 80, .13);   /* 单字母：小，强半档 */
+  --wm-hi: rgba(255, 253, 248, .90);       /* 压印高光：比纸更亮的一线 */
+}
+
+/* !important 是必需的：颜色由 app-wordmark.js 写在行内 style 上（含逐字母斜坡），
+   普通选择器压不住行内样式。这里不是在跟自己的 CSS 打架。 */
+#wordmark .wm-big > span {
+  color: var(--wm-big-ink) !important;
+  text-shadow: 0 2px 0 var(--wm-hi);
+}
+#wordmark .wm-let {
+  color: var(--wm-let-ink) !important;
+  text-shadow: 0 1px 0 var(--wm-hi);
+}
+/* 压印只有「下缘亮」会显得浮；给字形一点上缘的极淡暗边，读起来是凹进去的。 */
+#wordmark .wm-big > span { text-shadow: 0 2px 0 var(--wm-hi), 0 -.5px 0 rgba(120, 100, 80, .05); }
+#wordmark .wm-let { text-shadow: 0 1px 0 var(--wm-hi), 0 -.5px 0 rgba(120, 100, 80, .06); }
+
+@media (prefers-reduced-motion: reduce) {
+  /* 压印是静态的，reduce 下不动颜色 */
+  #wordmark .wm-big > span, #wordmark .wm-let { color: var(--wm-big-ink) !important; }
+}
+/* ── G4b2 end ── */
+/* ══ G4b2b. 放大镜光斑：从「一团淡桃色圆盘」改成「镜片边缘的一圈光」 ══════════
+   改它的理由和字色是同一条：现状 .wm-lens 是一块 260px 的实心径向渐变
+   rgba(217,119,87,.09)。实测（悬停时同一块裁剪）：
+
+     字区 bbox 内低于 235 的像素从静止 4.3% 涨到 30.6%，暖度 R−B 从 6.0 涨到 13.5
+     —— 也就是鼠标一过去，整块纸被染上一层淡桃色。
+
+   这和字色「大面积 + 浅深度 + 无棱线」是同一个毛病，只是发生在悬停态：看起来
+   像镜头前有水渍，不是玻璃折光。所以把「圆盘填充」换成「一圈亮环」：
+     · 中间空（镜片是透明的，字本来就会从中心涣散开，那里正好该空）；
+     · 66~71% 半径处一圈接近纸白的高光 = 镜片边缘折光，只亮不染色；
+     · 不再有任何 alpha 铺满整圆的填充，悬停时纸面亮度几乎不动。
+   颜色仍走 :root 变量，以后调只改变量。 */
+
+:root {
+  --wm-rim: rgba(255, 253, 248, .88);      /* 镜片边缘高光：纸白，只抬亮不染色 */
+  --wm-rim-soft: rgba(255, 250, 242, .42);
+}
+
+#wordmark .wm-lens {
+  background: radial-gradient(circle,
+    rgba(255, 253, 248, 0) 54%,
+    var(--wm-rim) 66%,
+    var(--wm-rim-soft) 71%,
+    rgba(255, 250, 242, 0) 78%);
+}
+/* ── G4b2b end ── */
+/* ══ G4c. 水印本体自己动起来：大字缓漂 + 逐字母呼吸 + 单字母浮游加强 ══════════
+   用户原话：「不管大字、小字，本身可以动起来呢，比如大字可以从上到下、从下到上
+   缓缓飘动，但是也不要喧宾夺主，就是有点缓缓的感觉。小字母也是随机动起来。
+   或者 rsi-agent 这种连起来的不要那么一板一眼的。」
+
+   拆成四条，各对应下面一组规则：
+
+   1. 「大字上下缓缓飘」→ 挂在 .wm-big 容器上的整体上下往复。
+      不用「无限平移」（那要么跳回，要么拼两份字接缝），而是 ease-in-out 的对称
+      往复：读起来是「纸前面有两层字在缓缓起伏」，没有循环痕迹。
+      量级：振幅 1.7vh（1600×1000 下 ≈17px = 字号的 29%）、周期 38s
+      （峰值速度 ≈2.8px/s，比呼吸还慢）。两枚用不同周期（38s / 41s）+ 相反相位，
+      同步往复会立刻被看穿是「一个动画」在跑。
+      横向只给 0.35vh（≈3.5px）且两枚反相：左右空白栏的余量只有 ~20px，
+      再多就会蹭到正文栏（G4b 的反解字号已经把这一栏吃满了）。
+
+   2. 「不要喧宾夺主」→ 这是硬约束，写进数值里而不是靠自觉：
+      位移 ≤ 字号 30%、峰值速度 < 3px/s、**不加缩放、不加透明度呼吸**。
+      自检口径：静态帧与 8 秒后的帧能测出位移差，但直视不会把视线从正文拉走。
+
+   3. 「小字母随机动起来」→ 保留原 wm-drift，但重定义成三段路径（0/35/70/100），
+      并整体乘 --wm-let-gain：±3/±4px → ±5/±7px，周期缩到 0.8 倍。
+      「随机」本来就不靠这里：每个字母的 --dx/--dy/--r0/--dur/--dly 都是
+      app-wordmark.js 随机写的，所以整片字母永远不同步 —— 不需要再上 canvas。
+      这里只是把「幅度小到看不见」改成「看得出在游」。
+
+   4. 「rsi-agent 不要一板一眼」→ 静态就不齐：每个字母有自己的基线偏移
+      （±0.03em）、自己的微歪（±1.2°）、自己的字距让位（±0.018em），由
+      app-wordmark.js 的 G4c 段写进 --bly/--brot/margin-left；这里再给一层
+      慢呼吸（21~34s，相位随机）。整句于是永远在「轻微整理自己」，不是硬版。
+
+   结构上唯一改动：大字由「span 直接放字符」变成「span > i > 字符」。为什么必须
+   多这一层 —— 外层 span 的 transform 归指针逻辑（放大镜逐字母推开），而 CSS
+   动画的优先级高于行内 style：动画挂外层，hover 时推开会在大字上整体失效。
+   小字母从 V1 起就是「外层写 transform / 内层跑动画」两层，这里只是把大字对齐
+   到同一套纪律（app-wordmark.js T59）。
+
+   动画全部只碰 transform（合成层友好），不加 filter / box-shadow / background
+   动画 —— 光场 canvas 已经占掉一块 GPU，水印再上滤镜就会开始掉帧。 */
+
+:root {
+  --wm-float-amp: 1.7vh;      /* 大字整体上下振幅（≈17px @1000h） */
+  --wm-float-ampx: .35vh;     /* 横向振幅，别超 .4vh：空白栏余量有限 */
+  --wm-float-dur: 38s;
+  --wm-let-gain: 1.7;         /* 单字母浮游幅度倍数（±3/±4px → ±5/±7px） */
+  --wm-let-dur-gain: .8;      /* 单字母周期倍数（9~16s → 7.2~12.8s） */
+}
+
+#wordmark .wm-big {
+  animation: wm-big-float var(--wm-float-dur) cubic-bezier(.45, 0, .55, 1) 0s infinite;
+}
+/* 右枚：反相横向 + 拉长周期 + 错开小半周期 —— 两枚不能像同一块板在动 */
+#wordmark .wm-big[data-side="r"] {
+  --wm-float-ampx: -.3vh;
+  --wm-float-dur: 41s;
+  animation-delay: -13s;
+}
+@keyframes wm-big-float {
+  0%, 100% {
+    transform: translate3d(calc(-1 * var(--wm-float-ampx)),
+                           calc(-1 * var(--wm-float-amp)), 0);
+  }
+  50% {
+    transform: translate3d(var(--wm-float-ampx), var(--wm-float-amp), 0);
+  }
+}
+
+/* 逐字母呼吸：起点高度/歪斜由 JS 随机写，这里只负责让它慢慢上下 ±0.01~0.03em
+   （58px 字号下 0.6~1.7px）+ 多歪 0.3°。作用在 i 上，不与 span 的推开冲突。 */
+#wordmark .wm-big > span > i {
+  display: inline-block;
+  font-style: normal;                 /* i 默认斜体，不写这条大字会全变斜 */
+  animation: wm-big-breathe var(--bdur, 26s) ease-in-out var(--bdly, 0s) infinite;
+}
+@keyframes wm-big-breathe {
+  0%, 100% {
+    transform: translate3d(0, var(--bly, 0em), 0) rotate(var(--brot, 0deg));
+  }
+  50% {
+    transform: translate3d(0, calc(var(--bly, 0em) + var(--bdy, .02em)), 0)
+               rotate(calc(var(--brot, 0deg) + var(--bdr, .3deg)));
+  }
+}
+
+/* 单字母：时长与幅度都从这里倍数化，JS 侧一个数都不用改 */
+#wordmark .wm-let > i {
+  animation-duration: calc(var(--dur, 12s) * var(--wm-let-dur-gain));
+}
+/* 同名 keyframes 覆盖 G4b 那块的两段路径（后定义胜，全局生效）：
+   三段而不是一来一回，路径不再是「去-回」的直线，更像漂浮。 */
+@keyframes wm-drift {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(var(--r0, 0deg));
+  }
+  35% {
+    transform: translate3d(calc(var(--dx, 2px) * .55 * var(--wm-let-gain)),
+                           calc(var(--dy, -3px) * var(--wm-let-gain)), 0)
+               rotate(calc(var(--r0, 0deg) + 2.6deg));
+  }
+  70% {
+    transform: translate3d(calc(var(--dx, 2px) * var(--wm-let-gain)),
+                           calc(var(--dy, -3px) * .3 * var(--wm-let-gain)), 0)
+               rotate(calc(var(--r0, 0deg) - 1.4deg));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* reduce 下不是「排整齐」，而是「完全静止但不板正」——静态的高低差与微歪保留，
+     因为它们不是运动，是排版。 */
+  #wordmark .wm-big {
+    animation: none !important;
+    transform: none !important;
+  }
+  #wordmark .wm-big > span > i {
+    animation: none !important;
+    transform: translate3d(0, var(--bly, 0em), 0) rotate(var(--brot, 0deg)) !important;
+  }
+  #wordmark .wm-let > i {
+    animation: none !important;
+  }
+}
+/* ══ G4d. 水印四条：光圈收敛 / 动效加强 / 粒子化大字 / 与 cursor 同族的墨色 ══
+   用户原话（第四轮）：「鼠标的光圈可以小一点，淡一点。然后更明显一些，小字母更
+   灵活一些。然后鼠标在小字上就是小圈。或者大字能否每个字母都是由小字母错落构成
+   的，然后没构成的大字可以在符合背景色的情况下渐变颜色。颜色可以参考一下
+   cursor 中的相关颜色的搭配？然后左右整体上下移动？」
+
+   ── 1. 「配色更协调」：它不是口味问题，是**色相跑出体系**了 ──────────────
+   把 cursor.com/cn/enterprise 真渲染出来做面积加权统计（.scratch/cursor/pal.js）：
+
+     纸底 rgb(247,247,244)   卡片 rgb(242,241,237)   边框 rgb(230,229,224)
+     正文 rgb(38,37,30)      强调 #f54e00            深块 rgb(10,10,10)
+
+   它的协调只有一条公式：**一个暖黑 + 一个高饱和橙，橙色只占极小面积**；
+   所有中间层次都是「同一个暖黑的不同 alpha」。本仓 style.css 顶层 token 本来就
+   是照这个抄的（--text #26251e / --border rgba(38,37,30,.18) / --point #c26a45）。
+
+   只有水印是例外：V2 用 rgba(176,92,58)、G4b2 用 rgba(120,100,80) —— 这两个是
+   **褐**（R−B = 40），而体系里的暖黑 R−B = 8、橙 R−B = 245。夹在中间的「中彩度
+   褐」既不是墨也不是点缀，所以放在这套灰阶里永远显得脏、显得外来。
+   这就是 §21「像茶渍」的根，不只是 alpha 太大的根。
+
+   所以这一版把水印墨色并回 rgba(38,37,30,·) 这一族：它和 --border、--muted、
+   阴影全是同一种墨，只是更淡。色相 = 正文色相，天然协调，不需要新颜色。
+
+   ── 2. 「光圈小一点、淡一点；在小字上就是小圈」 ──────────────────────────
+   G4b2b 把 260px 实心盘改成了一圈亮环，但尺寸还是 260px、环 alpha .88：
+   在 58px 的字旁边，那是一整张脸那么大的白环。这一版：
+
+     · 直径 260 → 132px，环 alpha .88 → .46（--wm-rim），外晕 .42 → .22；
+     · 小字母上再乘 .56（74px）—— 用 transform: scale 而不是改 width，
+       改宽高每帧触发重排，scale 在合成器上；档位由 app-wordmark.js 按
+       「最近的那个元素是 .wm-let 还是大字 span」切 .on-sm 类。
+
+   ── 3. 「更明显一些，小字母更灵活一些」 ──────────────────────────────────
+   三个旋钮直接改数（上一轮已把参数全部收进变量，这里只重定义，不碰 T60 文本）：
+
+     大字振幅 1.7vh → 2.6vh（17px → 26px，字号的 45%）
+     小字母幅度 ×1.7 → ×2.6（±5/±7px → ±8/±10px）
+     小字母周期 ×.8 → ×.62（7.2~12.8s → 5.6~9.9s）
+     转向幅度 2.6°/-1.4° → 4°/2.6°
+
+   ── 4. 「左右整体上下移动」 ──────────────────────────────────────────────
+   T60 特意让两枚异周期（38s/41s）+ 反相，理由是「同步会看穿是一个动画」。用户
+   现在要的**恰恰是同步**：左右两块像一个整体一起起伏。所以右枚的 --wm-float-dur
+   和 animation-delay 都归一到和左枚一致，横向振幅归零（同相横向位移会让两块一起
+   左右蹭，反而像整页在晃）。周期顺手拉长到 44s —— 幅度涨了 1.5 倍，周期也得涨，
+   否则峰值速度从 2.8px/s 冲到 4.5px/s 就开始「动得忙」。
+
+   ── 5. 「大字每个字母由小字母错落构成 + 没构成的地方渐变进纸色」 ──────────
+   粒子由 app-wordmark.js 的 paintDots() 画进 .wm-dots 画布（一次性静态位图，
+   详见 T62 注释）。这里只管两件事：
+
+     · .wm-dots 铺满 .wm-big（含 0.14em 外扩，给 'g' 的下伸部留量），
+       hover 时整层淡到 .42 —— 大字本体在涣散，粒子层原地不动会露馅；
+     · 底字改成**上下都化进纸色**的渐变（中间实、两端虚），用 -webkit-text-fill-
+       color: transparent 而不是 color：T58 的 `color: var(--wm-big-ink)
+       !important` 是幂等判据，不能碰；text-fill-color 在绘制阶段优先于 color，
+       两者天然共存。text-shadow 必须在这里关掉 —— 它可继承，且描边是按字形轮廓
+       画的，字填透明了阴影还在，会变成一圈「虚边的实心影」。
+
+   reduce 下：粒子层是静态位图（不是动画），保留；光圈已有 display:none。 */
+
+:root {
+  /* 墨色并回体系：与 --text #26251e 同色相，只差 alpha。
+     R−B = 8（暖黑），原来的 rgba(120,100,80) 是 40（褐）。 */
+  --wm-big-ink: rgba(38, 37, 30, .050);
+  --wm-let-ink: rgba(38, 37, 30, .080);
+  --wm-hi: rgba(247, 247, 244, .95);        /* 压印高光改用体系底色 #f7f7f4 */
+  --wm-dot-ink: 38, 37, 30;                 /* 粒子墨：paintDots 从这里读，别在 JS 里写死 */
+
+  --wm-float-amp: 2.6vh;
+  --wm-float-ampx: 0vh;
+  --wm-float-dur: 44s;
+  --wm-let-gain: 2.6;
+  --wm-let-dur-gain: .62;
+
+  --wm-rim: rgba(255, 253, 248, .46);
+  --wm-rim-soft: rgba(255, 250, 242, .22);
+  --wm-lens-size: 132px;
+  --wm-lens-sm: .56;
+}
+
+/* 右枚归一到与左枚同周期同相位：左右「整体」一起上下 */
+#wordmark .wm-big[data-side="r"] {
+  --wm-float-ampx: 0vh;
+  --wm-float-dur: 44s;
+  animation-delay: 0s;
+}
+
+#wordmark .wm-lens {
+  width: var(--wm-lens-size);
+  height: var(--wm-lens-size);
+  margin: calc(var(--wm-lens-size) / -2) 0 0 calc(var(--wm-lens-size) / -2);
+  transform: scale(1);
+  background: radial-gradient(circle,
+    rgba(255, 253, 248, 0) 56%,
+    var(--wm-rim) 68%,
+    var(--wm-rim-soft) 73%,
+    rgba(255, 250, 242, 0) 80%);
+  transition: opacity .3s ease, transform .18s cubic-bezier(.22, .61, .36, 1);
+}
+/* 小字母上就是小圈（74px）：尺寸跟着最近元素的体量走 */
+#wordmark .wm-lens.on-sm { transform: scale(var(--wm-lens-sm)); }
+
+/* 粒子层：一次性静态位图，外扩一点给字母的下伸部留量。
+   absolute + 不参与 inline 排版 —— layout() 里「量句宽反解字号」靠的就是这点。 */
+#wordmark .wm-dots {
+  position: absolute;
+  left: -.10em; top: -.16em;
+  width: calc(100% + .20em); height: calc(100% + .34em);
+  pointer-events: none;
+  transition: opacity .28s ease;
+}
+/* 大字母被指针推开时，粒子层留在原地会露馅 → 整层淡下去，读起来是「镜片把笔画
+   压淡了」，与逐字母涣散同向。 */
+#wordmark .wm-big.hot .wm-dots { opacity: .42; }
+
+/* 底字：中间实、上下化进纸色。粒子构成字形，底字只负责「万一粒子疏了还认得出」。 */
+#wordmark .wm-big > span > i {
+  background-image: linear-gradient(180deg,
+    rgba(38, 37, 30, .008) 0%,
+    rgba(38, 37, 30, .046) 30%,
+    rgba(38, 37, 30, .052) 52%,
+    rgba(38, 37, 30, .034) 78%,
+    rgba(38, 37, 30, .006) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  text-shadow: none;
+}
+
+/* 单字母：转向也吃 --wm-let-gain（原来的固定 2.6° 在 ×2.6 的位移旁边像没转） */
+@keyframes wm-drift {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(var(--r0, 0deg));
+  }
+  32% {
+    transform: translate3d(calc(var(--dx, 2px) * .60 * var(--wm-let-gain)),
+                           calc(var(--dy, -3px) * var(--wm-let-gain)), 0)
+               rotate(calc(var(--r0, 0deg) + 4deg));
+  }
+  68% {
+    transform: translate3d(calc(var(--dx, 2px) * var(--wm-let-gain)),
+                           calc(var(--dy, -3px) * .25 * var(--wm-let-gain)), 0)
+               rotate(calc(var(--r0, 0deg) - 2.6deg));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* 粒子层是静态位图，reduce 下留着（它不是运动）；底字渐变也不动。 */
+  #wordmark .wm-big.hot .wm-dots { opacity: 1; }
+}
+/* ── G4d end ── */
+/* ══ G4e. 水印「聚散」：小字母各自聚成大字母 → 完整 → 停一下 → 散掉 → 重来 ══
+
+   用户这一轮的诉求（一次说了三句，其实是一条完整的时间轴）：
+
+     「做成小字母慢慢分别聚集成 rsi-agent 的每一个大字母，然后最终组成一个完整的。
+       完整的出现后悬停一下再消失，然后再循环。每次位置可以出现在两边不同的位置，
+       每次小字母组合成大字母的顺序也可以随机。……组合起来的时候可以有光泽的滑动
+       一下，再散掉。」
+
+   时间轴与全部运动在 vendor/app-wordmark.js 的 stepSide() 里（那里有每一档的
+   毫秒数）。本块只负责它够不着的三件事：
+
+     1. **画布放大**：.wm-dots 从「刚够装下字」扩到左右各多 .88em、上下各多
+        1.05em —— 散点得有地方待着。靠正文栏那一侧的留白**不使用**（JS 里散点
+        的 x 范围已经避让），所以外扩不会让粒子飘到正文上，也不用担心它被
+        #wordmark 的 overflow:hidden 裁掉（那块只裁视口外）。
+
+     2. **底字的显隐交给 --rev**：JS 只写 0/1，过渡由 CSS 的 .40s 做。这样
+        flush() 里那两行行内 opacity（指针推开的 1−0.5f）一行都不用改 ——
+        两者作用在不同元素上（CSS 这层在 span > i，行内那层在 span），天然相乘。
+
+     3. **--wm-cycle 是唯一的旋钮**（默认 15s = 聚 3.7s + 停 2.7s + 散 1.75s +
+        空场 5s）。调大就是「散掉之后多等一会儿再聚」，JS 会自己把空场补齐。
+
+   reduce 下：引擎不启动（paintDots 只画一张静态帧并返回 null），底字恒 1，
+   粒子层仍在 —— 那不是动画，是静止的颗粒纹理。 */
+:root { --wm-cycle: 15s; }
+
+#wordmark .wm-dots {
+  left: -.88em; top: -2.80em;
+  width: calc(100% + 1.76em); height: calc(100% + 5.60em);
+}
+
+/* 底字：自己那一枚字母「聚好了」才显形。--rev 的缺省值是 1，
+   所以首帧、reduce、以及引擎没起来的情况下都不会忽然少掉一层。 */
+#wordmark .wm-big > span > i {
+  opacity: var(--rev, 1);
+  transition: opacity .40s linear;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #wordmark .wm-big > span > i { opacity: 1 !important; transition: none; }
+}
+/* ── G4e end ── */
+
+/* ══ G4f. 小字母是「散开态的具形」，成型期间必须归零 ══════════════════════
+
+   用户的判断是对的，而且上一版的错在因果不在配色。改前有两处与它冲突：
+   · 26 枚 .wm-let（9~15px、墨 .080）是 #wordmark 的常驻子元素，跟相位无关 ——
+     「不管大字有没有形成，总有一些小字一直在」；
+   · 散点落在随机位置、alpha .10~.20、每枚是 7px 小图 —— 屏幕上就是一片灰。
+
+   现在接成一条链：
+     散开 = 这群点各自回到一枚**具形小字母**周围，那枚字母显形；
+     聚拢 = 字母先淡出，点从字母身上起飞、被吸进大字；
+     成型 = lop 恒 0，屏幕上没有小字（状态机保证，不靠配色）。
+
+   粒子墨量同步压到 .045~.075：字形由 DOM 真字出，粒子只当那圈细尘，压在笔画上也
+   不会把小字糊掉。 */
+
+:root {
+  --wm-let-ink: rgba(38, 37, 30, .26);   /* 小字母：要读得出字形（.080 → .26），
+                                            仍是暖黑族（R−B = 8），不引入中间色 */
+}
+
+/* 位置由 layout() 按画布坐标系写；这里只把图层钉死。 */
+#wordmark .wm-big > .wm-let {
+  left: 0; top: 0;
+  will-change: transform, opacity;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* reduce 下没有「散开」这回事：引擎不启动，粒子是一张静态位图，大字恒为成型态 ——
+     那么小字母就必须不存在（否则又是「总有几枚小字一直在」）。 */
+  #wordmark .wm-let { display: none !important; opacity: 0 !important; }
+}
+
+/* ══ F1. 代码块：从「纸上开洞」改成暖砂内嵌面 ══════════════════════════════
+   用户两条反馈——「代码块纯黑太刺眼」「选中代码后橙红底叠上去看不清字」。
+   两条都不是口味问题，改前各有一条实测：
+   · --code-bg #1b1913 压在 L* 97 的奶油纸上，实测 pre.code 底 L*=8.78，
+     比纸低 88 个点：读起来不是「深色块」，是页面被挖了个洞；
+   · ::selection 只改背景不改字色，color: var(--text)=#1c1b19 叠在合成后
+     L*17.6 的选中底上，对比度 1.06:1 —— 字被擦掉。
+
+   改法：底色换暖砂（L*≈94，仍是「凹陷」但与纸同族），正文换深墨，四个
+   --code-* token 全部在这里重定义（文件头那两个 var() 自引用在计算值阶段
+   就被丢弃了，真值在 T0 块补的三行里）。
+   约束：chk_t 有「代码块边框 = 0」，所以边界只能靠内阴影，不许用 border。 */
+:root {
+  --code-bg: #f2ebdd;                        /* 暖砂 L*≈93.9，与纸同族 */
+  --code-head: #ece3d2;                      /* 标签栏再低半档 = 内嵌感 */
+  --code-fg: #3a352d;                        /* 深墨正文，压在暖砂上 ≈10.4:1 */
+  --code-dim: #857c6b;                       /* 语言标签/复制键 ≈4.6:1，够读但不抢 */
+  --code-line: rgba(58, 53, 45, .14);
+}
+pre.code {
+  background: var(--code-bg);
+  border: 0;                                 /* chk_t：边框必须 0 */
+  border-radius: 10px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .75),
+              inset 0 0 0 1px rgba(58, 53, 45, .07),
+              0 1px 2px rgba(58, 53, 45, .05);
+  color: var(--code-fg);
+}
+pre.code .cb-head { background: var(--code-head); border-bottom: 1px solid var(--code-line); }
+pre.code .cb-lang { color: var(--code-dim); }
+pre.code .cb-copy { border-color: var(--code-line); color: var(--code-dim); background: rgba(255, 255, 255, .5); }
+pre.code .cb-copy:hover { color: var(--code-fg); border-color: var(--accent); background: #fff; }
+pre.code pre { color: var(--code-fg); }
+.md .result-pre, .tooldetail .tparams { background: var(--code-bg); color: var(--code-fg); }
+.md .result-pre { box-shadow: inset 0 0 0 1px rgba(58, 53, 45, .07); }
+.tooldetail .tparams { box-shadow: inset 0 0 0 1px rgba(58, 53, 45, .07); }
+
+/* 选中：底色加强一档；代码块内**改字色**而不是沿用 --text。
+   两条规则的先后是语义：chk_soft 的 S2 取「最后一条选择器带 pre/code 的
+   ::selection」，所以代码块那条必须写在通用那条之后。 */
+::selection { background: rgba(194, 106, 69, .26); color: var(--text); }
+pre.code ::selection, .md .result-pre::selection, .tooldetail .tparams::selection {
+  background: rgba(194, 106, 69, .30);
+  color: #241f19;
+}
+/* ── F1 end ── */
+/* ══ F2. 动效层：安静的东西也要有「活着」的证据 ═════════════════════════════
+   用户：「界面单调，希望图标/标签/空白处加一些动效」。
+   改前实测：全页可见元素的 animation-name 命中 0 组（names: []）—— 不是克制，
+   是没有。
+
+   三条设计约束（每条都是权衡过的，别顺手改）：
+   1. 只动 transform / opacity / box-shadow —— 动 layout 属性会让页面重排。
+      页面里 svg.ico 的实测数量是 5796 个，那类重排量级正是 app-core.js 尾部
+      scrollFeed 量到 211ms 的那次事故；
+   2. 周期 2.6s~6.5s，位移 ≤2px、缩放 ≤4% —— 目标是「余光里像有呼吸」，
+      不是「让你盯着它看」。看得见就说明做过头了；
+   3. prefers-reduced-motion 一律归零（末尾那条媒体查询兜底，不是靠 JS 单一开关）。
+
+   刻意不做的：让 5796 个 .ico 全动。那是性能事故，不是动效。所以只挑 4 个
+   「可数的」位置：品牌 mark（呼吸）、发送键（待发时的一层暖光）、当前页签图标
+   （1.5px 上浮）、最后一条消息（入场）。加上连接点的脉冲环，一共 5 组。 */
+@keyframes ff-breathe {
+  0%, 100% { transform: scale(1); }
+  50%      { transform: scale(1.04); }
+}
+@keyframes ff-glow {
+  0%, 100% { box-shadow: 0 1px 2px rgba(58, 53, 45, .10); }
+  50%      { box-shadow: 0 2px 12px rgba(194, 106, 69, .24); }
+}
+@keyframes ff-nudge {
+  0%, 100% { transform: translateY(0); }
+  50%      { transform: translateY(-1.5px); }
+}
+@keyframes ff-twinkle {
+  0%, 100% { opacity: .55; }
+  50%      { opacity: 1; }
+}
+@keyframes ff-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+@keyframes ff-pulse {
+  0%   { box-shadow: 0 0 0 0 rgba(96, 158, 112, .55); }
+  70%  { box-shadow: 0 0 0 5px rgba(96, 158, 112, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(96, 158, 112, 0); }
+}
+/* F 更新提示的入场（toast 本体由 vendor/app-update.js 注入，只有这里是样式） */
+@keyframes ff-toast-in {
+  from { opacity: 0; transform: translateY(10px) scale(.98); }
+  to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.sidebar .brand .logo { animation: ff-breathe 6.5s ease-in-out infinite; }
+#send { animation: ff-glow 4.2s ease-in-out infinite; transition: transform .16s ease, box-shadow .16s ease; }
+#send:hover { transform: translateY(-1px); }
+.tabs button.on .ico { animation: ff-nudge 3.4s ease-in-out infinite; }
+.newchat .ico { animation: ff-twinkle 5.2s ease-in-out infinite; }
+#feed .ev:last-child { animation: ff-in .42s cubic-bezier(.22, .61, .36, 1) both; }
+#conn { animation: ff-pulse 2.6s ease-out infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar .brand .logo, #send, .tabs button.on .ico, .newchat .ico,
+  #feed .ev:last-child, #conn { animation: none !important; }
+  #send:hover { transform: none; }
+  .wm-main, .wm-tag { animation: none !important; }
+  .ev.user .bubble:hover, .ev.assistant .card:hover { transform: none; box-shadow: none; }
+  #wordmark { display: none; }
+  #boot { display: none; }
+  * { transition: none !important; }
+}
+/* ── F2 end ── */
+/* ── G1 开场动画（BOOT-V1）──────────────────────────────────────────────
+   口径和整页一致：暖纸底 + 珊瑚只做品牌面 + 动效只动 transform/opacity。
+   遮罩底色直接用纸面三档的渐变（与 body 的光场同族），所以淡出时看不出「换了一块底」，
+   只会觉得那层纸自己退走了。z-index 200：高过 overlay(90/95)，第一帧必须压住全部内容。 */
+#boot {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(120% 90% at 50% 34%, #fffefb 0%, #faf7f1 46%, #f3efe7 100%);
+  transition: opacity .42s ease, visibility .42s ease;
+}
+#boot.out { opacity: 0; visibility: hidden; pointer-events: none; }
+
+.boot-in { display: flex; flex-direction: column; align-items: center; gap: 18px; }
+
+/* mark：几何与 favicon / 快捷方式图标同一套（24px 珊瑚渐变 + 白 R），这里放大到 56px */
+.boot-mark {
+  width: 56px; height: 56px;
+  display: grid; place-items: center;
+  border-radius: 15px;
+  font: 700 27px/1 "Segoe UI", system-ui, sans-serif;
+  color: #fbf7ef;
+  background: linear-gradient(135deg, #e6906c 0%, #d97757 56%, #b0563a 100%);
+  box-shadow: 0 12px 30px -12px rgba(176, 86, 58, .55), inset 0 1px 0 rgba(255, 255, 255, .34);
+  opacity: 0;
+  animation: boot-mark-in .62s cubic-bezier(.2, .7, .3, 1) .06s forwards;
+}
+@keyframes boot-mark-in {
+  from { opacity: 0; transform: scale(.9); }
+  to   { opacity: 1; transform: scale(1); }
+}
+
+.boot-word {
+  display: flex;
+  font: 600 15px/1 "Segoe UI", system-ui, sans-serif;
+  letter-spacing: .15em;
+  color: #1c1b19;
+}
+.boot-word i {
+  font-style: normal;
+  opacity: 0;
+  transform: translateY(5px);
+  animation: boot-letter-in .48s cubic-bezier(.2, .7, .3, 1) forwards;
+}
+.boot-word i:nth-child(1) { animation-delay: .18s; }
+.boot-word i:nth-child(2) { animation-delay: .225s; }
+.boot-word i:nth-child(3) { animation-delay: .27s; }
+.boot-word i:nth-child(4) { animation-delay: .315s; }
+.boot-word i:nth-child(5) { animation-delay: .36s; }
+.boot-word i:nth-child(6) { animation-delay: .405s; }
+.boot-word i:nth-child(7) { animation-delay: .45s; }
+.boot-word i:nth-child(8) { animation-delay: .495s; }
+.boot-word i:nth-child(9) { animation-delay: .54s; }
+@keyframes boot-letter-in {
+  to { opacity: .82; transform: none; }
+}
+
+/* 进度条是「假装在启动」的视觉锚点：它同时给出「还要等一下」和「快好了」两种信息 */
+.boot-bar {
+  width: 168px; height: 2px;
+  border-radius: 2px;
+  background: rgba(28, 27, 25, .10);
+  overflow: hidden;
+}
+.boot-bar b {
+  display: block;
+  width: 0; height: 100%;
+  border-radius: 2px;
+  background: linear-gradient(90deg, #e6906c, #d97757);
+  animation: boot-bar .92s cubic-bezier(.4, .1, .2, 1) .12s forwards;
+}
+@keyframes boot-bar { to { width: 100%; } }
+/* ── G1 end ── */
+
+
+
+
+
+
+
+
+
+
+
+

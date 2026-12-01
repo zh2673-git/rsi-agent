@@ -126,12 +126,12 @@ function ensureSubBox(sub, task) {
   ensureProcessBox();
   let s = subBoxes.get(sub);
   if (!s || !processBody.contains(s.box)) {
-    const box = el(`<details class="subagent" open><summary><span class="statedot"></span><span class="name">🔁 子代理 · ${esc(task ? String(task).slice(0, 60) : sub)}</span><span class="chev">›</span></summary><div class="subbody"></div></details>`);
+    const box = el(`<details class="subagent" open><summary><span class="statedot"></span><span class="name">${ICO.repeat} 子代理 · ${esc(task ? String(task).slice(0, 60) : sub)}</span><span class="chev">›</span></summary><div class="subbody"></div></details>`);
     processBody.appendChild(box);
     s = { box, body: box.querySelector(".subbody"), think: null, text: null, rbuf: "", tbuf: "", titled: !!task };
     subBoxes.set(sub, s);
   } else if (task && !s.titled) {
-    s.box.querySelector(".name").textContent = `🔁 子代理 · ${String(task).slice(0, 60)}`;
+    s.box.querySelector(".name").textContent = `${ICO.repeat} 子代理 · ${String(task).slice(0, 60)}`;
     s.titled = true;
   }
   return s;
@@ -161,7 +161,7 @@ function bindRegen(card) {
 
 function ensureAnswerCard() {
   if (streamCard) return;
-  streamCard = el(`<div class="ev assistant streaming"><div class="card"><div class="meta"><span class="who">assistant</span><span>生成中…</span><button class="rg-btn" title="回滚到本问题并重新生成">↻ 重新生成</button></div><div class="md"></div><div class="stats" hidden></div></div></div>`);
+  streamCard = el(`<div class="ev assistant streaming"><div class="card"><div class="meta"><span class="who">assistant</span><span>生成中…</span><button class="rg-btn" title="回滚到本问题并重新生成">${ICO.repeat} 重新生成</button></div><div class="md"></div><div class="stats" hidden></div></div></div>`);
   streamBody = streamCard.querySelector(".md");
   streamStats = streamCard.querySelector(".stats");
   feed.appendChild(streamCard);
@@ -194,7 +194,7 @@ function startStream(sid) {
 // 标签+正文打包插入，processThink 始终指向正文元素（textContent 更新点不变）。
 // label 可选（W9.4 重放多轮思考时标注轮次）。
 function newThinkBlock(parent, label) {
-  const wrap = el(`<div class="think"><div class="think-label">${label || "💭 思考"}</div><div class="think-body" style="white-space:pre-wrap"></div></div>`);
+  const wrap = el(`<div class="think"><div class="think-label">${label || "${ICO.message} 思考"}</div><div class="think-body" style="white-space:pre-wrap"></div></div>`);
   (parent || processBody).appendChild(wrap);
   return wrap.querySelector(".think-body");
 }
@@ -230,7 +230,7 @@ function renderSubEvent(ev) {
   const s = ensureSubBox(ev.sub);
   switch (ev.type) {
     case "tool_call": {
-      const card = el(`<details class="tool" open><summary><span class="statedot"></span><span class="name">⚙ ${esc(ev.name)}</span><span class="round">round ${esc(ev.round)}</span><span class="ms"></span><span class="chev">›</span></summary><div class="body"><div class="sec"><div class="lbl">参数</div><pre class="result-pre">${esc(JSON.stringify(ev.args ?? {}, null, 2))}</pre></div>${renderFileDiff(ev)}<div class="sec result-sec" style="display:none"><div class="lbl">结果</div><div class="result-pre result-body"></div></div></div></details>`);
+      const card = el(`<details class="tool" open><summary><span class="statedot"></span><span class="name">${ICO.settings} ${esc(ev.name)}</span><span class="round">round ${esc(ev.round)}</span><span class="ms"></span><span class="chev">›</span></summary><div class="body"><div class="sec"><div class="lbl">参数</div><pre class="result-pre">${esc(JSON.stringify(ev.args ?? {}, null, 2))}</pre></div>${renderFileDiff(ev)}<div class="sec result-sec" style="display:none"><div class="lbl">结果</div><div class="result-pre result-body"></div></div></div></details>`);
       tagFileCard(card, ev); // V2：子代理文件卡同样可从变更抽屉定位
       s.body.appendChild(card);
       pending.set(`sub:${ev.sub}|${ev.round}|${ev.name}`, card); // key 带 sub 前缀，与主框 pending 不串位
@@ -240,7 +240,7 @@ function renderSubEvent(ev) {
       const key = `sub:${ev.sub}|${ev.round}|${ev.name}`;
       let card = pending.get(key);
       if (!card) {
-        card = el(`<details class="tool"><summary><span class="statedot"></span><span class="name">⚙ ${esc(ev.name)}</span><span class="round">round ${ev.round}</span><span class="ms"></span><span class="chev">›</span></summary><div class="body"><div class="sec result-sec"><div class="lbl">结果</div><div class="result-pre result-body"></div></div></div></details>`);
+        card = el(`<details class="tool"><summary><span class="statedot"></span><span class="name">${ICO.settings} ${esc(ev.name)}</span><span class="round">round ${ev.round}</span><span class="ms"></span><span class="chev">›</span></summary><div class="body"><div class="sec result-sec"><div class="lbl">结果</div><div class="result-pre result-body"></div></div></div></details>`);
         s.body.appendChild(card);
       }
       card.classList.add("done", ev.ok ? "ok" : "fail");
@@ -259,7 +259,7 @@ function renderSubEvent(ev) {
       break;
     }
     case "error":
-      s.body.appendChild(el(`<div class="sub-text err">⚠ ${esc(ev.message ?? "子代理出错")}</div>`));
+      s.body.appendChild(el(`<div class="sub-text err">${ICO.alert} ${esc(ev.message ?? "子代理出错")}</div>`));
       break;
   }
 }
@@ -332,13 +332,13 @@ function renderAssistant(ev, ts) {
     const rounds = ev.reasonings?.length ? ev.reasonings : [{ text: ev.reasoning }];
     for (const r of rounds) {
       if (!r?.text) continue;
-      const tb = newThinkBlock(null, r.round ? `💭 思考 · round ${r.round}` : null);
+      const tb = newThinkBlock(null, r.round ? `${ICO.message} 思考 · round ${r.round}` : null);
       tb.textContent = r.text;
       processThink = tb;
     }
     processBox.open = false; // 重放默认折叠
   }
-  const card = el(`<div class="ev assistant"><div class="card"><div class="meta"><span class="who">assistant</span><span>${ts}</span><button class="rg-btn" title="回滚到本问题并重新生成">↻ 重新生成</button></div><div class="md"></div><div class="stats" hidden></div></div></div>`);
+  const card = el(`<div class="ev assistant"><div class="card"><div class="meta"><span class="who">assistant</span><span>${ts}</span><button class="rg-btn" title="回滚到本问题并重新生成">${ICO.repeat} 重新生成</button></div><div class="md"></div><div class="stats" hidden></div></div></div>`);
   card.querySelector(".md").innerHTML = md(ev.answer || "");
   applyStats(card.querySelector(".stats"), ev.usage ?? null, ev.elapsed_ms ?? null);
   if (ev.sid) doneSids.add(ev.sid); // 标记已完成：后续同 sid 的重连 stream_* 帧忽略

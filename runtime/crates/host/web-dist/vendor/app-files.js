@@ -54,7 +54,7 @@ function renderFileChange(ev) {
   const it = { path: p, op: ev.op ?? "write", round: ev.round ?? "", sub: ev.sub ?? "", ts: ev.ts ?? 0, undo: ev.undo ?? null, turn: Math.max(0, userTurns.length - 1) };
   fcSeen.set(key, it);
   wsTreeCache = null; // 文件有变更 → 文件树缓存失效（下次打开重新拉取）
-  const chip = turnFcBox ?? el(`<div class="srcchip" title="点击查看该轮文件变更">📝 文件变更 <span class="cnt">0</span></div>`);
+  const chip = turnFcBox ?? el(`<div class="srcchip" title="点击查看该轮文件变更">${ICO.fileText} 文件变更 <span class="cnt">0</span></div>`);
   chip._items = chip._items ?? [];
   chip._items.push(it);
   chip.querySelector(".cnt").textContent = chip._items.length;
@@ -68,7 +68,7 @@ function restoreFileChanges(entries) { fcSeen.clear(); for (const [k, v] of entr
 function openFcDrawer(items) {
   let d = $("fc-drawer");
   if (!d) {
-    d = el(`<div id="fc-drawer" class="sd-overlay"><div class="sd-panel"><div class="sd-head"><span>📝 文件变更</span><button class="btn ghost sd-close">关闭</button></div><div class="sd-body"></div></div></div>`);
+    d = el(`<div id="fc-drawer" class="sd-overlay"><div class="sd-panel"><div class="sd-head"><span>${ICO.fileText} 文件变更</span><button class="btn ghost sd-close">关闭</button></div><div class="sd-body"></div></div></div>`);
     document.body.appendChild(d);
     d.onclick = (e) => { if (e.target === d) d.classList.remove("open"); };
     d.querySelector(".sd-close").onclick = () => d.classList.remove("open");
@@ -77,7 +77,7 @@ function openFcDrawer(items) {
   body.innerHTML = "";
   if (!items?.length) body.innerHTML = '<div class="fc-empty">该轮尚无文件变更（write_file / edit_file 成功及 bash 快照区改动时记录）</div>';
   for (const it of items ?? []) {
-    const row = el(`<div class="sd-item fc-item" title="点击定位对应工具卡"><span class="fc-op ${it.op === "edit" ? "edit" : "write"}">${{ edit: "编辑", bash: "脚本", write: "写入" }[it.op] ?? it.op}</span><span class="fc-path">${esc(it.path)}</span><span class="u">${it.sub ? `子代理 ${esc(it.sub)}` : `round ${esc(it.round)}`}</span><button class="btn ghost fc-diff" title="对比变更前后内容">⇄ diff</button></div>`);
+    const row = el(`<div class="sd-item fc-item" title="点击定位对应工具卡"><span class="fc-op ${it.op === "edit" ? "edit" : "write"}">${{ edit: "编辑", bash: "脚本", write: "写入" }[it.op] ?? it.op}</span><span class="fc-path">${esc(it.path)}</span><span class="u">${it.sub ? `子代理 ${esc(it.sub)}` : `round ${esc(it.round)}`}</span><button class="btn ghost fc-diff" title="对比变更前后内容">${ICO.repeat} diff</button></div>`);
     row.onclick = () => { d.classList.remove("open"); locateFileChange(it); };
     row.querySelector(".fc-diff").onclick = (e) => { e.stopPropagation(); d.classList.remove("open"); openFcDiff(it); };
     body.appendChild(row);
@@ -103,7 +103,7 @@ let wsTreeCache = null;
 function toggleWsTree() {
   let d = $("ws-drawer");
   if (!d) {
-    d = el(`<div id="ws-drawer" class="wsp-overlay"><div class="wsp-panel"><div class="wsp-head"><span>📁 工作区文件</span><span class="wsp-cnt"></span><button class="btn ghost wsp-close">关闭</button></div><div class="wsp-body"></div></div></div>`);
+    d = el(`<div id="ws-drawer" class="wsp-overlay"><div class="wsp-panel"><div class="wsp-head"><span>${ICO.folder} 工作区文件</span><span class="wsp-cnt"></span><button class="btn ghost wsp-close">关闭</button></div><div class="wsp-body"></div></div></div>`);
     document.body.appendChild(d);
     d.onclick = (e) => { if (e.target === d) d.classList.remove("open"); };
     d.querySelector(".wsp-close").onclick = () => d.classList.remove("open");
@@ -139,13 +139,13 @@ function buildWsTree(paths) {
   const build = (node, prefix) => {
     const box = el(`<div class="wsp-dir"></div>`);
     for (const [name, child] of [...node.dirs.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
-      const det = el(`<details open><summary>📁 ${esc(name)}</summary></details>`);
+      const det = el(`<details open><summary>${ICO.folder} ${esc(name)}</summary></details>`);
       det.appendChild(build(child, prefix + name + "/"));
       box.appendChild(det);
     }
     for (const f of node.files.sort((a, b) => a.localeCompare(b))) {
       const full = prefix + f;
-      const row = el(`<div class="wsp-file" title="${esc(full)}">📄 ${esc(f)}</div>`);
+      const row = el(`<div class="wsp-file" title="${esc(full)}">${ICO.file} ${esc(f)}</div>`);
       row.onclick = () => openWsFile(full);
       box.appendChild(row);
     }
@@ -176,7 +176,7 @@ function renderArtifactCard(ev) {
   turnArtifactPaths.add(key);
   const name = ev.path.split(/[\\/]/).pop();
   const ext = (name.includes(".") ? name.split(".").pop() : "").toLowerCase();
-  const card = el(`<div class="artcard"><span class="ico">📄</span><span class="nm">${esc(name)}</span><span class="src" title="${esc(ev.path)}">${esc(ev.path)}${ev.tool ? " · " + esc(ev.tool) : ""}</span><span class="open">${PREVIEW_TEXT_EXTS.includes(ext) || PREVIEW_NATIVE_EXTS.includes(ext) || PREVIEW_VIDEO_EXTS.includes(ext) ? "查看" : "下载"}</span></div>`);
+  const card = el(`<div class="artcard"><span class="ico">${ICO.fileText}</span><span class="nm">${esc(name)}</span><span class="src" title="${esc(ev.path)}">${esc(ev.path)}${ev.tool ? " · " + esc(ev.tool) : ""}</span><span class="open">${PREVIEW_TEXT_EXTS.includes(ext) || PREVIEW_NATIVE_EXTS.includes(ext) || PREVIEW_VIDEO_EXTS.includes(ext) ? "查看" : "下载"}</span></div>`);
   card._artpath = key; // R12：最终答案「提及过滤」按此键匹配（文件名命中或全路径命中）
   card.querySelector(".open").onclick = () => openWsFile(ev.path); // W14：与文件树共用一条预览链
   ensureTurnTail().appendChild(card);
@@ -189,7 +189,7 @@ function renderArtifactCard(ev) {
 function renderSourcesCard(ev) {
   const items = (ev.items ?? []).filter((it) => it && it.url && !turnSourceUrls.has(it.url));
   if (!items.length) return;
-  const chip = turnSourceBox ?? el(`<div class="srcchip" title="点击查看引用来源">🔗 来源 <span class="cnt">0</span></div>`);
+  const chip = turnSourceBox ?? el(`<div class="srcchip" title="点击查看引用来源">${ICO.link} 来源 <span class="cnt">0</span></div>`);
   chip._items = chip._items ?? [];
   for (const it of items) {
     turnSourceUrls.add(it.url);
@@ -206,7 +206,7 @@ function renderSourcesCard(ev) {
 function openSourceDrawer(items) {
   let d = $("src-drawer");
   if (!d) {
-    d = el(`<div id="src-drawer" class="sd-overlay"><div class="sd-panel"><div class="sd-head"><span>🔗 引用来源</span><button class="btn ghost sd-close">关闭</button></div><div class="sd-body"></div></div></div>`);
+    d = el(`<div id="src-drawer" class="sd-overlay"><div class="sd-panel"><div class="sd-head"><span>${ICO.link} 引用来源</span><button class="btn ghost sd-close">关闭</button></div><div class="sd-body"></div></div></div>`);
     document.body.appendChild(d);
     d.onclick = (e) => { if (e.target === d) d.classList.remove("open"); };
     d.querySelector(".sd-close").onclick = () => d.classList.remove("open");
