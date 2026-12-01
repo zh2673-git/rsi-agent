@@ -29,52 +29,70 @@ fn cleanup_owned() {
     }
 }
 
-// 赛博风启动/错误页：纯本地 data URL，无 host 也能秒开。
+// 启动页 / 错误页：纯本地 data URL，无 host 也能秒开。
+// 视觉与 Web 端 #boot 遮罩是同一套语言（纸白径向底 + 陶土方章 + 炭黑单线 R + 一条发丝进度），
+// 所以启动页收尾淡出时看到的就是界面本身的底，不再是「先霓虹赛博、再换一张脸」。
 // 全部样式内联、零外部依赖；percent_encode 会把 # 等编码，避免被当作 URL fragment。
-const CYBER_CSS: &str = r#"
-*{box-sizing:border-box}html,body{height:100%;margin:0}
-body{background:#05070d;color:#cfe9ff;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;
- display:flex;align-items:center;justify-content:center;overflow:hidden}
-.grid{position:absolute;left:-50%;right:-50%;bottom:-30%;height:80%;
- background-image:linear-gradient(rgba(0,240,255,.18) 1px,transparent 1px),linear-gradient(90deg,rgba(0,240,255,.15) 1px,transparent 1px);
- background-size:44px 44px;transform:perspective(420px) rotateX(68deg);
- -webkit-mask-image:linear-gradient(transparent,#000 55%);mask-image:linear-gradient(transparent,#000 55%);
- animation:flow 2.4s linear infinite}
-@keyframes flow{to{background-position:0 44px,0 0}}
-.scan{position:absolute;left:0;right:0;height:2px;top:0;
- background:linear-gradient(90deg,transparent,#00f0ff,transparent);opacity:.55;
- box-shadow:0 0 18px 3px rgba(0,240,255,.5);animation:scan 3.2s linear infinite}
-@keyframes scan{0%{top:-2%}100%{top:102%}}
-.panel{position:relative;padding:46px 62px;text-align:center;min-width:440px;
- background:linear-gradient(160deg,rgba(10,20,34,.92),rgba(6,10,20,.92));
- border:1px solid rgba(0,240,255,.35);
- box-shadow:0 0 0 1px rgba(0,240,255,.08) inset,0 0 48px rgba(0,240,255,.12),0 0 90px rgba(255,46,151,.08);
- clip-path:polygon(0 16px,16px 0,calc(100% - 16px) 0,100% 16px,100% calc(100% - 16px),calc(100% - 16px) 100%,16px 100%,0 calc(100% - 16px))}
-.panel::before,.panel::after{content:"";position:absolute;width:26px;height:26px;border:2px solid #ff2e97;opacity:.85}
-.panel::before{top:10px;left:10px;border-right:0;border-bottom:0}
-.panel::after{bottom:10px;right:10px;border-left:0;border-top:0}
-.tag{font-size:11px;letter-spacing:4px;color:#ff2e97;text-transform:uppercase;margin-bottom:14px}
-h2{margin:0;font-size:30px;letter-spacing:6px;color:#eafcff;text-shadow:0 0 12px rgba(0,240,255,.85),0 0 28px rgba(0,240,255,.4)}
-.sub{margin-top:8px;font-size:11px;letter-spacing:2px;color:rgba(0,240,255,.55)}
-.msg{margin-top:26px;font-size:14px;letter-spacing:1px;color:#9fd8e8;min-height:20px}
-.msg::after{content:"_";animation:blink 1s steps(1) infinite;color:#00f0ff}
-@keyframes blink{50%{opacity:0}}
-.bar{margin:24px auto 0;width:280px;height:6px;background:rgba(0,240,255,.12);border:1px solid rgba(0,240,255,.3);overflow:hidden}
-.bar i{display:block;height:100%;width:35%;background:linear-gradient(90deg,#00f0ff,#ff2e97);box-shadow:0 0 14px #00f0ff;animation:load 1.4s ease-in-out infinite}
-@keyframes load{0%{transform:translateX(-110%)}100%{transform:translateX(320%)}}
-.dots{margin-top:14px;font-size:11px;letter-spacing:3px;color:rgba(0,240,255,.7)}
-.err{color:#ff5c7a;text-shadow:0 0 12px rgba(255,92,122,.7)}
+// 动效只碰 transform/opacity；prefers-reduced-motion 下一律静帧。
+const SHELL_CSS: &str = r#"
+*{box-sizing:border-box;margin:0}html,body{height:100%}
+body{background:radial-gradient(120% 90% at 50% 34%,#fffefb 0%,#faf7f1 46%,#f3efe7 100%);
+ color:#26251e;display:grid;place-items:center;overflow:hidden;-webkit-font-smoothing:antialiased;
+ font:14px/1.65 "Segoe UI",system-ui,-apple-system,"PingFang SC","Noto Sans SC","Microsoft YaHei",sans-serif}
+.wrap{display:flex;flex-direction:column;align-items:center;gap:18px;
+ animation:wrap-in .4s ease .06s both}
+.splash{animation:wrap-in .4s ease .06s both,wrap-out .36s ease 1.62s both}
+@keyframes wrap-in{from{opacity:0}to{opacity:1}}
+@keyframes wrap-out{to{opacity:0}}
+.mark{width:56px;height:56px;border-radius:15px;display:grid;place-items:center;
+ background:linear-gradient(135deg,#e6906c 0%,#d97757 56%,#b0563a 100%);
+ box-shadow:0 12px 30px -12px rgba(176,86,58,.55),inset 0 1px 0 rgba(255,255,255,.34);
+ animation:mark-in .62s cubic-bezier(.2,.7,.3,1) .08s both}
+@keyframes mark-in{from{transform:scale(.9)}to{transform:scale(1)}}
+.mark svg{width:100%;height:100%;display:block;fill:none;stroke:#fbf7ef;stroke-width:9;
+ stroke-linecap:round;stroke-linejoin:round}
+.word{display:flex;font:600 15px/1 "Segoe UI",system-ui,sans-serif;letter-spacing:.15em;color:#1c1b19}
+.word i{font-style:normal;opacity:0;transform:translateY(5px);
+ animation:letter-in .48s cubic-bezier(.2,.7,.3,1) forwards}
+.word i:nth-child(1){animation-delay:.16s}.word i:nth-child(2){animation-delay:.205s}
+.word i:nth-child(3){animation-delay:.25s}.word i:nth-child(4){animation-delay:.295s}
+.word i:nth-child(5){animation-delay:.34s}.word i:nth-child(6){animation-delay:.385s}
+.word i:nth-child(7){animation-delay:.43s}.word i:nth-child(8){animation-delay:.475s}
+.word i:nth-child(9){animation-delay:.52s}
+@keyframes letter-in{to{opacity:.82;transform:none}}
+.msg{margin-top:-6px;font-size:12.5px;color:#8a857a;opacity:0;animation:fade-in .5s ease .5s both}
+.msg.err{color:#c94f4f}
+.hint{margin-top:-10px;font-size:12px;color:#99948a;text-align:center;max-width:340px;
+ line-height:1.7;opacity:0;animation:fade-in .5s ease .62s both}
+@keyframes fade-in{to{opacity:1}}
+.bar{width:168px;height:2px;border-radius:2px;background:rgba(28,27,25,.10);overflow:hidden}
+.bar b{display:block;height:100%;width:0;border-radius:2px;
+ background:linear-gradient(90deg,#e6906c,#d97757);
+ animation:bar-in .92s cubic-bezier(.4,.1,.2,1) .4s both}
+@keyframes bar-in{to{width:100%}}
+@media (prefers-reduced-motion:reduce){
+ *{animation:none!important}
+ .wrap,.msg,.hint{opacity:1}
+ .word i{opacity:.82;transform:none}
+ .bar b{width:100%}
+ .mark{transform:none}
+}
 "#;
+
+// mark 的几何与 desktop/icons/icon.ico 同一组坐标（100 网格、stroke 9、glyph 左上偏 1.5），
+// 改一处必须同时改另一边，否则图标、启动页、界面侧栏会出现三种 R。
+const MARK_SVG: &str = "<svg viewBox='0 0 100 100'><path \
+d='M33 74V28h19a16 16 0 0 1 0 32H33M45 60l26 16' transform='translate(-1.5 -1.5)'/></svg>";
+
+const WORDMARK: &str = "<div class=word><i>r</i><i>s</i><i>i</i><i>-</i><i>a</i><i>g</i><i>e</i><i>n</i><i>t</i></div>";
 
 fn splash_url() -> tauri::Url {
     let html = format!(
-        "<!doctype html><meta charset=utf-8><style>{CYBER_CSS}</style>\
-         <div class=grid></div><div class=scan></div>\
-         <div class=panel><div class=tag>system // bootstrap</div>\
-         <h2>RSI-AGENT</h2><div class=sub>LOCAL LINK INITIALIZING</div>\
+        "<!doctype html><meta charset=utf-8><style>{SHELL_CSS}</style>\
+         <div class=wrap splash>\
+         <div class=mark>{MARK_SVG}</div>{WORDMARK}\
          <div class=msg>正在建立本地链路</div>\
-         <div class=bar><i></i></div>\
-         <div class=dots>NODE :: 8710 &nbsp;|&nbsp; SECURE CHANNEL</div></div>"
+         <div class=bar><b></b></div></div>"
     );
     let pct = percent_encode(&html);
     tauri::Url::parse(&format!("data:text/html,{pct}")).expect("启动页 URL 非法")
@@ -83,12 +101,11 @@ fn splash_url() -> tauri::Url {
 fn error_url(msg: &str) -> tauri::Url {
     let safe = msg.replace('<', "&lt;").replace('>', "&gt;");
     let body = format!(
-        "<!doctype html><meta charset=utf-8><style>{CYBER_CSS}</style>\
-         <div class=grid></div>\
-         <div class=panel><div class=tag>system // fault</div>\
-         <h2 class=err>LINK FAILED</h2><div class=sub>STARTUP ERROR</div>\
+        "<!doctype html><meta charset=utf-8><style>{SHELL_CSS}</style>\
+         <div class=wrap>\
+         <div class=mark>{MARK_SVG}</div>{WORDMARK}\
          <div class=msg err>{safe}</div>\
-         <div class=dots>请检查 run.cmd 或使用终端手动启动</div></div>"
+         <div class=hint>请检查 run.cmd，或从终端手动启动 host</div></div>"
     );
     let pct = percent_encode(&body);
     tauri::Url::parse(&format!("data:text/html,{pct}")).expect("错误页 URL 非法")
@@ -327,7 +344,7 @@ fn main() {
                 let h = handle.clone();
                 std::thread::spawn(move || {
                     let addr = host::addr();
-                    let target_url = match tauri::Url::parse(&format!("http://{addr}/")) {
+                    let target_url = match tauri::Url::parse(&format!("http://{addr}/?noboot=1")) {
                         Ok(u) => u,
                         Err(e) => {
                             navigate(&h, error_url(&format!("地址非法: {e}")));

@@ -1,0 +1,8 @@
+{
+ "id": "m5-boot-noboot",
+ "description": "桌面壳带 ?noboot=1 导航过来时不再重放一次开场",
+ "file": "runtime/crates/host/web-dist/vendor/app-boot.js",
+ "anchor": "  if (reduce) { kill(); return; }\n",
+ "patch": "  if (reduce) { kill(); return; }\n\n  // 桌面薄壳的启动页已经把同一个 mark 放完了，它导航过来时带 ?noboot=1。\n  // 这里再放一遍 = 屏幕上那个 R 又凭空闪一次（用户反馈「R 启动了一下」）。\n  try {\n    if (/(^|[?&])noboot=1(&|$)/.test(location.search)) { kill(); return; }\n  } catch (e) {}\n",
+ "applied_marker": "  if (reduce) { kill(); return; }\n\n  // 桌面薄壳的启动页已经把同一个 mark 放完了，它导航过来时带 ?noboot=1。\n  // 这里再放一遍 = 屏幕上那个 R 又凭空闪一次（用户反馈「R 启动了一下」）。\n  try {\n    if (/(^|[?&])noboot=1(&|$)/.test(location.search)) { kill(); return; }\n  } catch (e) {}\n"
+}

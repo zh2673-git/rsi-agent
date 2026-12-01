@@ -34,6 +34,12 @@
   try { reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) {}
   if (reduce) { kill(); return; }
 
+  // 桌面薄壳的启动页已经把同一个 mark 放完了，它导航过来时带 ?noboot=1。
+  // 这里再放一遍 = 屏幕上那个 R 又凭空闪一次（用户反馈「R 启动了一下」）。
+  try {
+    if (/(^|[?&])noboot=1(&|$)/.test(location.search)) { kill(); return; }
+  } catch (e) {}
+
   // 只在「重载」这一种情况下沿用上次已放过的标记；新窗口/新标签页一律重放。
   var seen = false;
   try { seen = sessionStorage.getItem('rsi.booted') === '1'; } catch (e) {}
