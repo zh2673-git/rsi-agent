@@ -1,0 +1,8 @@
+{
+ "id": "m2-boot-mark",
+ "description": "开场遮罩的 mark：字母 R → 同一 SVG",
+ "file": "runtime/crates/host/web-dist/index.html",
+ "anchor": "<span class=\"boot-mark\">R</span>",
+ "patch": "<span class=\"boot-mark\"><svg viewBox='0 0 100 100' aria-hidden='true'><path d='M33 74V28h19a16 16 0 0 1 0 32H33M45 60l26 16' transform='translate(-1.5 -1.5)'/></svg></span>",
+ "applied_marker": "<span class=\"boot-mark\"><svg viewBox='0 0 100 100' aria-hidden='true'><path d='M33 74V28h19a16 16 0 0 1 0 32H33M45 60l26 16' transform='translate(-1.5 -1.5)'/></svg></span>"
+}

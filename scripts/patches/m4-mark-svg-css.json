@@ -1,0 +1,8 @@
+{
+ "id": "m4-mark-svg-css",
+ "description": "mark 的 SVG 形态：侧栏 24px 与开场 56px 共用一条规则",
+ "file": "runtime/crates/host/web-dist/style.css",
+ "anchor": "  animation: boot-mark-in .62s cubic-bezier(.2, .7, .3, 1) .06s forwards;\n}\n@keyframes boot-mark-in {",
+ "patch": "  animation: boot-mark-in .62s cubic-bezier(.2, .7, .3, 1) .06s forwards;\n}\n/* 尺寸由容器给，描边色 = 陶土章上的纸白，与 icon.ico 里那层 R 同色 */\n.brand .logo svg, .boot-mark svg {\n  width: 100%; height: 100%; display: block;\n  fill: none; stroke: #fbf7ef; stroke-width: 9;\n  stroke-linecap: round; stroke-linejoin: round;\n}\n@keyframes boot-mark-in {",
+ "applied_marker": "  animation: boot-mark-in .62s cubic-bezier(.2, .7, .3, 1) .06s forwards;\n}\n/* 尺寸由容器给，描边色 = 陶土章上的纸白，与 icon.ico 里那层 R 同色 */\n.brand .logo svg, .boot-mark svg {\n  width: 100%; height: 100%; display: block;\n  fill: none; stroke: #fbf7ef; stroke-width: 9;\n  stroke-linecap: round; stroke-linejoin: round;\n}\n@keyframes boot-mark-in {"
+}

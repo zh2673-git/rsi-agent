@@ -1,0 +1,8 @@
+{
+ "id": "m3-boot-mark-css",
+ "description": "开场 mark 的 CSS：去掉字体字号，改为几何来自 SVG",
+ "file": "runtime/crates/host/web-dist/style.css",
+ "anchor": "/* mark：几何与 favicon / 快捷方式图标同一套（24px 珊瑚渐变 + 白 R），这里放大到 56px */\n.boot-mark {\n  width: 56px; height: 56px;\n  display: grid; place-items: center;\n  border-radius: 15px;\n  font: 700 27px/1 \"Segoe UI\", system-ui, sans-serif;\n  color: #fbf7ef;\n",
+ "patch": "/* mark：几何与 desktop/icons/icon.ico、启动页同一条路径（100 网格 / stroke 9 / glyph\n   左上偏 1.5）。所以图标、启动页、侧栏、开场是同一个 R —— 改一处必须同时改另一边。 */\n.boot-mark {\n  width: 56px; height: 56px;\n  display: grid; place-items: center;\n  border-radius: 15px;\n",
+ "applied_marker": "/* mark：几何与 desktop/icons/icon.ico、启动页同一条路径（100 网格 / stroke 9 / glyph\n   左上偏 1.5）。所以图标、启动页、侧栏、开场是同一个 R —— 改一处必须同时改另一边。 */\n.boot-mark {\n  width: 56px; height: 56px;\n  display: grid; place-items: center;\n  border-radius: 15px;\n"
+}
