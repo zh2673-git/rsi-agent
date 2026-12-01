@@ -226,6 +226,9 @@ def _nsi(ver: str, out_exe: Path, entries: list[tuple[Path, str]], est_kb: int,
         groups.setdefault(parent, []).append(src)
     has_shell = any(arc == "desktop/rsi-agent-desktop.exe" for _, arc in entries)
     launch = "$INSTDIR\\desktop\\rsi-agent-desktop.exe" if has_shell else "$INSTDIR\\run.cmd"
+    # 安装器与卸载器用桌面壳同一枚 mark：否则 setup.exe 是 NSIS 默认图标，
+    # 用户双击安装时看到的第一眼就和界面不是一套。
+    ico = REPO / "desktop" / "icons" / "icon.ico"
     # the shell finds run.cmd by walking up from its own exe dir, so its "working dir" is irrelevant
 
     lines: list[str] = [
@@ -241,6 +244,10 @@ def _nsi(ver: str, out_exe: Path, entries: list[tuple[Path, str]], est_kb: int,
         "SetCompressor /SOLID lzma",
         "SetCompressorDictSize 64",
         f"BrandingText \"{APP_NAME} {ver}\"",
+        f"Icon {_q(ico)}",
+        f"UninstallIcon {_q(ico)}",
+        f"!define MUI_ICON {_q(ico)}",
+        f"!define MUI_UNICON {_q(ico)}",
         "VIProductVersion \"" + (ver + ".0" if ver.count(".") == 2 else ver) + "\"",
         f"VIAddVersionKey /LANG=2052 \"ProductName\" \"{APP_NAME}\"",
         f"VIAddVersionKey /LANG=2052 \"ProductVersion\" \"{ver}\"",
@@ -289,7 +296,8 @@ def _nsi(ver: str, out_exe: Path, entries: list[tuple[Path, str]], est_kb: int,
         f"  WriteRegStr HKCU \"Software\\{APP_NAME}\" \"InstallDir\" \"$INSTDIR\"",
         f"  WriteRegStr HKCU \"{UNINST_KEY}\" \"DisplayName\" \"{APP_NAME}\"",
         f"  WriteRegStr HKCU \"{UNINST_KEY}\" \"DisplayVersion\" \"{ver}\"",
-        f"  WriteRegStr HKCU \"{UNINST_KEY}\" \"DisplayIcon\" \"$INSTDIR\\runtime\\target\\release\\react-agent-host.exe\"",
+        # host exe 没有图标资源；DisplayIcon 指向带图标的壳，否则「应用和功能」里是空白方块
+        f"  WriteRegStr HKCU \"{UNINST_KEY}\" \"DisplayIcon\" \"{launch}\"",
         f"  WriteRegStr HKCU \"{UNINST_KEY}\" \"InstallLocation\" \"$INSTDIR\"",
         f"  WriteRegStr HKCU \"{UNINST_KEY}\" \"Publisher\" \"{APP_NAME}\"",
         f"  WriteRegStr HKCU \"{UNINST_KEY}\" \"UninstallString\" '\"$INSTDIR\\uninstall.exe\"'",
