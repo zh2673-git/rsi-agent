@@ -17,7 +17,7 @@
   var ctx = cv.getContext("2d");
   if (!ctx) return;
 
-  var tints = ["38,37,30", "106,148,200", "148,128,200", "98,158,142"];
+  var tints = ["230,146,150", "234,172,126", "224,200,128", "150,199,158", "134,196,199", "146,172,219", "178,160,214"];
   try {
     var raw = (getComputedStyle(document.documentElement)
       .getPropertyValue("--wm-tints") || "").trim();

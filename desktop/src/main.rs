@@ -60,7 +60,7 @@ body{background:radial-gradient(120% 90% at 50% 34%,#fffefb 0%,#faf7f1 46%,#f3ef
 .word i:nth-child(7){animation-delay:.43s}.word i:nth-child(8){animation-delay:.475s}
 .word i:nth-child(9){animation-delay:.52s}
 @keyframes letter-in{to{opacity:.82;transform:none}}
-.msg{margin-top:-6px;font-size:12.5px;color:#8a857a;opacity:0;animation:fade-in .5s ease .5s both}
+.msg{font-size:12.5px;color:#8a857a;opacity:0;animation:fade-in .5s ease .18s both}
 .msg.err{color:#c94f4f}
 .hint{margin-top:-10px;font-size:12px;color:#99948a;text-align:center;max-width:340px;
  line-height:1.7;opacity:0;animation:fade-in .5s ease .62s both}
@@ -68,7 +68,7 @@ body{background:radial-gradient(120% 90% at 50% 34%,#fffefb 0%,#faf7f1 46%,#f3ef
 .bar{width:168px;height:2px;border-radius:2px;background:rgba(28,27,25,.10);overflow:hidden}
 .bar b{display:block;height:100%;width:0;border-radius:2px;
  background:linear-gradient(90deg,#e6906c,#d97757);
- animation:bar-in .92s cubic-bezier(.4,.1,.2,1) .4s both}
+ animation:bar-in .68s cubic-bezier(.4,.1,.2,1) .12s both}
 @keyframes bar-in{to{width:100%}}
 @media (prefers-reduced-motion:reduce){
  *{animation:none!important}
@@ -90,7 +90,6 @@ fn splash_url() -> tauri::Url {
     let html = format!(
         "<!doctype html><meta charset=utf-8><style>{SHELL_CSS}</style>\
          <div class=wrap splash>\
-         <div class=mark>{MARK_SVG}</div>{WORDMARK}\
          <div class=msg>正在建立本地链路</div>\
          <div class=bar><b></b></div></div>"
     );
@@ -337,14 +336,14 @@ fn main() {
                 if BOOTED.swap(true, Ordering::SeqCst) {
                     return;
                 }
-                // 先显示赛博启动页（此时 WebView 已就绪，navigate 生效）。
+                // 先显示壳里的极简启动条（只有一行字 + 发丝进度，**没有** mark/wordmark：mark 留给 Web 端 #boot，否则同一个 R 在 1 秒内出现两次），再导航。
                 let splash_at = std::time::Instant::now();
                 navigate(handle, splash_url());
 
                 let h = handle.clone();
                 std::thread::spawn(move || {
                     let addr = host::addr();
-                    let target_url = match tauri::Url::parse(&format!("http://{addr}/?noboot=1")) {
+                    let target_url = match tauri::Url::parse(&format!("http://{addr}/")) {
                         Ok(u) => u,
                         Err(e) => {
                             navigate(&h, error_url(&format!("地址非法: {e}")));
@@ -363,9 +362,11 @@ fn main() {
                                     return;
                                 }
                             }
-                            // 启动页至少停留 2s：host 已存活时 ensure_ready 立即返回，
-                            // 之前会瞬间跳过 splash 直接进 Web UI（用户反馈「直接进界面」）。
-                            if let Some(rest) = std::time::Duration::from_secs(2)
+                            // 启动页至少停留 900ms：host 已存活时 ensure_ready 立即返回，
+                            // 没有这道下限会瞬间跳过 splash（用户反馈「直接进界面」）。
+                            // H5：2s → 900ms —— Web 端 #boot 的开场（mark + 全屏星点向中心
+                            // 聚拢）现在会真的播，壳里那段越短，越像「一次开场」。
+                            if let Some(rest) = std::time::Duration::from_millis(900)
                                 .checked_sub(splash_at.elapsed())
                             {
                                 std::thread::sleep(rest);

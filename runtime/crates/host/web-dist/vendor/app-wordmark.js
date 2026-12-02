@@ -56,7 +56,7 @@
      粒子 sprite、大字渐变、小字母的色相都从这里读：--wm-tints（style.css H1a，
      竖线分隔的 RGB 三元组）。CSS 是唯一调色入口，JS 不写死颜色；变量缺失或
      写坏时用同值兜底（暖黑 + 淡蓝 + 淡紫 + 淡青）。 */
-  var TINTS_FB = ["38,37,30", "106,148,200", "148,128,200", "98,158,142"];
+  var TINTS_FB = ["230,146,150", "234,172,126", "224,200,128", "150,199,158", "134,196,199", "146,172,219", "178,160,214"];
   var TINTS_OK = null;
   function readTints() {
     if (TINTS_OK) return TINTS_OK;
@@ -251,12 +251,12 @@
       tx = pts[i] + (Math.random() - 0.5) * stride * 0.8;
       ty = pts[i + 1] + (Math.random() - 0.5) * stride * 0.8;
       tt = clamp((ty - by0) / (by1 - by0), 0, 1);
-      /* 两端淡中间实：字形上下沿化进纸色。系数与 G4d 同量级（.13~.32），
+      /* 两端淡中间实：字形上下沿化进纸色。系数与 G4d 同量级（.15~.35），
          只是基准从「画布高」换成「字形高」。 */
       /* G4e-4：0.24/0.86 → 0.26/1.05。G4d 的斜坡拿画布高当基准（字只占中间三成，
          sin 均值 ≈0.95），换成以字形包围盒为基准后均值只有 2/π≈0.64 —— 梯度形状是
          用户要的，但总墨不该跟着掉三成，这里把幅度补回来（均值 0.93，约 +18%）。 */
-      al = (0.13 + Math.random() * 0.19) * (0.26 + 1.05 * Math.sin(Math.PI * tt));
+      al = (0.15 + Math.random() * 0.20) * (0.26 + 1.05 * Math.sin(Math.PI * tt));
       bi = 0; bd = 1e9;
       for (q = 0; q < cxs.length; q++) {
         d2 = Math.abs(cxs[q] - pts[i]);
@@ -436,18 +436,19 @@
       it.skip = false;
       var lox = crr.left - brr.left, loy = crr.top - brr.top;
       var lww = Math.max(1, crr.width), lhh = Math.max(1, crr.height);
-      /* 画布两侧各有 0.88em 的外扩带，靠正文那侧的那条**不许用**（压到正文栏上
-         是用户最早那条反馈）。这里把可用横向带算出来，两端再各内缩 26px（一枚字 +
-         一圈尘的半径），字和它周围的点就都够不着正文栏。 */
+      /* 画布两侧各有 1.35em 的外扩带，靠正文那侧的那条**不许用**（压到正文栏上
+         是用户最早那条反馈）。H5 起这条口径和 placeLets 一致：可用带按 side 单边
+         算 —— 左枚让开右带、右枚让开左带，这样「画布外扩」才真的变成「小字母
+         和尘能铺得更开」。两端仍各内缩 26px（一枚字 + 一圈尘的半径）。 */
       var inL = Math.max(0, brr.left - crr.left);
       var inR = Math.max(0, crr.right - brr.right);
-      var px0 = inL + 26, px1 = lww - inR - 26;
+      var px0 = (sd2 ? inL : 0) + 26, px1 = lww - (sd2 ? 0 : inR) - 26;
       if (px1 <= px0 + 20) { px0 = 26; px1 = lww - 26; }
       BIGS[sd2].__inL = inL;
       BIGS[sd2].__inR = inR;
       el.style.fontSize = (13 + Math.random() * 6).toFixed(1) + "px";
       el.style.left = (lox + px0 + Math.random() * (px1 - px0)).toFixed(1) + "px";
-      el.style.top = (loy + (0.04 + Math.random() * 0.90) * lhh).toFixed(1) + "px";
+      el.style.top = (loy + midY() * lhh).toFixed(1) + "px";
       var inn = el.firstChild;
       inn.style.setProperty("--dur", (9 + Math.random() * 7).toFixed(1) + "s");
       inn.style.setProperty("--dly", (-(Math.random() * 9)).toFixed(1) + "s");
@@ -561,7 +562,7 @@
     }
     if (!cs.length) {
       /* 兜底（没有小字母：极窄窗口）：还是撒在远离正文栏的那半块里 */
-      var pad = st.F * 0.88;
+      var pad = st.F * 1.35;
       var x0 = side ? pad + 2 : 2;
       var x1 = side ? st.w - 2 : st.w - pad - 2;
       if (x1 <= x0) { x0 = 2; x1 = st.w - 2; }
@@ -569,7 +570,7 @@
         p = st.dots[i];
         p.sx = x0 + Math.random() * (x1 - x0);
         p.sy = 2 + Math.random() * Math.max(1, st.h - 4);
-        p.sa = 0.045 + Math.random() * 0.030;
+        p.sa = 0.050 + Math.random() * 0.034;
       }
       return;
     }
@@ -577,18 +578,32 @@
       p = st.dots[i];
       L = cs[i % cs.length];
       a = Math.random() * 6.28318;
-      rr = L.r * (0.35 + Math.random() * 1.05);
+      /* H5：55% 近环（0.30~1.20 倍字高，压在笔画上勾出字形）+ 45% 远环
+         （1.20~4.00 倍，铺到半块画布上）。原来单一 0.35~1.40 只有「一圈毛边」，
+         散开那几秒屏幕上几乎看不出范围变化。 */
+      rr = L.r * (Math.random() < 0.55
+        ? 0.30 + Math.random() * 0.90
+        : 1.20 + Math.random() * 2.80);
       /* x 夹在「不带两侧外扩带」的中间带里（与 layout() 同一份 inL/inR）：
          光挪小字母不夹落点的话，尘仍会飘到正文栏上。 */
-      var ok0 = (st.big.__inL || 0) + 2, ok1 = st.w - (st.big.__inR || 0) - 2;
-      p.sx = clamp(L.x + Math.cos(a) * rr, ok0, Math.max(ok0 + 1, ok1));
-      p.sy = clamp(L.y + Math.sin(a) * rr, 2, st.h - 2);
+      /* H5：外扩带按 side 单边放行（side 0 = 左枚，正文栏在它右边；side 1 反之）。
+         原来两侧外扩带都被让开，画布放大等于白放 —— 粒子只能在字盒里打转。 */
+      var ok0 = (side ? (st.big.__inL || 0) : 0) + 2;
+      var ok1 = st.w - (side ? 0 : (st.big.__inR || 0)) - 2;
+      if (ok1 <= ok0 + 1) { ok0 = 2; ok1 = Math.max(3, st.w - 2); }
+      var rx = L.x + Math.cos(a) * rr, ry = L.y + Math.sin(a) * rr;
+      /* 越界不硬夹：夹出来的点会在边界上排成一条直线（半径一大就看得出来）。
+         镜像折回：分布不变，边界不堆。 */
+      if (rx < ok0) rx = ok0 + (ok0 - rx);
+      else if (rx > ok1) rx = ok1 - (rx - ok1);
+      p.sx = clamp(rx, ok0, ok1);
+      p.sy = clamp(ry, 2, st.h - 2);
       p.b = (Math.random() * 4) | 0;
       p.ci = (Math.random() * 7) | 0;
       p.rotS = (Math.random() - 0.5) * 1.4;
       /* 散着的那份墨：字形由 DOM 真字出，粒子只当周围那圈细尘 —— 墨量压到
          0.045~0.075，落在笔画上也不会把小字糊成一团。 */
-      p.sa = 0.045 + Math.random() * 0.030;
+      p.sa = 0.050 + Math.random() * 0.034;
     }
   }
 
@@ -599,14 +614,30 @@
   /* G4g：位置不再只有「上带 / 下带」两档。用户看到的是「大字永远在上边或下边、
      中间空」—— 那就是两档造成的规律感。现在整条竖轴均匀随机，两端按字号各留 10px，
      字不会被视口切掉。 */
+  /* 0..1 的中部重心分布：三段均匀取均值 → 均值 .5、σ≈.17 的三角分布。
+     k 是**放大**偏离量：k>1 更散、k<1 更集中（这条注释第一版写反了）—— */
+  function midU(k) {
+    var m = (Math.random() + Math.random() + Math.random()) / 3;
+    return 0.5 + (m - 0.5) * (k || 1);
+  }
+
   function pickBand(F) {
     var H = window.innerHeight || 800, half = (F || 100) * 0.5;
     /* 两端除了字号安全边，再加一道 8% / 92% 的观感边：实测 8 轮里出现过
-       cyRatio 0.962（字底离视口底 9px），数学上没出屏但看着是「贴着边」。 */
+       cyRatio 0.962（字底离视口底 9px），数学上没出屏但看着是「贴着边」。
+       H5：均匀 → 三角（k=1.05，比纯三角略宽一点）。均值仍是 .5，但概率往中间堆：
+       落在 0.3~0.7 的比例从均匀的 .43 抬到 .83，两端只是偶发。 */
     var lo = Math.max(0.08, (half + 10) / H);
     var hi = Math.min(0.92, (H - half - 10) / H);
     if (hi <= lo) return 0.5;
-    return lo + Math.random() * (hi - lo);
+    return clamp(lo + (hi - lo) * midU(1.05), lo, hi);
+  }
+
+  /* H5：小字母的竖轴落点。用户要「位置大致以中部为中心」，而不是「上、中、下
+     三档一样多」。这里必须**收紧**：midU 的 k=0.9（σ .15），实测 0.3~0.7 的占比
+     从基线的 .48 抬到 .82，两端仍会偶尔出现 —— 收紧不是改成两档。 */
+  function midY() {
+    return clamp(midU(0.9), 0.03, 0.97);
   }
 
   /* ty → 相对 #wordmark 的 top（让字形竖直中心落在屏幕 H*ty）。 */
@@ -616,7 +647,7 @@
 
   /* 小字母重掷：每轮散开前把 17 枚字连同字号一起换新位置，所以「散开的小字」每轮
      长得都不一样 —— 用户要的「小字位置不要那么规律」。x 仍夹在安全带里（压正文
-     栏是最早那条反馈），y 走整块画布（上、中、下都有）。 */
+     栏是最早那条反馈），y 走 midY()（中间多、两端偶发）。 */
   function placeLets(st) {
     var big = st.big, cv = st.cv, lz = big.__lets || [], i, el, rr, inn;
     if (!lz.length || !cv) return;
@@ -626,14 +657,18 @@
     if (crr.width < 20 || crr.height < 20) return;
     var lox = crr.left - brr.left, loy = crr.top - brr.top;
     var lww = Math.max(1, crr.width), lhh = Math.max(1, crr.height);
-    var inL = Math.max(0, brr.left - crr.left), inR = Math.max(0, crr.right - brr.right);
+    /* H5：x 带按 side 单边放行（sd 0 = 左枚，正文栏在它右边）。原来两侧外扩带
+       都让开，「画布放大」对小字铺开就完全没有作用 —— 和 rollScatter 同一口径。 */
+    var sd = BIGS.indexOf(big);
+    var inL = sd ? Math.max(0, brr.left - crr.left) : 0;
+    var inR = sd ? 0 : Math.max(0, brr.right - crr.right);
     var px0 = inL + 26, px1 = lww - inR - 26;
     if (px1 <= px0 + 20) { px0 = 26; px1 = lww - 26; }
     for (i = 0; i < lz.length; i++) {
       el = lz[i];
       el.style.fontSize = (13 + Math.random() * 6).toFixed(1) + "px";
       el.style.left = (lox + px0 + Math.random() * (px1 - px0)).toFixed(1) + "px";
-      el.style.top = (loy + (0.02 + Math.random() * 0.94) * lhh).toFixed(1) + "px";
+      el.style.top = (loy + midY() * lhh).toFixed(1) + "px";
       inn = el.firstChild;
       if (inn) {
         inn.style.setProperty("--dur", (9 + Math.random() * 7).toFixed(1) + "s");
