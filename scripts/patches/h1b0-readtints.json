@@ -1,0 +1,7 @@
+{
+  "id": "h1b0-readtints",
+  "description": "wordmark：readTints() 从 --wm-tints 读淡彩色盘（colRect 前插入）",
+  "file": "runtime/crates/host/web-dist/vendor/app-wordmark.js",
+  "anchor": "  function colRect() {",
+  "patch": "  /* ── H1a：淡彩色盘 ─────────────────────────────────────────────────────\n     粒子 sprite、大字渐变、小字母的色相都从这里读：--wm-tints（style.css H1a，\n     竖线分隔的 RGB 三元组）。CSS 是唯一调色入口，JS 不写死颜色；变量缺失或\n     写坏时用同值兜底（暖黑 + 淡蓝 + 淡紫 + 淡青）。 */\n  var TINTS_FB = [\"38,37,30\", \"106,148,200\", \"148,128,200\", \"98,158,142\"];\n  var TINTS_OK = null;\n  function readTints() {\n    if (TINTS_OK) return TINTS_OK;\n    try {\n      var raw = (getComputedStyle(document.documentElement)\n        .getPropertyValue(\"--wm-tints\") || \"\").trim();\n      var arr = raw ? raw.split(\"|\").map(function (s) { return s.trim(); })\n        .filter(function (s) { return /^\\d+\\s*,\\s*\\d+\\s*,\\s*\\d+$/.test(s); }) : [];\n      if (arr.length >= 2) TINTS_OK = arr;\n    } catch (e) {}\n    return TINTS_OK || TINTS_FB;\n  }\n\n  function colRect() {"
+}

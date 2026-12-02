@@ -1,0 +1,7 @@
+{
+  "id": "h1b4-blit",
+  "description": "wordmark：blit 的 sprite 索引加 tint 维",
+  "file": "runtime/crates/host/web-dist/vendor/app-wordmark.js",
+  "anchor": "        sp = st.sprites[p.b * 7 + p.ci];",
+  "patch": "        sp = st.sprites[(p.b * 7 + p.ci) * st.tn + p.ti];"
+}

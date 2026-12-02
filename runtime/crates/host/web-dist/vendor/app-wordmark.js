@@ -52,6 +52,24 @@
     return e;
   }
 
+  /* ── H1a：淡彩色盘 ─────────────────────────────────────────────────────
+     粒子 sprite、大字渐变、小字母的色相都从这里读：--wm-tints（style.css H1a，
+     竖线分隔的 RGB 三元组）。CSS 是唯一调色入口，JS 不写死颜色；变量缺失或
+     写坏时用同值兜底（暖黑 + 淡蓝 + 淡紫 + 淡青）。 */
+  var TINTS_FB = ["38,37,30", "106,148,200", "148,128,200", "98,158,142"];
+  var TINTS_OK = null;
+  function readTints() {
+    if (TINTS_OK) return TINTS_OK;
+    try {
+      var raw = (getComputedStyle(document.documentElement)
+        .getPropertyValue("--wm-tints") || "").trim();
+      var arr = raw ? raw.split("|").map(function (s) { return s.trim(); })
+        .filter(function (s) { return /^\d+\s*,\s*\d+\s*,\s*\d+$/.test(s); }) : [];
+      if (arr.length >= 2) TINTS_OK = arr;
+    } catch (e) {}
+    return TINTS_OK || TINTS_FB;
+  }
+
   function colRect() {
     var el = document.getElementById("feed") || document.querySelector(".wrap");
     if (!el) return null;
@@ -95,6 +113,16 @@
         bn.style.setProperty("--brot", (Math.random() * 2.4 - 1.2).toFixed(2) + "deg");
         bn.style.setProperty("--bdr", (Math.random() * 0.6 - 0.3).toFixed(2) + "deg");
         bn.style.marginLeft = (Math.random() * 0.036 - 0.018).toFixed(3) + "em";
+        /* H1a：聚成大字时每个字符从淡彩色盘随机取一色 —— 随机的是色相不是墨量，
+           渐变形状（.008~.052）沿用 G4 的暖黑版；行内 background-image 覆盖
+           CSS 那条暖黑渐变（普通规则 < 行内样式），text-fill-color: transparent
+           仍在 CSS，绘制走的始终是这张背景图。 */
+        var tts = readTints();
+        var tc = tts[(Math.random() * tts.length) | 0];
+        bn.style.backgroundImage = "linear-gradient(180deg," +
+          " rgba(" + tc + ", .008) 0%, rgba(" + tc + ", .046) 30%," +
+          " rgba(" + tc + ", .052) 52%, rgba(" + tc + ", .034) 78%," +
+          " rgba(" + tc + ", .006) 100%)";
         el.appendChild(sp);
         it = { el: sp, r: BIG_R, push: BIG_PUSH, spin: BIG_SPIN,
                let: false, big: el,
@@ -119,7 +147,13 @@
     for (i = 0; i < N_LET; i++) {
       var bpar = BIGS[i % 2];
       el = mk("b", "wm-let");
-      el.appendChild(mk("i", "", LET_CHARS.charAt(i % LET_CHARS.length)));
+      var li = mk("i", "", LET_CHARS.charAt(i % LET_CHARS.length));
+      /* H1a：小字母同样吃淡彩色盘；墨量走 CSS 变量 --wm-let-ta（缺省 .26），
+         JS 只写 RGB —— 调墨量仍然只改 style.css。行内 color 写在内层 i 上：
+         G4b2 的 .wm-let color 规则不命中子元素，行内值直接生效。 */
+      li.style.color = "rgba(" + readTints()[(Math.random() * readTints().length) | 0] +
+        ", var(--wm-let-ta, .26))";
+      el.appendChild(li);
       bpar.appendChild(el);
       if (!bpar.__lets) bpar.__lets = [];
       bpar.__lets.push(el);
@@ -212,6 +246,7 @@
       .getPropertyValue("--wm-dot-ink") || "38,37,30").trim() || "38,37,30";
     var q, tx, ty, tt, al, bi, bd, d2;
     var dots = [];
+    var TT = readTints().length;   /* H1a：淡彩色盘份数（sprite 索引的第三维） */
     for (i = 0; i < pts.length; i += 2) {
       tx = pts[i] + (Math.random() - 0.5) * stride * 0.8;
       ty = pts[i + 1] + (Math.random() - 0.5) * stride * 0.8;
@@ -231,6 +266,7 @@
         tx: tx, ty: ty, gi: bi, al: al,
         b: (Math.random() * 4) | 0,
         ci: (Math.random() * 7) | 0,
+        ti: (Math.random() * TT) | 0,
         rotT: (Math.random() - 0.5) * 0.8,
         rotS: 0,
         ph: Math.random() * 6.283,
@@ -245,31 +281,37 @@
       sprites: null, rank: [], rdp: [], rev: [], phase: "", fixed: null,
       bb: null
     };
-    st.sprites = makeSprites(F, dpr, ink, cs.fontFamily);
+    st.tn = readTints().length;   /* H1a：sprite 索引的 tint 维度，blit 用 */
+    st.sprites = makeSprites(F, dpr, cs.fontFamily);
     if (reduced) { blitStatic(st); return null; }
     return st;
   }
 
-  /* 4 个字号桶 × 7 个字符 = 28 张小图。桶的意义：每帧只换 globalAlpha 与矩阵，
-     不再逐粒子解析 font 字符串。 */
-  function makeSprites(F, dpr, ink, fam) {
+  /* H1a：4 个字号桶 × 7 个字符 × N 个淡彩 tint = 28N 张小图。
+     桶的意义不变：每帧只换 globalAlpha 与矩阵，不逐粒子解析 font 字符串；
+     tint 是索引的第三维（blit 里 (b*7+ci)*TN+ti），不是每帧换 fillStyle ——
+     那样会打断 canvas 状态机，28N 张图仍是纯 drawImage。 */
+  function makeSprites(F, dpr, fam) {
     var CH = "rsiagent", base = Math.min(7, Math.max(3.2, F * 0.095));
-    var out = [], b, c, sz, w, h, cn, g;
+    var tints = readTints(), TN = tints.length;
+    var out = [], b, c, t, sz, w, h, cn, g;
     for (b = 0; b < 4; b++) {
       sz = base * (0.74 + b * 0.21) * dpr;
       for (c = 0; c < 7; c++) {
-        w = Math.ceil(sz * 1.15 + 6 * dpr);
-        h = Math.ceil(sz * 1.45 + 6 * dpr);
-        cn = document.createElement("canvas");
-        cn.width = w; cn.height = h;
-        g = cn.getContext("2d");
-        if (!g) { out.push(null); continue; }
-        g.font = "650 " + sz.toFixed(1) + "px " + fam;
-        g.textAlign = "center";
-        g.textBaseline = "middle";
-        g.fillStyle = "rgba(" + ink + ",1)";
-        g.fillText(CH.charAt(c), w / 2, h / 2);
-        out.push({ cv: cn, w: w, h: h });
+        for (t = 0; t < TN; t++) {
+          w = Math.ceil(sz * 1.15 + 6 * dpr);
+          h = Math.ceil(sz * 1.45 + 6 * dpr);
+          cn = document.createElement("canvas");
+          cn.width = w; cn.height = h;
+          g = cn.getContext("2d");
+          if (!g) { out.push(null); continue; }
+          g.font = "650 " + sz.toFixed(1) + "px " + fam;
+          g.textAlign = "center";
+          g.textBaseline = "middle";
+          g.fillStyle = "rgba(" + tints[t] + ",1)";
+          g.fillText(CH.charAt(c), w / 2, h / 2);
+          out.push({ cv: cn, w: w, h: h });
+        }
       }
     }
     return out;
@@ -312,7 +354,7 @@
     for (i = 0; i < st.dots.length; i++) {
       p = st.dots[i];
       if (p.a > 0.004) {
-        sp = st.sprites[p.b * 7 + p.ci];
+        sp = st.sprites[(p.b * 7 + p.ci) * st.tn + p.ti];
         if (sp) {
           co = Math.cos(p.rot); si = Math.sin(p.rot);
           ctx.globalAlpha = p.a > 1 ? 1 : p.a;

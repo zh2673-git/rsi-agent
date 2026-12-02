@@ -1,0 +1,7 @@
+{
+  "id": "h1b6-let-color",
+  "description": "wordmark：小字母行内 color 用淡彩盘（alpha 走 --wm-let-ta）",
+  "file": "runtime/crates/host/web-dist/vendor/app-wordmark.js",
+  "anchor": "      el = mk(\"b\", \"wm-let\");\n      el.appendChild(mk(\"i\", \"\", LET_CHARS.charAt(i % LET_CHARS.length)));\n      bpar.appendChild(el);",
+  "patch": "      el = mk(\"b\", \"wm-let\");\n      var li = mk(\"i\", \"\", LET_CHARS.charAt(i % LET_CHARS.length));\n      /* H1a：小字母同样吃淡彩色盘；墨量走 CSS 变量 --wm-let-ta（缺省 .26），\n         JS 只写 RGB —— 调墨量仍然只改 style.css。行内 color 写在内层 i 上：\n         G4b2 的 .wm-let color 规则不命中子元素，行内值直接生效。 */\n      li.style.color = \"rgba(\" + readTints()[(Math.random() * readTints().length) | 0] +\n        \", var(--wm-let-ta, .26))\";\n      el.appendChild(li);\n      bpar.appendChild(el);"
+}

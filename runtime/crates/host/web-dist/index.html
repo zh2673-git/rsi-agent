@@ -12,6 +12,9 @@
      不会出现「白窗 → 内容硬闪」。Tauri 窗口一出现看到的就是这一层，约 1.2s 后淡出。
      prefers-reduced-motion、或本窗口内的 F5 重载 → app-boot.js 直接摘掉，一帧动画都不放。 -->
 <div id="boot" aria-hidden="true">
+  <!-- H2：铺满屏的星点 field（淡彩，与水印同色盘）。app-boot.js 的三条 kill
+       路径先跑：遮罩被摘时这层一起消失，reduce/noboot/重载下一帧都不画。 -->
+  <canvas id="boot-field" aria-hidden="true"></canvas>
   <div class="boot-in">
     <span class="boot-mark"><svg viewBox='0 0 100 100' aria-hidden='true'><path d='M33 74V28h19a16 16 0 0 1 0 32H33M45 60l26 16' transform='translate(-1.5 -1.5)'/></svg></span>
     <span class="boot-word"><i>r</i><i>s</i><i>i</i><i>-</i><i>a</i><i>g</i><i>e</i><i>n</i><i>t</i></span>
@@ -19,6 +22,7 @@
   </div>
 </div>
 <script src="/vendor/app-boot.js"></script>
+<script src="/vendor/app-boot-field.js"></script>
 
 <canvas id="flowfield" aria-hidden="true"></canvas>
 <!-- G4：背景水印层（deepmind 式空白处大字 + 散落小簇）。z-index:-1：与光场同层但 DOM 在后，
@@ -298,8 +302,23 @@
         <button id="pub-save" class="primary">保存分发配置</button>
         <span id="pub-flash" class="flash"></span>
       </div>
+    <div id="tab-memory" hidden>
+      <!-- F2：记忆页。三块自上而下 = 三层记忆的作用范围由近到远：
+           ① 画像（长期结论，每轮注入）② 域（同一条结论在不同场合的不同版本）
+           ③ 观察（原始记录，进 prompt 时只取最近几条）。
+           底部说明「这里只读只删」——UI 讲清自己的权限边界，用户才不会以为「这里能加一条」。 -->
+      <p class="hint" style="margin-top:0">
+        这里是 agent 记住的关于你的结论（<code>.rsi/profile.json</code>），每轮都会进上下文。
+        写错一条比不写更糟，所以：<b>这里能看、能删，不能手写新增</b>——新增由观察产生
+        （对话里发现的规律由我记下），你删掉错的即可。
+      </p>
+      <div class="mem-bar">
+        <span class="mem-stat" id="mem-stat">读取中…</span>
+        <button class="btn ghost" id="mem-refresh" title="重新读取 .rsi/profile.json">⟳ 刷新</button>
+        <button class="btn ghost" id="mem-reveal" title="在文件管理器中定位 profile.json">📂 源文件</button>
+      </div>
+      <div id="mem-body"></div>
     </div>
-    <div id="tab-agent" hidden>
       <p class="hint">agent-loop 运行参数（保存即下轮对话生效 + 落盘 config.json）。0 的语义见各标签。</p>
       <div class="field"><label>max_rounds（单次对话最大轮次）</label><input id="agent-max-rounds" type="number" min="1" max="10000"></div>
       <div class="field"><label>产物输出目录（agent 产出的成品文件统一写入此目录，工作区内相对路径）</label><input id="agent-output-dir" placeholder="outputs"></div>
@@ -338,6 +357,20 @@
   </div>
 </div>
 
+<!-- D 轮：看板弹窗（对标「任务看板是一个标签，点进去是一个活的界面」）。
+     与侧栏同源：章节清单照样来自 .rsi/board.json 的 layout.sections，弹窗只换壳不换数据，
+     标签页按 kind 出（任务 / 指标 / 灵感），不新增可配置维度。 -->
+<div class="board-win" id="board-win" hidden>
+  <div class="bw-panel">
+    <div class="bw-top">
+      <div class="bw-tabs" id="bw-tabs"></div>
+      <button class="bw-close" id="bw-close" title="关闭（Esc）">✕</button>
+    </div>
+    <div class="bw-root" id="bw-root"></div>
+    <div class="bw-foot2" id="board-win-foot"></div>
+  </div>
+</div>
+
 <div class="modal-mask" id="win-modal" hidden>
   <div class="modal">
     <div class="mhead"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 9h18"/></svg> 新建窗口（独立实例）</div>
@@ -366,10 +399,17 @@
 <script src="/vendor/app-stream.js" defer></script>
 <script src="/vendor/app-files.js" defer></script>
 <script src="/vendor/app-settings.js" defer></script>
+<script src="/vendor/q-session.js" defer></script>
+<script src="/vendor/app-core.js" defer></script>
+<script src="/vendor/app-stream.js" defer></script>
+<script src="/vendor/app-files.js" defer></script>
+<script src="/vendor/app-settings.js" defer></script>
 <script src="/vendor/app-events.js" defer></script>
+<script src="/vendor/app-board.js" defer></script>
 <script src="/vendor/app-board.js" defer></script>
 <script src="/vendor/app-update.js" defer></script>
 <script src="/vendor/flow-field.js" defer></script>
 <script src="/vendor/app-wordmark.js" defer></script>
+<script src="/vendor/app-update.js" defer></script>
 </body>
 </html>

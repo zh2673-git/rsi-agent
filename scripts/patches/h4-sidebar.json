@@ -1,0 +1,7 @@
+{
+  "id": "h4-sidebar",
+  "description": "侧栏观感：任务/灵感行卡化 + 章节呼吸（G1 块后追加）",
+  "file": "runtime/crates/host/web-dist/style.css",
+  "anchor": "@keyframes boot-bar { to { width: 100%; } }\n/* ── G1 end ── */",
+  "patch": "@keyframes boot-bar { to { width: 100%; } }\n/* ── G1 end ── */\n\n/* ══ H4. 侧栏观感：行卡化 ═════════════════════════════════════════════════════\n   反馈：「左侧栏总感觉没那么美观」。根因是行的层级：任务/灵感行是无底透明，\n   hover 才浮起，整栏看起来是一根长列表，而不是「一组组卡片」。行卡化：白卡\n   （侧栏薄玻璃上的一档亮面）+ 发丝内边 + hover 提亮 + 左侧陶土指示条。\n   两条边界：①只作用在 .sidebar 作用域，弹窗里的同款行（.bw-*）不动；\n   ②指示条与发丝边都用 box-shadow 画 —— .trow 的 border 留给 tpreview 的\n   左竖线语义，.irow 没有 border，加了会挪内容。 */\n.sidebar .trow, .sidebar .irow {\n  background: rgba(255, 255, 255, .34);\n  box-shadow: inset 0 0 0 1px rgba(38, 37, 30, .045);\n}\n.sidebar .trow:hover, .sidebar .irow:hover {\n  background: rgba(255, 255, 255, .60);\n  box-shadow: inset 2px 0 0 rgba(217, 119, 87, .55),\n              inset 0 0 0 1px rgba(38, 37, 30, .10);\n}\n/* 章节头与行之间再拉开半档呼吸：侧栏窄（264px），密度感主要来自这里。 */\n.sidebar .board-sec { gap: 8px; }\n/* ── H4 end ── */"
+}

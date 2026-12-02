@@ -1,0 +1,7 @@
+{
+  "id": "h2b-boot-field-js",
+  "description": "开场铺满星点：field 动画引擎（新建 vendor/app-boot-field.js）",
+  "file": "runtime/crates/host/web-dist/vendor/app-boot-field.js",
+  "create": true,
+  "content_file": "h2-boot-field.js.txt"
+}

@@ -1,0 +1,7 @@
+{
+  "id": "h1b3a-tt",
+  "description": "wordmark：paintDots 取色盘份数 TT",
+  "file": "runtime/crates/host/web-dist/vendor/app-wordmark.js",
+  "anchor": "    var q, tx, ty, tt, al, bi, bd, d2;\n    var dots = [];\n    for (i = 0; i < pts.length; i += 2) {",
+  "patch": "    var q, tx, ty, tt, al, bi, bd, d2;\n    var dots = [];\n    var TT = readTints().length;   /* H1a：淡彩色盘份数（sprite 索引的第三维） */\n    for (i = 0; i < pts.length; i += 2) {"
+}

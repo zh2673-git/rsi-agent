@@ -1,0 +1,7 @@
+{
+  "id": "h1b3b-ti",
+  "description": "wordmark：粒子对象加稳定的 tint 下标 ti",
+  "file": "runtime/crates/host/web-dist/vendor/app-wordmark.js",
+  "anchor": "        b: (Math.random() * 4) | 0,\n        ci: (Math.random() * 7) | 0,",
+  "patch": "        b: (Math.random() * 4) | 0,\n        ci: (Math.random() * 7) | 0,\n        ti: (Math.random() * TT) | 0,"
+}

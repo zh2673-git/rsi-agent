@@ -1,0 +1,7 @@
+{
+  "id": "h2d-boot-field-script",
+  "description": "开场铺满星点：加载 app-boot-field.js（在 app-boot.js 之后）",
+  "file": "runtime/crates/host/web-dist/index.html",
+  "anchor": "<script src=\"/vendor/app-boot.js\"></script>",
+  "patch": "<script src=\"/vendor/app-boot.js\"></script>\n<script src=\"/vendor/app-boot-field.js\"></script>"
+}

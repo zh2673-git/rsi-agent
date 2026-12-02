@@ -1,0 +1,7 @@
+{
+  "id": "h1a-wm-tints-css",
+  "description": "水印淡彩星点：--wm-tints 色盘 + --wm-let-ta 墨量旋钮（G4f 块后追加）",
+  "file": "runtime/crates/host/web-dist/style.css",
+  "anchor": "@media (prefers-reduced-motion: reduce) {\n  /* reduce 下没有「散开」这回事：引擎不启动，粒子是一张静态位图，大字恒为成型态 ——\n     那么小字母就必须不存在（否则又是「总有几枚小字一直在」）。 */\n  #wordmark .wm-let { display: none !important; opacity: 0 !important; }\n}",
+  "patch": "@media (prefers-reduced-motion: reduce) {\n  /* reduce 下没有「散开」这回事：引擎不启动，粒子是一张静态位图，大字恒为成型态 ——\n     那么小字母就必须不存在（否则又是「总有几枚小字一直在」）。 */\n  #wordmark .wm-let { display: none !important; opacity: 0 !important; }\n}\n\n/* ══ H1a. 水印淡彩星点 ════════════════════════════════════════════════════════\n\n   用户：「大字母、小字母能不能做成淡蓝、淡紫等颜色随机交替的星点色，星星点点的\n   有些不一样的颜色；聚成大字时也用这种淡色系随机组成，看着也不刺眼。」\n\n   约束（沿用 §配色体系）：全局仍是「一个暖黑 + 一个高饱和橙」，淡彩只出现在\n   水印这个 z-index:-1 的背景层，饱和度与墨量都压到接近纸色 —— 是「星星点点的\n   色差」，不是彩色纸屑。暖黑保留为 tint 之一（约占一半概率），淡蓝/淡紫/淡青\n   各占一份；粒子墨量公式不变（gather .13~.32、散开 .045~.075），整体墨量不高于\n   改前，只换色相。\n\n   旋钮全部收在这里，JS（app-wordmark.js）只读值不定义值：\n     --wm-tints   竖线分隔的 RGB 三元组：粒子 sprite / 大字渐变 / 小字母的色相都从这读\n     --wm-let-ta  小字母的墨量（沿用 G4f 的 .26；JS 行内 color 只写 RGB） */\n:root {\n  --wm-tints: 38, 37, 30 | 106, 148, 200 | 148, 128, 200 | 98, 158, 142;\n  --wm-let-ta: .26;\n}\n/* ── H1a end ── */"
+}

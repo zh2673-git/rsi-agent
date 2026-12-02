@@ -106,6 +106,16 @@
 /* v12：工作区档位条。与状态筛选条同形但更弱——它是「看哪个账本切片」，
    比「看哪些状态」更少切换，视觉上不该抢眼。 */
 .sec-filter.scope { padding-top: 2px; }
+.sec-filter.scope button { font-size: 10px; opacity: 0.85; }
+.sec-filter.scope button.on { opacity: 1; }
+.sec-filter button:disabled { opacity: 0.4; cursor: not-allowed; }
+.bw-scope { padding: 6px 0 8px; }
+/* 弹窗任务卡上的归属标签：低对比度的小徽章，除非在看否则不该抢注意力。 */
+.bw-ws { font-size: 10px; color: var(--faint); border: 1px solid var(--border-soft);
+  border-radius: 5px; padding: 1px 5px; margin-left: 4px; }
+/* v12：工作区档位条。与状态筛选条同形但更弱——它是「看哪个账本切片」，
+   比「看哪些状态」更少切换，视觉上不该抢眼。 */
+.sec-filter.scope { padding-top: 2px; }
 .sec-filter.scope button { font-size: 11px; opacity: 0.85; }
 .sec-filter.scope button.on { opacity: 1; }
 .sec-filter button:disabled { opacity: 0.4; cursor: not-allowed; }
@@ -708,6 +718,9 @@
 #queue-list .qitem.resume { outline: 1px dashed var(--muted); }
   #queue-list .qitem .qrun { color: var(--muted); font-size: 12px; padding: 0 6px; }
   /* K1：断线未发出的条目——用警示色边框，和「待续跑」（虚线灰）区分开。 */
+  #queue-list .qitem.offline { outline: 1px solid var(--warn, #c9a227); }
+  #queue-list .qitem.offline .qrun { color: var(--warn, #c9a227); }
+  /* K1：断线未发出的条目——用警示色边框，和「待续跑」（虚线灰）区分开。 */
   #queue-list .qitem.offline { outline: 1px solid var(--warn, var(--warn)); }
   #queue-list .qitem.offline .qrun { color: var(--warn, var(--warn)); }
   /* Q7（I-20261114-03）：停止/刷新后保留下来的待发项——虚线暖色边，可重发可删除。
@@ -856,6 +869,44 @@
 .bw-group.shut { opacity: .72; }
 .bw-group:hover { color: var(--muted); }
 .bw-filter { margin-bottom: 6px; }
+
+/* ── P7 模型选择器（常驻 chips + 平台分组折叠 + 搜索）────────────────────────────
+   原生 select 仍是唯一真值，只把视觉交给 .mpick-*（见 app-settings.js 的 mpick 模块）。
+   152 个模型平铺成下拉是这轮要解决的问题，故这里必须 !important 压掉行内 display。 */
+#tab-llm #llm-model { display: none !important; }
+.mpick-cur { display: inline-flex; align-items: baseline; gap: 6px; max-width: 100%; overflow: hidden;
+  padding: 6px 10px; border-radius: 9px; background: var(--card-2); border: 1px solid var(--border); font-size: 12.5px; }
+.mpick-cur b { font-weight: 600; word-break: break-all; }
+.mpick-cur.warn { border-color: var(--warn); }
+.mpick-tag { color: var(--faint); font-size: 11px; white-space: nowrap; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { display: inline-flex; align-items: center; gap: 5px; padding: 5px 8px 5px 10px; border-radius: 999px;
+  border: 1px solid var(--border); background: var(--card-2); font-size: 12px; cursor: pointer; }
+.chip:hover { border-color: var(--accent); }
+.chip.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.chip.miss { border-color: var(--warn); }
+.chip.miss .chip-x { color: var(--warn); }
+.chip-x { border: none; background: none; color: var(--faint); font-size: 10px; line-height: 1; padding: 0 0 0 2px; }
+.chip.on .chip-x { color: rgba(255,255,255,.75); }
+.chip-x:hover { color: var(--err); }
+.mpick-groups { max-height: 340px; overflow: auto; padding: 4px 6px;
+  border: 1px solid var(--border); border-radius: 9px; background: var(--card-2); }
+.mpick-group + .mpick-group { border-top: 1px solid var(--border-soft); }
+.mpick-gh { display: flex; align-items: baseline; gap: 8px; padding: 5px 4px; cursor: pointer; user-select: none; }
+.mpick-gh:hover .mpick-gn { color: var(--text); }
+.mpick-gh .chev { width: 10px; font-size: 10px; color: var(--faint); }
+.mpick-gn { font-size: 12px; font-weight: 700; letter-spacing: .4px; color: var(--muted); }
+.mpick-gc { font-size: 11px; color: var(--faint); }
+.mpick-group.shut .mpick-gn { opacity: .78; }
+.mpick-gb { padding: 0 0 6px 18px; }
+.mpick-item { display: flex; align-items: baseline; gap: 8px; padding: 4px 6px; border-radius: 7px;
+  cursor: pointer; font-size: 12.5px; }
+.mpick-item:hover { background: var(--card); }
+.mpick-item.on { background: var(--accent-soft); font-weight: 600; }
+.mpick-nm { font-family: Consolas, monospace; font-size: 12px; word-break: break-all; }
+.mpick-dn { font-size: 11.5px; color: var(--muted); }
+.mpick-star { margin-left: auto; padding: 0 2px; border: none; background: none; color: var(--faint); font-size: 12px; }
+.mpick-star:hover, .mpick-star.on { color: var(--point); }
 
 /* ── P7 模型选择器（常驻 chips + 平台分组折叠 + 搜索）────────────────────────────
    原生 select 仍是唯一真值，只把视觉交给 .mpick-*（见 app-settings.js 的 mpick 模块）。
@@ -2506,6 +2557,26 @@ body {
   #wordmark .wm-let { display: none !important; opacity: 0 !important; }
 }
 
+/* ══ H1a. 水印淡彩星点 ════════════════════════════════════════════════════════
+
+   用户：「大字母、小字母能不能做成淡蓝、淡紫等颜色随机交替的星点色，星星点点的
+   有些不一样的颜色；聚成大字时也用这种淡色系随机组成，看着也不刺眼。」
+
+   约束（沿用 §配色体系）：全局仍是「一个暖黑 + 一个高饱和橙」，淡彩只出现在
+   水印这个 z-index:-1 的背景层，饱和度与墨量都压到接近纸色 —— 是「星星点点的
+   色差」，不是彩色纸屑。暖黑保留为 tint 之一（约占一半概率），淡蓝/淡紫/淡青
+   各占一份；粒子墨量公式不变（gather .13~.32、散开 .045~.075），整体墨量不高于
+   改前，只换色相。
+
+   旋钮全部收在这里，JS（app-wordmark.js）只读值不定义值：
+     --wm-tints   竖线分隔的 RGB 三元组：粒子 sprite / 大字渐变 / 小字母的色相都从这读
+     --wm-let-ta  小字母的墨量（沿用 G4f 的 .26；JS 行内 color 只写 RGB） */
+:root {
+  --wm-tints: 38, 37, 30 | 106, 148, 200 | 148, 128, 200 | 98, 158, 142;
+  --wm-let-ta: .26;
+}
+/* ── H1a end ── */
+
 /* ══ F1. 代码块：从「纸上开洞」改成暖砂内嵌面 ══════════════════════════════
    用户两条反馈——「代码块纯黑太刺眼」「选中代码后橙红底叠上去看不清字」。
    两条都不是口味问题，改前各有一条实测：
@@ -2698,6 +2769,62 @@ pre.code ::selection, .md .result-pre::selection, .tooldetail .tparams::selectio
 }
 @keyframes boot-bar { to { width: 100%; } }
 /* ── G1 end ── */
+
+/* ══ H4. 侧栏观感：行卡化 ═════════════════════════════════════════════════════
+   反馈：「左侧栏总感觉没那么美观」。根因是行的层级：任务/灵感行是无底透明，
+   hover 才浮起，整栏看起来是一根长列表，而不是「一组组卡片」。行卡化：白卡
+   （侧栏薄玻璃上的一档亮面）+ 发丝内边 + hover 提亮 + 左侧陶土指示条。
+   两条边界：①只作用在 .sidebar 作用域，弹窗里的同款行（.bw-*）不动；
+   ②指示条与发丝边都用 box-shadow 画 —— .trow 的 border 留给 tpreview 的
+   左竖线语义，.irow 没有 border，加了会挪内容。 */
+.sidebar .trow, .sidebar .irow {
+  background: rgba(255, 255, 255, .34);
+  box-shadow: inset 0 0 0 1px rgba(38, 37, 30, .045);
+}
+.sidebar .trow:hover, .sidebar .irow:hover {
+  background: rgba(255, 255, 255, .60);
+  box-shadow: inset 2px 0 0 rgba(217, 119, 87, .55),
+              inset 0 0 0 1px rgba(38, 37, 30, .10);
+}
+/* 章节头与行之间再拉开半档呼吸：侧栏窄（264px），密度感主要来自这里。 */
+.sidebar .board-sec { gap: 8px; }
+/* ── H4 end ── */
+
+/* ══ H3. hover 边框 ═══════════════════════════════════════════════════════════
+   反馈两条：消息块 hover 时「显示一下边框」；设置面板里移到「技能」等标签上
+   也要有悬浮感。消息卡是 T 轮的 border:0（边界靠阴影），所以边框用 box-shadow
+   的 1px spread 画 —— 不碰 border，chk_t 的判据不受影响；assistant 卡的新
+   shadow 里并入了原有两层投影与 G3 的悬浮影（hover 态 box-shadow 是整组替换，
+   不写全就会把旧影抹掉）。页签 hover 用 :not(.on) 限定：.on 与 :hover 同特异性，
+   书写顺序不能替代语义，选中页签的下划线色不允许被 hover 覆盖。 */
+.ev.assistant .card:hover, .ev.subagent .card:hover {
+  box-shadow: 0 0 0 1px rgba(38, 37, 30, .13),
+              0 1px 2px rgba(38, 37, 29, .045), 0 2px 10px rgba(38, 37, 29, .05),
+              0 3px 12px rgba(28, 27, 25, .07);
+}
+.ev.user .bubble:hover {
+  border-color: rgba(38, 37, 30, .22);
+  box-shadow: 0 3px 12px rgba(28, 27, 25, .07);
+}
+#drawer .tabs button:not(.on):hover {
+  color: var(--text);
+  border-bottom-color: rgba(38, 37, 30, .20);
+}
+/* ── H3 end ── */
+
+/* ══ H2. 开场铺满屏：#boot 里的星点 field ═════════════════════════════════════
+   反馈：「启动界面有点单调，画面只局限在最中间的一部分」。改法不是把 mark 放大，
+   而是把水印的语言借到开场：淡彩星点从全屏四周向中心聚拢，在 mark 周围化开再消散
+   （vendor/app-boot-field.js，总生命周期 ~1.6s，与遮罩 MIN=1150 + 淡出 .42s 同时
+   收尾）。canvas 铺满 #boot 但不挡内容：.boot-in 抬到 z-index:1。
+   app-boot.js 的三条 kill 路径先跑 —— 遮罩被摘时 field 一起消失，
+   reduce / noboot / 本窗口重载下一帧都不画。 */
+#boot-field {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  pointer-events: none; z-index: 0;
+}
+#boot .boot-in { position: relative; z-index: 1; }
+/* ── H2 end ── */
 
 
 

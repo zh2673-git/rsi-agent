@@ -1,0 +1,7 @@
+{
+  "id": "h1b5-big-grad",
+  "description": "wordmark：大字每字符随机 tint 的渐变（行内 background-image）",
+  "file": "runtime/crates/host/web-dist/vendor/app-wordmark.js",
+  "anchor": "        bn.style.marginLeft = (Math.random() * 0.036 - 0.018).toFixed(3) + \"em\";\n        el.appendChild(sp);",
+  "patch": "        bn.style.marginLeft = (Math.random() * 0.036 - 0.018).toFixed(3) + \"em\";\n        /* H1a：聚成大字时每个字符从淡彩色盘随机取一色 —— 随机的是色相不是墨量，\n           渐变形状（.008~.052）沿用 G4 的暖黑版；行内 background-image 覆盖\n           CSS 那条暖黑渐变（普通规则 < 行内样式），text-fill-color: transparent\n           仍在 CSS，绘制走的始终是这张背景图。 */\n        var tts = readTints();\n        var tc = tts[(Math.random() * tts.length) | 0];\n        bn.style.backgroundImage = \"linear-gradient(180deg,\" +\n          \" rgba(\" + tc + \", .008) 0%, rgba(\" + tc + \", .046) 30%,\" +\n          \" rgba(\" + tc + \", .052) 52%, rgba(\" + tc + \", .034) 78%,\" +\n          \" rgba(\" + tc + \", .006) 100%)\";\n        el.appendChild(sp);"
+}

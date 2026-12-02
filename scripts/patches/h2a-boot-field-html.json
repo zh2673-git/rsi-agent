@@ -1,0 +1,7 @@
+{
+  "id": "h2a-boot-field-html",
+  "description": "开场铺满屏：#boot 里加 #boot-field canvas",
+  "file": "runtime/crates/host/web-dist/index.html",
+  "anchor": "<div id=\"boot\" aria-hidden=\"true\">\n  <div class=\"boot-in\">",
+  "patch": "<div id=\"boot\" aria-hidden=\"true\">\n  <!-- H2：铺满屏的星点 field（淡彩，与水印同色盘）。app-boot.js 的三条 kill\n       路径先跑：遮罩被摘时这层一起消失，reduce/noboot/重载下一帧都不画。 -->\n  <canvas id=\"boot-field\" aria-hidden=\"true\"></canvas>\n  <div class=\"boot-in\">"
+}

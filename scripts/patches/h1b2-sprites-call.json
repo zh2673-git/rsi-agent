@@ -1,0 +1,7 @@
+{
+  "id": "h1b2-sprites-call",
+  "description": "wordmark：makeSprites 调用点去掉 ink 参数、st 记 tint 维数",
+  "file": "runtime/crates/host/web-dist/vendor/app-wordmark.js",
+  "anchor": "    st.sprites = makeSprites(F, dpr, ink, cs.fontFamily);",
+  "patch": "    st.tn = readTints().length;   /* H1a：sprite 索引的 tint 维度，blit 用 */\n    st.sprites = makeSprites(F, dpr, cs.fontFamily);"
+}
