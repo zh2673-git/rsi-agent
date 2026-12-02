@@ -1,7 +1,8 @@
 {
-  "id": "h3-hover",
-  "description": "hover 边框：消息卡/气泡/设置页签（G1 块后追加）",
-  "file": "runtime/crates/host/web-dist/style.css",
-  "anchor": "@keyframes boot-bar { to { width: 100%; } }\n/* ── G1 end ── */",
-  "patch": "@keyframes boot-bar { to { width: 100%; } }\n/* ── G1 end ── */\n\n/* ══ H3. hover 边框 ═══════════════════════════════════════════════════════════\n   反馈两条：消息块 hover 时「显示一下边框」；设置面板里移到「技能」等标签上\n   也要有悬浮感。消息卡是 T 轮的 border:0（边界靠阴影），所以边框用 box-shadow\n   的 1px spread 画 —— 不碰 border，chk_t 的判据不受影响；assistant 卡的新\n   shadow 里并入了原有两层投影与 G3 的悬浮影（hover 态 box-shadow 是整组替换，\n   不写全就会把旧影抹掉）。页签 hover 用 :not(.on) 限定：.on 与 :hover 同特异性，\n   书写顺序不能替代语义，选中页签的下划线色不允许被 hover 覆盖。 */\n.ev.assistant .card:hover, .ev.subagent .card:hover {\n  box-shadow: 0 0 0 1px rgba(38, 37, 30, .13),\n              0 1px 2px rgba(38, 37, 29, .045), 0 2px 10px rgba(38, 37, 29, .05),\n              0 3px 12px rgba(28, 27, 25, .07);\n}\n.ev.user .bubble:hover {\n  border-color: rgba(38, 37, 30, .22);\n  box-shadow: 0 3px 12px rgba(28, 27, 25, .07);\n}\n#drawer .tabs button:not(.on):hover {\n  color: var(--text);\n  border-bottom-color: rgba(38, 37, 30, .20);\n}\n/* ── H3 end ── */"
+ "id": "h3-hover",
+ "description": "hover 边框：消息卡/气泡/设置页签（G1 块后追加）",
+ "file": "runtime/crates/host/web-dist/style.css",
+ "anchor": "@keyframes boot-bar { to { width: 100%; } }\n/* ── G1 end ── */",
+ "patch": "@keyframes boot-bar { to { width: 100%; } }\n/* ── G1 end ── */\n\n/* ══ H3. hover 边框 ═══════════════════════════════════════════════════════════\n   反馈两条：消息块 hover 时「显示一下边框」；设置面板里移到「技能」等标签上\n   也要有悬浮感。消息卡是 T 轮的 border:0（边界靠阴影），所以边框用 box-shadow\n   的 1px spread 画 —— 不碰 border，chk_t 的判据不受影响；assistant 卡的新\n   shadow 里并入了原有两层投影与 G3 的悬浮影（hover 态 box-shadow 是整组替换，\n   不写全就会把旧影抹掉）。页签 hover 用 :not(.on) 限定：.on 与 :hover 同特异性，\n   书写顺序不能替代语义，选中页签的下划线色不允许被 hover 覆盖。 */\n.ev.assistant .card:hover, .ev.subagent .card:hover {\n  box-shadow: 0 0 0 1px rgba(38, 37, 30, .13),\n              0 1px 2px rgba(38, 37, 29, .045), 0 2px 10px rgba(38, 37, 29, .05),\n              0 3px 12px rgba(28, 27, 25, .07);\n}\n.ev.user .bubble:hover {\n  border-color: rgba(38, 37, 30, .22);\n  box-shadow: 0 3px 12px rgba(28, 27, 25, .07);\n}\n#drawer .tabs button:not(.on):hover {\n  color: var(--text);\n  border-bottom-color: rgba(38, 37, 30, .20);\n}\n/* ── H3 end ── */",
+ "applied_marker": "H3. hover 边框"
 }

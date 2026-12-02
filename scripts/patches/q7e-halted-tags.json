@@ -4,5 +4,6 @@
  "file": "runtime/crates/host/web-dist/vendor/q-session.js",
  "anchor_file": "blocks/q7-e2-anchor.txt",
  "patch_file": "blocks/q7-e2.txt",
- "order": -17
+ "order": -17,
+ "applied_marker": "‖ 已暂留"
 }

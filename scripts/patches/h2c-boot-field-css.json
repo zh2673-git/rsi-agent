@@ -1,7 +1,8 @@
 {
-  "id": "h2c-boot-field-css",
-  "description": "开场铺满星点：#boot-field 样式（G1 块后追加）",
-  "file": "runtime/crates/host/web-dist/style.css",
-  "anchor": "@keyframes boot-bar { to { width: 100%; } }\n/* ── G1 end ── */",
-  "patch": "@keyframes boot-bar { to { width: 100%; } }\n/* ── G1 end ── */\n\n/* ══ H2. 开场铺满屏：#boot 里的星点 field ═════════════════════════════════════\n   反馈：「启动界面有点单调，画面只局限在最中间的一部分」。改法不是把 mark 放大，\n   而是把水印的语言借到开场：淡彩星点从全屏四周向中心聚拢，在 mark 周围化开再消散\n   （vendor/app-boot-field.js，总生命周期 ~1.6s，与遮罩 MIN=1150 + 淡出 .42s 同时\n   收尾）。canvas 铺满 #boot 但不挡内容：.boot-in 抬到 z-index:1。\n   app-boot.js 的三条 kill 路径先跑 —— 遮罩被摘时 field 一起消失，\n   reduce / noboot / 本窗口重载下一帧都不画。 */\n#boot-field {\n  position: absolute; inset: 0; width: 100%; height: 100%;\n  pointer-events: none; z-index: 0;\n}\n#boot .boot-in { position: relative; z-index: 1; }\n/* ── H2 end ── */"
+ "id": "h2c-boot-field-css",
+ "description": "开场铺满星点：#boot-field 样式（G1 块后追加）",
+ "file": "runtime/crates/host/web-dist/style.css",
+ "anchor": "@keyframes boot-bar { to { width: 100%; } }\n/* ── G1 end ── */",
+ "patch": "@keyframes boot-bar { to { width: 100%; } }\n/* ── G1 end ── */\n\n/* ══ H2. 开场铺满屏：#boot 里的星点 field ═════════════════════════════════════\n   反馈：「启动界面有点单调，画面只局限在最中间的一部分」。改法不是把 mark 放大，\n   而是把水印的语言借到开场：淡彩星点从全屏四周向中心聚拢，在 mark 周围化开再消散\n   （vendor/app-boot-field.js，总生命周期 ~1.6s，与遮罩 MIN=1150 + 淡出 .42s 同时\n   收尾）。canvas 铺满 #boot 但不挡内容：.boot-in 抬到 z-index:1。\n   app-boot.js 的三条 kill 路径先跑 —— 遮罩被摘时 field 一起消失，\n   reduce / noboot / 本窗口重载下一帧都不画。 */\n#boot-field {\n  position: absolute; inset: 0; width: 100%; height: 100%;\n  pointer-events: none; z-index: 0;\n}\n#boot .boot-in { position: relative; z-index: 1; }\n/* ── H2 end ── */",
+ "applied_marker": "#boot-field {"
 }
