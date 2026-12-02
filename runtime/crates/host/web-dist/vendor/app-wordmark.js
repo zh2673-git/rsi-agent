@@ -523,6 +523,23 @@
   var T_GLOSS_START = T_HOLD_START + 200;
   var T_HOLD_END = T_GLOSS_START + T_GLOSS_DUR + 1500;
   var T_REST2 = T_HOLD_END + 1750;
+  /* ── H6 散点成型：时间窗 ────────────────────────────────────────────────
+     散开（9350→11100）后面那段原来是空场，现在不空了：点在这里收成一个图形。
+     窗口按 CYCLE 反解 —— CYCLE 会被 --wm-cycle 覆盖（在 cycleAttach 里），把
+     绝对值写死的话，改周期就会溢出到下一拍的聚拢里：
+       t0 → t0+fly   带 0~420ms 起跑抖动，各自飞向自己的落点
+       …  → t1       成形保持一拍
+       t1 → t2       松手，回到散点
+       t2 → CYCLE    散着，正好接上周期绕回 t=0 的「散着」—— 换圈无接缝
+     */
+  function formWin() {
+    var win = Math.max(1200, CYCLE - T_REST2);
+    var t0 = T_REST2 + win * 0.22;
+    var fly = Math.max(420, Math.min(1150, win * 0.30));
+    var t2 = CYCLE - Math.max(200, win * 0.07);
+    var t1 = Math.min(t2 - 560, t0 + fly + 420 + 520);
+    return { t0: t0, fly: fly, t1: t1, t2: t2 };
+  }
   var CYCLES = [null, null], cycRaf = 0, cycShift = 0, cycPause = 0, cycLastDraw = 0;
 
   function readCycleMs() {
@@ -543,6 +560,208 @@
     for (i = 0; i < n; i++) { st.rank[a[i]] = i; st.rdp[i] = Math.random() * 300; }
   }
 
+  /* ── H6 散点成型：把「四散的尘」收成一个有形状的东西 ───────────────────
+     反馈：「大字消散成小字母后可以不用完全乱码，可以组合成一个随机的图形，
+     比如圆形、星星、三角形，或者随机组成 rsiagent 里某一个大的字母」。
+
+     所以「散」之后还要「成」：散开照旧（那是消散的因果，不能省），散完的空场里
+     这些点各自认领图形上的一个落点，收拢成形，停一拍再松开，然后换一轮。落点三类：
+       ring 正圆环   star 五角星   tri 正三角形   dia 菱形（四角）
+       letX rsiagent 里的一枚字母（fillText 画到离屏 canvas，按墨采样）
+     图形按方位角配对落点（收拢是「一个圈在收」，不是一堆点互相穿过）；字母按 x
+     配对（横平竖直更像在写字）。两类落点都是点自己在挪，不新增第二层装饰。 */
+  function ringPts(cx, cy, R, k) {
+    var out = [], i, a;
+    for (i = 0; i < k; i++) {
+      a = i / k * 6.28318;
+      out.push([cx + Math.cos(a) * R, cy + Math.sin(a) * R]);
+    }
+    return out;
+  }
+  /* 沿多边形周长等分取 k 点（顶点按序给出） */
+  function polyPts(vx, k) {
+    var n = vx.length, L = [], tot = 0, out = [], i, j, a, b, d, s, acc, u;
+    for (i = 0; i < n; i++) {
+      a = vx[i]; b = vx[(i + 1) % n];
+      d = Math.sqrt((b[0] - a[0]) * (b[0] - a[0]) + (b[1] - a[1]) * (b[1] - a[1]));
+      L.push(d); tot += d;
+    }
+    for (j = 0; j < k; j++) {
+      s = (j + 0.5) / k * tot; acc = 0;
+      for (i = 0; i < n; i++) {
+        if (s <= acc + L[i] || i === n - 1) {
+          a = vx[i]; b = vx[(i + 1) % n];
+          u = L[i] > 0 ? (s - acc) / L[i] : 0;
+          out.push([a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u]);
+          break;
+        }
+        acc += L[i];
+      }
+    }
+    return out;
+  }
+  /* 一枚字母的落点：把笔画细化成 1px 中线，再沿中线等距落点。
+     这一条是被实测逼出来的：260 枚点铺在「面」上（不管点阵还是按墨抽稀）都只是
+     8px 一撮的散砂，读不出字；沿 1px 中线走，点距掉到 2~3px，和圆环同一档，
+     字立刻读得出来 —— 和「一圈尘勾出一个字」是同一个道理。
+     尺寸也不吃字体度量：先量墨的包围盒，再等比铺满目标框（居中、不拉伸），
+     所以 a（x 高）和 g（带下伸）一样大，同一拍里换字母不会忽大忽小。 */
+  function letterPts(ch, bx0, bx1, by0, by1, n, fam) {
+    var S = 432, F = 240, cv2, c2, d, x, y, i, m, sk = [], m2, p, sc, ox, oy, out = [];
+    var b0x = 1e9, b0y = 1e9, b1x = -1e9, b1y = -1e9, W, H, g, gx, gy, changed, guard, step, del;
+    var p2, p3, p4, p5, p6, p7, p8, p9, B, A;
+    cv2 = document.createElement("canvas");
+    cv2.width = S; cv2.height = S;
+    c2 = cv2.getContext("2d");
+    if (!c2) return [];
+    c2.fillStyle = "#000";
+    c2.textAlign = "center";
+    c2.textBaseline = "middle";
+    c2.font = "600 " + F + "px " + fam;
+    c2.fillText(ch, S * 0.5, S * 0.5);
+    d = c2.getImageData(0, 0, S, S).data;
+    m = new Uint8Array(S * S);
+    for (i = 0; i < S * S; i++) m[i] = d[i * 4 + 3] > 128 ? 1 : 0;
+    for (y = 0; y < S; y++) {
+      for (x = 0; x < S; x++) {
+        if (!m[y * S + x]) continue;
+        if (x < b0x) b0x = x;
+        if (x > b1x) b1x = x;
+        if (y < b0y) b0y = y;
+        if (y > b1y) b1y = y;
+      }
+    }
+    if (!(b1x > b0x) || !(b1y > b0y)) return [];
+    if (b0x < 1 || b0y < 1 || b1x > S - 2 || b1y > S - 2) return [];
+    /* 只在墨的包围盒里细化（四周留 1px 零边）：整幅细化是几十万像素的无用工。 */
+    W = b1x - b0x + 3; H = b1y - b0y + 3;
+    g = new Uint8Array(W * H);
+    for (gy = 1; gy < H - 1; gy++) {
+      for (gx = 1; gx < W - 1; gx++) {
+        g[gy * W + gx] = m[(gy - 1 + b0y) * S + (gx - 1 + b0x)];
+      }
+    }
+    /* Zhang-Suen 细化（两遍一轮，直到不再删点） */
+    changed = true; guard = 0;
+    while (changed && guard++ < 40) {
+      changed = false;
+      for (step = 0; step < 2; step++) {
+        del = [];
+        for (gy = 1; gy < H - 1; gy++) {
+          for (gx = 1; gx < W - 1; gx++) {
+            if (!g[gy * W + gx]) continue;
+            p2 = g[(gy - 1) * W + gx]; p3 = g[(gy - 1) * W + gx + 1];
+            p4 = g[gy * W + gx + 1]; p5 = g[(gy + 1) * W + gx + 1];
+            p6 = g[(gy + 1) * W + gx]; p7 = g[(gy + 1) * W + gx - 1];
+            p8 = g[gy * W + gx - 1]; p9 = g[(gy - 1) * W + gx - 1];
+            B = p2 + p3 + p4 + p5 + p6 + p7 + p8 + p9;
+            if (B < 2 || B > 6) continue;
+            A = (!p2 && p3) + (!p3 && p4) + (!p4 && p5) + (!p5 && p6) +
+                (!p6 && p7) + (!p7 && p8) + (!p8 && p9) + (!p9 && p2);
+            if (A !== 1) continue;
+            if (step === 0) {
+              if (p2 && p4 && p6) continue;
+              if (p4 && p6 && p8) continue;
+            } else {
+              if (p2 && p4 && p8) continue;
+              if (p2 && p6 && p8) continue;
+            }
+            del.push(gy * W + gx);
+          }
+        }
+        for (i = 0; i < del.length; i++) g[del[i]] = 0;
+        if (del.length) changed = true;
+      }
+    }
+    for (gy = 1; gy < H - 1; gy++) {
+      for (gx = 1; gx < W - 1; gx++) {
+        if (g[gy * W + gx]) sk.push([gx - 1 + b0x, gy - 1 + b0y]);
+      }
+    }
+    if (sk.length < 8) return [];
+    /* 等比铺满目标框（取小的那个比例，居中；不拉伸） */
+    sc = Math.min((bx1 - bx0) / (b1x - b0x + 1), (by1 - by0) / (b1y - b0y + 1));
+    ox = (bx0 + bx1) * 0.5 - (b0x + b1x + 1) * 0.5 * sc;
+    oy = (by0 + by1) * 0.5 - (b0y + b1y + 1) * 0.5 * sc;
+    m2 = sk.length / n;
+    for (i = 0; i < n; i++) {
+      p = sk[Math.min(sk.length - 1, Math.floor(i * m2))];
+      out.push([ox + (p[0] + 0.5) * sc + (Math.random() - 0.5) * 1.6,
+                oy + (p[1] + 0.5) * sc + (Math.random() - 0.5) * 1.6]);
+    }
+    return out;
+  }
+  /* 掷这一拍成什么：一半图形、一半字母。图形四等权，字母在 rsiagent 里等权。
+     落点数量按点数放大 1.6 倍（够铺满周长，又不至于都挤在一条线上）。
+     先把每枚点的 fx/fy 落成「保持原散点」，后面任何提前返回都不会让 draw 拿到
+     undefined —— rest 相里 (undefined - sx) * 0 = NaN，点会整片消失。 */
+  function rollForm(st, side) {
+    st.form = null;
+    var n = st.dots.length, i, p;
+    if (!n) return;
+    for (i = 0; i < n; i++) {
+      p = st.dots[i];
+      p.fx = p.sx; p.fy = p.sy; p.fd = 0;
+    }
+    var x0 = (side ? (st.big.__inL || 0) : 0) + 4;
+    var x1 = st.w - (side ? 0 : (st.big.__inR || 0)) - 4;
+    if (x1 <= x0 + 24) { x0 = 4; x1 = Math.max(28, st.w - 4); }
+    var cx = (x0 + x1) * 0.5, cy = st.h * 0.5;
+    var R = Math.min((x1 - x0) * 0.40, st.h * 0.30);
+    if (!(R > 12)) return;
+    var isLet = Math.random() < 0.5;
+    var kind, ch = "", pts = [], k = Math.max(180, Math.round(n * 1.6)), q, a, rr, vx = [];
+    if (isLet) {
+      ch = "rsiagent".charAt((Math.random() * 8) | 0);
+      kind = "let" + ch;
+            /* 字母落点铺满「远离正文栏」的那半个画布：宽 90%、高 80%，
+         再按画布高度封顶 —— 让「一个大字母」真的有大字母的体量。 */
+      var bw = Math.min((x1 - x0) * 0.90, st.h * 0.92), bh = st.h * 0.80;
+      pts = letterPts(ch, cx - bw * 0.5, cx + bw * 0.5, cy - bh * 0.5, cy + bh * 0.5, n, st.fam);
+    } else {
+      kind = ["ring", "star", "tri", "dia"][(Math.random() * 4) | 0];
+      if (kind === "ring") pts = ringPts(cx, cy, R, k);
+      else if (kind === "tri") {
+        for (q = 0; q < 3; q++) {
+          a = -1.5708 + q * 2.0944;
+          vx.push([cx + Math.cos(a) * R, cy + Math.sin(a) * R]);
+        }
+        pts = polyPts(vx, k);
+      } else if (kind === "star") {
+        for (q = 0; q < 10; q++) {
+          a = -1.5708 + q * 0.62832; rr = (q % 2) ? R * 0.42 : R;
+          vx.push([cx + Math.cos(a) * rr, cy + Math.sin(a) * rr]);
+        }
+        pts = polyPts(vx, k);
+      } else {
+        vx = [[cx, cy - R], [cx + R * 0.86, cy], [cx, cy + R], [cx - R * 0.86, cy]];
+        pts = polyPts(vx, k);
+      }
+    }
+    if (pts.length < 8) return;
+    /* 配对：点和落点各按同一个 key 排序，再按比例分配 */
+    var ord = [], tg = [], tp;
+    for (i = 0; i < n; i++) {
+      p = st.dots[i];
+      ord.push([isLet ? p.sx : Math.atan2(p.sy - cy, p.sx - cx), i]);
+    }
+    for (i = 0; i < pts.length; i++) {
+      tp = pts[i];
+      tg.push([isLet ? tp[0] : Math.atan2(tp[1] - cy, tp[0] - cx), i]);
+    }
+    ord.sort(function (o1, o2) { return o1[0] - o2[0]; });
+    tg.sort(function (o1, o2) { return o1[0] - o2[0]; });
+    for (i = 0; i < n; i++) {
+      p = st.dots[ord[i][1]];
+      tp = pts[tg[((i * tg.length) / n) | 0][1]];
+      p.fx = clamp(tp[0], 2, st.w - 2);
+      p.fy = clamp(tp[1], 2, st.h - 2);
+      p.fd = Math.random() * 420;
+    }
+    var w = formWin();
+    st.form = { kind: kind, let: isLet, t0: w.t0, fly: w.fly, t1: w.t1, t2: w.t2,
+                R: R, cx: cx, cy: cy };
+  }
   /* 散点：只在「远离正文栏」的那半块里撒。画布左右各外扩 .88em，靠正文那侧的
      留白不用 —— 否则粒子会出现压着正文飞，那比不散还难看。 */
   /* 散点 = 回到**自己那枚小字母**身边。这是 G4f 的因果落点：散开不是「字淡成灰」，
@@ -756,7 +975,7 @@
 
     if (ph !== st.phase) {
       if (ph === "gather") { rollOrder(st); remeasure(st); }
-      if (ph === "disperse") rollScatter(st, side);
+      if (ph === "disperse") { rollScatter(st, side); rollForm(st, side); }
       if (ph === "rest") {
         /* 第一轮不动（layout 已经把位置排好了）；之后每散完一次就重排一次：
            换竖排位置 + 17 枚小字母换新位 + 尘换新聚簇，三件事在同一帧做完。 */
@@ -789,6 +1008,14 @@
     if (ph === "disperse") senv = clamp((T_REST2 - t) / 260, 0, 1);
     else if (ph === "rest" && t > T_REST_END) senv = clamp((t - T_REST2) / 300, 0, 1);
 
+    /* H6：这一拍走不走「成形」，以及松手走到哪一步。t0/fly/t1/t2 是 rollForm
+       按 CYCLE 反解出来的（不是常量），所以 --wm-cycle 改了也不会串相位。 */
+    var fmp = st.form, fw = 0, fr = 0;
+    if (ph === "rest" && fmp) {
+      if (t >= fmp.t0 && t < fmp.t2 + 300) fw = 1;
+      fr = clamp((t - fmp.t1) / Math.max(1, fmp.t2 - fmp.t1), 0, 1);
+    }
+
     var i, p, u, e, dxp, dyp, len, arc, on, k;
     for (i = 0; i < st.dots.length; i++) {
       p = st.dots[i];
@@ -819,10 +1046,19 @@
         p.a = (p.al + (p.sa - p.al) * e) * senv;
         p.rot = p.rotT + (p.rotS - p.rotT) * e + u * 0.6;
       } else {
-        p.x = p.sx + Math.sin(ts / 3100 + p.ph) * 5.5;
-        p.y = p.sy + Math.cos(ts / 2600 + p.ph) * 6.5;
-        p.a = p.sa * (0.97 + 0.03 * Math.sin(ts / 2100 + p.ph)) * senv;
-        p.rot = p.rotS + Math.sin(ts / 4300 + p.ph) * 0.10;
+        /* H6：散着的那一段的后半程，点自己挪到图形/字母的落点上。iw 是这枚点
+           的收敛进度（起跑带 0~420ms 抖动），乘 (1-fr) 就是在 t1 之后松手回散点。
+           抖动随 iw 一起收掉 —— 成形时还在原位抖 5px，这个形就白成了。 */
+        var iw = 0;
+        if (fw) {
+          iw = clamp((t - fmp.t0 - p.fd) / fmp.fly, 0, 1);
+          iw = iw * iw * (3 - 2 * iw) * (1 - fr);
+        }
+        p.x = p.sx + (p.fx - p.sx) * iw + Math.sin(ts / 3100 + p.ph) * 5.5 * (1 - iw);
+        p.y = p.sy + (p.fy - p.sy) * iw + Math.cos(ts / 2600 + p.ph) * 6.5 * (1 - iw);
+        /* 成形那几秒提一点墨：散着时是细尘，成形成功才该看见线条 */
+        p.a = p.sa * (0.97 + 0.03 * Math.sin(ts / 2100 + p.ph)) * senv * (1 + 0.85 * iw);
+        p.rot = p.rotS + Math.sin(ts / 4300 + p.ph) * 0.10 * (1 - iw);
       }
     }
 
@@ -847,7 +1083,10 @@
     /* G4g：淡入挪到 rest 开头 —— swap() 正好在进 rest 的那一帧换位，字必须等
        它换完再显形（原来的 disperse 末 700ms 会让字跟着盒子跳）。rest 相里
        t < T_REST_END 那一段是周期绕回来的同一个相位，也要给 1。 */
-    var lop = (ph === "rest" && (t > T_REST2 + 300 || t < T_REST_END)) ? 1 : 0;
+    /* H6：成的是**字母**时，17 枚小字先退场 —— 一枚淡字母加一圈淡小字叠在
+       一起只会读成噪点。图形（圆/星/三角/菱形）不动小字。 */
+    var lop = (ph === "rest" && (t > T_REST2 + 300 || t < T_REST_END)
+      && !(fmp && fmp.let && fw && fr < 0.55)) ? 1 : 0;
     if (st.lop !== lop) {
       st.lop = lop;
       var lz = st.big.__lets || [];
@@ -903,6 +1142,16 @@
       return { phase: st.phase, dots: st.dots.length, w: st.w, h: st.h,
                F: Math.round(st.F), cycle: CYCLE };
     },
+    /* 每枚点当前的真实画布坐标（探针用：验「点有没有落到图形上」） */
+    dots: function (side) {
+      var st = CYCLES[side];
+      if (!st) return [];
+      return st.dots.map(function (p) {
+        return [Math.round(p.x * 10) / 10, Math.round(p.y * 10) / 10, p.a,
+                Math.round(p.fx * 10) / 10, Math.round(p.fy * 10) / 10,
+                Math.round(p.sx * 10) / 10, Math.round(p.sy * 10) / 10];
+      });
+    },
     resume: function (side) {
       var st = CYCLES[side];
       if (st) { st.fixed = null; st.phase = ""; }
@@ -911,6 +1160,11 @@
       return CYCLES.map(function (s) {
         return s ? { dots: s.dots.length, w: s.w, h: s.h, F: Math.round(s.F),
                      phase: s.phase, top: s.big.style.top,
+                     form: (s.form ? s.form.kind : ""),
+                     formR: (s.form ? Math.round(s.form.R) : 0),
+                     formT: (s.form ? Math.round(s.form.t0) + "/" + Math.round(s.form.t1) +
+                             "/" + Math.round(s.form.t2) : ""),
+                     fw: (s.form ? 1 : 0),
                      lets: (s.big.__lets || []).length, lop: s.lop,
                      rev: (s.rev || []).join("") } : null;
       });

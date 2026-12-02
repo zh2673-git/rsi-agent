@@ -39,11 +39,12 @@ const SHELL_CSS: &str = r#"
 body{background:radial-gradient(120% 90% at 50% 34%,#fffefb 0%,#faf7f1 46%,#f3efe7 100%);
  color:#26251e;display:grid;place-items:center;overflow:hidden;-webkit-font-smoothing:antialiased;
  font:14px/1.65 "Segoe UI",system-ui,-apple-system,"PingFang SC","Noto Sans SC","Microsoft YaHei",sans-serif}
-.wrap{display:flex;flex-direction:column;align-items:center;gap:18px;
+#f{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:0}
+.wrap{position:relative;z-index:1;display:flex;flex-direction:column;
+ align-items:center;gap:18px;
  animation:wrap-in .4s ease .06s both}
-.splash{animation:wrap-in .4s ease .06s both,wrap-out .36s ease 1.62s both}
+.splash{animation:wrap-in .4s ease .06s both}
 @keyframes wrap-in{from{opacity:0}to{opacity:1}}
-@keyframes wrap-out{to{opacity:0}}
 .mark{width:56px;height:56px;border-radius:15px;display:grid;place-items:center;
  background:linear-gradient(135deg,#e6906c 0%,#d97757 56%,#b0563a 100%);
  box-shadow:0 12px 30px -12px rgba(176,86,58,.55),inset 0 1px 0 rgba(255,255,255,.34);
@@ -66,10 +67,10 @@ body{background:radial-gradient(120% 90% at 50% 34%,#fffefb 0%,#faf7f1 46%,#f3ef
  line-height:1.7;opacity:0;animation:fade-in .5s ease .62s both}
 @keyframes fade-in{to{opacity:1}}
 .bar{width:168px;height:2px;border-radius:2px;background:rgba(28,27,25,.10);overflow:hidden}
-.bar b{display:block;height:100%;width:0;border-radius:2px;
+.bar b{display:block;height:100%;width:34%;border-radius:2px;
  background:linear-gradient(90deg,#e6906c,#d97757);
- animation:bar-in .68s cubic-bezier(.4,.1,.2,1) .12s both}
-@keyframes bar-in{to{width:100%}}
+ animation:bar-in 1.05s cubic-bezier(.45,.05,.55,.95) .12s infinite both}
+@keyframes bar-in{0%{transform:translateX(-100%)}100%{transform:translateX(295%)}}
 @media (prefers-reduced-motion:reduce){
  *{animation:none!important}
  .wrap,.msg,.hint{opacity:1}
@@ -86,13 +87,73 @@ d='M33 74V28h19a16 16 0 0 1 0 32H33M45 60l26 16' transform='translate(-1.5 -1.5)
 
 const WORDMARK: &str = "<div class=word><i>r</i><i>s</i><i>i</i><i>-</i><i>a</i><i>g</i><i>e</i><i>n</i><i>t</i></div>";
 
+// 启动页星点：与 Web 端 #boot-field 同一套语言（淡彩七相、从四边飞向中心、
+// 每 980ms 起一拍、三拍重叠），所以「点开图标 → 一边建链路一边铺开」是同一段
+// 动画的延续，不是第二套开场。reduce 下只留一个静点。
+const SHELL_JS: &str = r##"
+(function(){
+var cv=document.getElementById('f'),ctx=cv&&cv.getContext('2d');
+if(!ctx)return;
+var reduce=false;try{reduce=matchMedia('(prefers-reduced-motion: reduce)').matches}catch(e){}
+var dpr=Math.min(devicePixelRatio||1,2),W=innerWidth,H=innerHeight;
+if(!W||!H)return;
+cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr);
+ctx.setTransform(dpr,0,0,dpr,0,0);
+var T=['230,146,150','234,172,126','224,200,128','150,199,158','134,196,199','146,172,219','178,160,214'];
+var N=120,EVERY=980,T0=120,FL=820,FD=460,cx=W*0.5,cy=H*0.5,waves=[];
+function spawn(now){
+ var ps=[],i,s,t,x0,y0;
+ for(i=0;i<N;i++){
+  s=i%4;t=Math.random();
+  if(s===0){x0=t*W;y0=-40}else if(s===1){x0=W+40;y0=t*H}
+  else if(s===2){x0=t*W;y0=H+40}else{x0=-40;y0=t*H}
+  ps.push({x0:x0,y0:y0,x1:cx+(Math.random()*2-1)*46,y1:cy+(Math.random()*2-1)*34,
+   ti:(Math.random()*T.length)|0,sz:1.6+Math.random()*2.2,dl:Math.random()*180,
+   w:0.6+Math.random()*0.9});
+ }
+ waves.push({t0:now,ps:ps});
+ if(waves.length>3)waves.shift();
+}
+function ease(u){return u*u*(3-2*u)}
+function draw(now){
+ if(!waves.length)spawn(now);
+ else if(now-waves[waves.length-1].t0>=EVERY)spawn(now);
+ ctx.clearRect(0,0,W,H);
+ var wo,i,p,x,y,a,u,t,e,wv;
+ for(wo=0;wo<waves.length;wo++){
+  wv=waves[wo];t=now-wv.t0;
+  for(i=0;i<wv.ps.length;i++){
+   p=wv.ps[i];u=(t-T0-p.dl)/(FL*p.w);
+   if(u<=0){x=p.x0;y=p.y0;a=0.55}
+   else if(u>=1){x=p.x1;y=p.y1;a=1-(t-T0-p.dl-FL*p.w)/FD}
+   else{e=ease(u);x=p.x0+(p.x1-p.x0)*e;y=p.y0+(p.y1-p.y0)*e;a=0.55+0.25*Math.sin(Math.PI*u)}
+   if(a<=0.01)continue;
+   ctx.globalAlpha=Math.min(a,1)*0.5;
+   ctx.fillStyle='rgba('+T[p.ti]+',1)';
+   ctx.beginPath();ctx.arc(x,y,p.sz,0,6.28318);ctx.fill();
+  }
+ }
+ ctx.globalAlpha=1;
+ requestAnimationFrame(draw);
+}
+if(reduce){
+ ctx.globalAlpha=0.4;ctx.fillStyle='rgba(146,172,219,1)';
+ ctx.beginPath();ctx.arc(cx,cy,2,0,6.28318);ctx.fill();ctx.globalAlpha=1;
+}else requestAnimationFrame(draw);
+})();
+"##;
+
+// 启动页用字符串拼接而不是 format!：JS 里满屏花括号，format! 要求全写成 {{ }}，
+// 一旦漏一个就是编译期报错或运行时静默丢行，代价远大于这两行 push_str。
 fn splash_url() -> tauri::Url {
-    let html = format!(
-        "<!doctype html><meta charset=utf-8><style>{SHELL_CSS}</style>\
-         <div class=wrap splash>\
-         <div class=msg>正在建立本地链路</div>\
-         <div class=bar><b></b></div></div>"
-    );
+    let mut html = String::with_capacity(SHELL_CSS.len() + SHELL_JS.len() + 320);
+    html.push_str("<!doctype html><meta charset=utf-8><style>");
+    html.push_str(SHELL_CSS);
+    html.push_str("</style><canvas id=f></canvas>");
+    html.push_str("<div class=wrap splash><div class=msg>正在建立本地链路</div>");
+    html.push_str("<div class=bar><b></b></div></div><script>");
+    html.push_str(SHELL_JS);
+    html.push_str("</script>");
     let pct = percent_encode(&html);
     tauri::Url::parse(&format!("data:text/html,{pct}")).expect("启动页 URL 非法")
 }
