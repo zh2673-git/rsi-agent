@@ -727,8 +727,15 @@ def _run_check(check: dict, ws: Path) -> dict:
             for f in files:
                 if not f.is_file() or f.stat().st_size > 1_000_000:
                     continue
+                # 噪声排除只看「scope 之内」的路径部件。若按绝对路径判，显式把 scope 指到
+                # target/ 里面时（验证运行目录 web-dist 的常见做法）整棵树都会被当噪声跳过，
+                # hits 恒为 0 → 检查永远 fail。那不是「没做」，是判据自己看不见。
+                try:
+                    parts = f.relative_to(root).parts
+                except ValueError:
+                    parts = f.parts
                 if any(part in (".git", "node_modules", "target", "target-selfupdate",
-                                "__pycache__", ".venv") for part in f.parts):
+                                "__pycache__", ".venv") for part in parts):
                     continue
                 try:
                     text = f.read_text(encoding="utf-8", errors="ignore")
