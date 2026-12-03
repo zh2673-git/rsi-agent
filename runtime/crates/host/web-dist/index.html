@@ -199,7 +199,12 @@
       </div>
       <div class="poolhead collapsible"><span class="chev"></span><span class="plabel">生图模型</span><span class="pcnt" id="media-img-cnt"></span></div>
       <div class="poolbody" id="sec-media-img">
-        <p class="hint">media-gen 技能的生图端点（OpenAI 兼容 /v1/images/generations）。保存落盘，重启 host 生效；api_key 留空 = 不修改。不清楚怎么填？直接在对话里问（如「XX 站怎么配」），我会调研该站点文档并给出可粘贴的配置。</p>
+        <p class="hint">生图端点（OpenAI 兼容 /v1/images/generations）。<b>先选站点</b>——base_url 与 model 自动填好，剩下只差一个 key：点「申请 key ↗」直达该站点的取 key 页面，粘贴回来保存即可。<b>保存即生效，不用重启。</b>api_key 留空 = 不修改。想确认通不通：保存后在对话里说「测一下生图配置」，我用一次最小请求把状态码翻成人话（不落产物、不费额度）。</p>
+        <div class="field" id="media-img-site-field"><label>站点</label>
+          <select id="media-img-site" style="flex:1"></select>
+          <a id="media-img-key-url" class="site-link" href="#" target="_blank" rel="noopener" hidden>申请 key <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-8 8"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></svg></a>
+        </div>
+        <p class="hint" id="media-img-note" style="margin-top:-2px"></p>
         <div class="field"><label>base_url</label><input id="media-img-base" placeholder="https://api.siliconflow.cn/v1"></div>
         <div class="field"><label>model</label><input id="media-img-model" placeholder="Kwai-Kolors/Kolors"></div>
         <div class="field"><label>api_key</label><input id="media-img-key" type="password" autocomplete="off"></div>
@@ -207,7 +212,12 @@
       </div>
       <div class="poolhead collapsible"><span class="chev"></span><span class="plabel">生视频模型</span><span class="pcnt" id="media-vid-cnt"></span></div>
       <div class="poolbody" id="sec-media-vid">
-        <p class="hint">media-gen 技能的生视频端点（submit 提交任务 + poll 轮询取片）。保存落盘，重启 host 生效；api_key 留空 = 不修改。</p>
+        <p class="hint">生视频端点（submit 提交任务 + poll 轮询取片）。<b>先选站点</b>——base_url / submit_url / query_url / model 自动填好，剩下只差一个 key：点「申请 key ↗」直达取 key 页面，粘贴回来保存即可。<b>保存即生效，不用重启。</b>api_key 留空 = 不修改。想确认通不通：保存后在对话里说「测一下生视频配置」，我用一次最小请求把状态码翻成人话（不落产物、不费额度）。</p>
+        <div class="field" id="media-vid-site-field"><label>站点</label>
+          <select id="media-vid-site" style="flex:1"></select>
+          <a id="media-vid-key-url" class="site-link" href="#" target="_blank" rel="noopener" hidden>申请 key <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-8 8"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></svg></a>
+        </div>
+        <p class="hint" id="media-vid-note" style="margin-top:-2px"></p>
         <div class="field"><label>base_url</label><input id="media-vid-base" placeholder="https://vid.example.com"></div>
         <div class="field"><label>model</label><input id="media-vid-model" placeholder="视频模型名"></div>
         <div class="field"><label>api_key</label><input id="media-vid-key" type="password" autocomplete="off"></div>
@@ -404,5 +414,6 @@
 <script src="/vendor/app-update.js" defer></script>
 <script src="/vendor/flow-field.js" defer></script>
 <script src="/vendor/app-wordmark.js" defer></script>
+<script src="/vendor/media-site.js" defer></script>
 </body>
 </html>

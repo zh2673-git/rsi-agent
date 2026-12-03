@@ -533,6 +533,17 @@
   .hint { color: var(--faint); font-size: 12px; margin: 10px 0; line-height: 1.5; }
   .site-link { color: var(--point); font-size: 12px; white-space: nowrap; text-decoration: none; }
   .site-link:hover { text-decoration: underline; }
+  /* M 轮：站点行单行化 —— label 独占首行，select 与「申请 key ↗」同行。
+     真因：.field 是 block、.field select{width:100%}，inline 的 <a class="site-link"> 只能换行。
+     用 id 选择器（比 .field select 高一级）覆盖，三行站点都不必改 markup。 */
+  #llm-site-field, #media-img-site-field, #media-vid-site-field {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  #llm-site-field > label, #media-img-site-field > label, #media-vid-site-field > label {
+    flex: 0 0 100%; margin-bottom: 0; }
+  #llm-site-field > select, #media-img-site-field > select, #media-vid-site-field > select {
+    flex: 1 1 200px; width: auto; min-width: 0; }
+  #llm-site-field > .site-link, #media-img-site-field > .site-link, #media-vid-site-field > .site-link {
+    flex: 0 0 auto; }
   .flash { font-size: 12px; } .flash.ok { color: var(--ok); } .flash.err { color: var(--err); }
   /* 上游本地网关状态灯（magpie） */
   .up-state { font-size: 12px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); white-space: nowrap; }

@@ -1,0 +1,187 @@
+{
+ "version": 1,
+ "presets": [
+  {
+   "id": "modelscope",
+   "name": "ModelScope 魔搭",
+   "key_url": "https://modelscope.cn/my/myaccesstoken",
+   "requires_key": true,
+   "free_note": "绑定阿里云账号后每日有一定免费调用额度（按模型发放，以站点控制台为准）",
+   "image": {
+    "base_url": "https://api-inference.modelscope.cn/v1",
+    "proto": "async-task",
+    "models": [
+     {
+      "name": "Qwen/Qwen-Image",
+      "free": true,
+      "note": "中文出字好，异步任务式（此协议 image_gen 原生支持）"
+     }
+    ]
+   },
+   "video": {
+    "base_url": "https://api-inference.modelscope.cn/v1",
+    "submit_url": "/videos/generations",
+    "query_url": "/tasks/{task_id}",
+    "proto": "async-task",
+    "models": [
+     {
+      "name": "Wan-AI/Wan2.1-T2V-1.3B",
+      "free": false,
+      "note": "端点已接受该模型名（401 才说明模型名对、只缺 key）；具体计费以站点为准"
+     }
+    ]
+   }
+  },
+  {
+   "id": "zhipu",
+   "name": "智谱 GLM",
+   "key_url": "https://open.bigmodel.cn/usercenter/apikeys",
+   "requires_key": true,
+   "free_note": "cogview-3-flash（图）与 cogvideox-flash（视频）官方标为免费",
+   "image": {
+    "base_url": "https://open.bigmodel.cn/api/paas/v4",
+    "proto": "zhipu-image",
+    "models": [
+     {
+      "name": "cogview-3-flash",
+      "free": true,
+      "note": "官方免费；同步返回 data[].url"
+     },
+     {
+      "name": "cogview-4",
+      "free": false,
+      "note": "付费，出图质量更高"
+     }
+    ]
+   },
+   "video": {
+    "base_url": "https://open.bigmodel.cn/api/paas/v4",
+    "submit_url": "/videos/generations",
+    "query_url": "/async-result/{task_id}",
+    "proto": "zhipu-video",
+    "models": [
+     {
+      "name": "cogvideox-flash",
+      "free": true,
+      "note": "官方免费；提交后轮询 async-result"
+     }
+    ]
+   }
+  },
+  {
+   "id": "siliconflow",
+   "name": "硅基流动 SiliconFlow",
+   "key_url": "https://cloud.siliconflow.cn/account/ak",
+   "requires_key": true,
+   "free_note": "部分模型标注免费（模型广场筛「免费」），注册赠送额度",
+   "image": {
+    "base_url": "https://api.siliconflow.cn/v1",
+    "proto": "openai-image",
+    "models": [
+     {
+      "name": "Kwai-Kolors/Kolors",
+      "free": false,
+      "note": "中文海报/人像常用"
+     },
+     {
+      "name": "black-forest-labs/FLUX.1-schnell",
+      "free": true,
+      "note": "标注免费，速度快"
+     }
+    ]
+   },
+   "video": {
+    "base_url": "https://api.siliconflow.cn/v1",
+    "submit_url": "/video/submit",
+    "query_url": "/video/status?task_id={task_id}",
+    "proto": "openai-video",
+    "models": [
+     {
+      "name": "Wan-AI/Wan2.1-T2V-14B",
+      "free": false,
+      "note": ""
+     }
+    ]
+   }
+  },
+  {
+   "id": "dashscope",
+   "name": "阿里百炼 DashScope",
+   "key_url": "https://bailian.console.aliyun.com/?apiKey=1",
+   "requires_key": true,
+   "free_note": "新用户各模型有免费额度（如 wanx 系列 500 次，以控制台为准）",
+   "image": {
+    "base_url": "https://dashscope.aliyuncs.com/api/v1",
+    "proto": "dashscope-native",
+    "models": [
+     {
+      "name": "wanx2.1-t2i-turbo",
+      "free": false,
+      "note": "原生异步 submit+poll（必带 X-DashScope-Async: enable）"
+     }
+    ]
+   },
+   "video": {
+    "base_url": "https://dashscope.aliyuncs.com/api/v1",
+    "submit_url": "/services/aigc/video-generation/video-synthesis",
+    "query_url": "/tasks/{task_id}",
+    "proto": "dashscope-native",
+    "models": [
+     {
+      "name": "wan2.1-t2v-turbo",
+      "free": false,
+      "note": ""
+     }
+    ]
+   }
+  },
+  {
+   "id": "local-gw",
+   "name": "本机网关（免 key，需先在网关里选图模型）",
+   "key_url": "",
+   "requires_key": false,
+   "free_note": "走本机网关的免费额度；但网关必须先配好 imageGen 模型，否则报 no image model is set up",
+   "image": {
+    "base_url": "http://127.0.0.1:3425/v1",
+    "proto": "openai-image",
+    "models": []
+   }
+  },
+  {
+   "id": "custom",
+   "name": "自定义站点",
+   "key_url": "",
+   "requires_key": false,
+   "free_note": "",
+   "image": {
+    "base_url": "",
+    "proto": "openai-image",
+    "models": []
+   },
+   "video": {
+    "base_url": "",
+    "submit_url": "",
+    "query_url": "",
+    "proto": "openai-video",
+    "models": []
+   }
+  }
+ ],
+ "media": {
+  "image": [
+   "modelscope",
+   "zhipu",
+   "siliconflow",
+   "dashscope",
+   "local-gw",
+   "custom"
+  ],
+  "video": [
+   "modelscope",
+   "zhipu",
+   "siliconflow",
+   "dashscope",
+   "custom"
+  ]
+ }
+}

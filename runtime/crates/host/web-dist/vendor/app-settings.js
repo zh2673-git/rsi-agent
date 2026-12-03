@@ -122,6 +122,9 @@ async function loadConfig() {
     $("media-vid-query").value = mv.query_url ?? "";
     // W19 站点默认参数回显（对象 → JSON 串）
     $("media-vid-extra").value = mv.extra && typeof mv.extra === "object" ? JSON.stringify(mv.extra) : "";
+    // M 轮：媒体站点下拉（vendor/media-site.js）。此处字段已回显，base_url 可反查站点；
+    // 脚本缺失时 typeof 判定跳过，面板退回纯手填，不报错。
+    if (typeof initMediaSiteSelectors === "function") initMediaSiteSelectors();
     // 外部通道通用扩展点：整段回显为 JSON（敏感字段已是掩码），留空 = 未配置
     const chEl = $("channels-json");
     if (chEl) chEl.value = Object.keys(c.external_channels ?? {}).length ? JSON.stringify(c.external_channels, null, 2) : "";
@@ -905,7 +908,7 @@ async function saveMedia(kind, flashId) {
   if (!Object.keys(fields).length) { flash(flashId, false, "未填写任何字段"); return; }
   try {
     await api("PUT", "/api/config", { media: { [kind]: fields } });
-    flash(flashId, true, "已保存落盘（重启 host 后 env 生效）");
+    flash(flashId, true, "已保存，立即生效（无需重启）");
     loadConfig();
   } catch (e) { flash(flashId, false, e.message); }
 }
