@@ -717,7 +717,8 @@
             /* 字母落点铺满「远离正文栏」的那半个画布：宽 90%、高 80%，
          再按画布高度封顶 —— 让「一个大字母」真的有大字母的体量。 */
       var bw = Math.min((x1 - x0) * 0.90, st.h * 0.92), bh = st.h * 0.80;
-      pts = letterPts(ch, cx - bw * 0.5, cx + bw * 0.5, cy - bh * 0.5, cy + bh * 0.5, n, st.fam);
+      pts = letterPts(ch, cx - bw * 0.5, cx + bw * 0.5, cy - bh * 0.5, cy + bh * 0.5, n, st.fam);
+
     } else {
       kind = ["ring", "star", "tri", "dia"][(Math.random() * 4) | 0];
       if (kind === "ring") pts = ringPts(cx, cy, R, k);
@@ -1087,6 +1088,22 @@
        一起只会读成噪点。图形（圆/星/三角/菱形）不动小字。 */
     var lop = (ph === "rest" && (t > T_REST2 + 300 || t < T_REST_END)
       && !(fmp && fmp.let && fw && fr < 0.55)) ? 1 : 0;
+    if (st.lop !== lop) {
+      st.lop = lop;
+      var lz = st.big.__lets || [];
+      for (k = 0; k < lz.length; k++) {
+        lz[k].style.opacity = lop ? "1" : "0";
+        if (lz[k].__wm) { lz[k].__wm.baseOp = lop ? "1" : "0"; lz[k].__wm.hid = !lop; }
+      }
+    }
+
+    /* 【G4f】小字母只在「散着」的那段时间存在：散开末段淡入（粒子刚落位）、
+       聚拢一开始就淡出（被吸走）、成型期间恒 0。所以「大字成型的时候屏幕上没有
+       小字」是状态机的硬约束，不是配色问题。CSS 给了 .34s 过渡，这里只写 0/1。 */
+    /* G4g：淡入挪到 rest 开头 —— swap() 正好在进 rest 的那一帧换位，字必须等
+       它换完再显形（原来的 disperse 末 700ms 会让字跟着盒子跳）。rest 相里
+       t < T_REST_END 那一段是周期绕回来的同一个相位，也要给 1。 */
+    var lop = (ph === "rest" && (t > T_REST2 + 240 || t < T_REST_END)) ? 1 : 0;
     if (st.lop !== lop) {
       st.lop = lop;
       var lz = st.big.__lets || [];

@@ -7,7 +7,12 @@ $("gear").onclick = () => { drawer.classList.add("open"); loadConfig(); loadSkil
 $("dclose").onclick = () => drawer.classList.remove("open");
 document.querySelectorAll("#drawer .tabs button").forEach((b) => b.onclick = () => {
   document.querySelectorAll("#drawer .tabs button").forEach((x) => x.classList.toggle("on", x === b));
-  for (const t of ["llm", "tools", "skills", "memory", "agent", "im", "publish", "channels"]) $("tab-" + t).hidden = t !== b.dataset.tab;
+  // 名单里可能有还没建面板的 tab（如 channels）：元素不存在时跳过，
+  // 否则 $("tab-"+t) 为 null，`.hidden=` 会抛 TypeError 掩盖真正的新错误。
+  for (const t of ["llm", "tools", "skills", "memory", "agent", "im", "publish", "channels"]) {
+    const el = $("tab-" + t);
+    if (el) el.hidden = t !== b.dataset.tab;
+  }
   // 分发面板按需拉取就绪状态：每次都重新探（用户可能刚在终端装好 sau / 登录完）
   if (b.dataset.tab === "publish") loadPublish();
 });

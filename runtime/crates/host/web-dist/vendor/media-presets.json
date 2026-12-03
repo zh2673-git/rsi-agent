@@ -1,5 +1,5 @@
 {
- "version": 1,
+ "version": 2,
  "presets": [
   {
    "id": "modelscope",
@@ -136,6 +136,81 @@
    }
   },
   {
+   "id": "kling-cn",
+   "name": "可灵 Kling（登录 · 国内站）",
+   "key_url": "https://app.klingai.com/cn/",
+   "requires_key": false,
+   "free_note": "用可灵账号的免费额度（每日积分，以站点控制台为准）；不需要 API key，只需登录一次",
+   "login": {
+    "kind": "cli-oauth",
+    "cli": "kling",
+    "install_cmd": "npm i -g @klingai/cli-cn",
+    "login_cmd": "kling login",
+    "status_cmd": "kling who_am_i --quiet",
+    "models_cmd": "kling who_am_i --quiet",
+    "interactive": true,
+    "note": "点「登录」会在浏览器开可灵授权页，5 分钟内点完；登录会先清掉本机原有可灵登录态。"
+   },
+   "image": {
+    "base_url": "https://cli-only.invalid/kling",
+    "proto": "cli-kling",
+    "models": []
+   },
+   "video": {
+    "base_url": "https://cli-only.invalid/kling",
+    "submit_url": "",
+    "query_url": "",
+    "proto": "cli-kling",
+    "models": []
+   }
+  },
+  {
+   "id": "jimeng",
+   "name": "即梦 Jimeng（登录 · 国内站）",
+   "key_url": "https://jimeng.jianying.com/",
+   "requires_key": false,
+   "free_note": "用即梦账号的每日积分；不需要 API key，登录一次后 token 存进本机 token 池",
+   "login": {
+    "kind": "cli-token",
+    "cli": "jimeng",
+    "install_cmd": "npm i -g jimeng-cli",
+    "login_cmd": "jimeng token add --token <sessionid> --region cn",
+    "status_cmd": "jimeng token pool --json",
+    "models_cmd": "jimeng models list --json",
+    "interactive": false,
+    "note": "在 jimeng.jianying.com 登录后按 F12 → Application → Cookies，复制 sessionid 的值粘进上面的命令。"
+   },
+   "image": {
+    "base_url": "https://cli-only.invalid/jimeng",
+    "proto": "cli-jimeng",
+    "models": [
+     {
+      "name": "jimeng-4.5",
+      "free": false,
+      "note": "CLI 生图默认模型（4.x 写法，见 image generate --help）"
+     }
+    ]
+   },
+   "video": {
+    "base_url": "https://cli-only.invalid/jimeng",
+    "submit_url": "",
+    "query_url": "",
+    "proto": "cli-jimeng",
+    "models": [
+     {
+      "name": "jimeng-video-3.0",
+      "free": false,
+      "note": "CLI 生视频默认模型（见 video generate --help）"
+     },
+     {
+      "name": "jimeng-video-seedance-2.0-fast",
+      "free": false,
+      "note": "omni_reference 模式的默认模型"
+     }
+    ]
+   }
+  },
+  {
    "id": "local-gw",
    "name": "本机网关（免 key，需先在网关里选图模型）",
    "key_url": "",
@@ -173,6 +248,8 @@
    "zhipu",
    "siliconflow",
    "dashscope",
+   "kling-cn",
+   "jimeng",
    "local-gw",
    "custom"
   ],
@@ -181,6 +258,8 @@
    "zhipu",
    "siliconflow",
    "dashscope",
+   "kling-cn",
+   "jimeng",
    "custom"
   ]
  }

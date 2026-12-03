@@ -2846,6 +2846,23 @@ pre.code ::selection, .md .result-pre::selection, .tooldetail .tparams::selectio
 }
 #boot .boot-in { position: relative; z-index: 1; }
 /* ── H2 end ── */
+/* ── M v2 end ── */
+/* 登录式来源的命令行：预设里带 login 块时，「装一次 / 登录 / 自查」各占一行。
+   为什么用 grid 而不是 flex 换行：命令是等宽长串，flex 会让「复制」按钮跟着命令长度
+   左右跳，同一块里三个按钮对不齐；grid 三列（标签 / 命令 / 按钮）左列定宽，按钮列贴右，
+   三行就自然成一条竖线。 */
+.media-cmd-list { display: grid; gap: 6px; margin: 2px 0 6px; }
+.media-cmd-row {
+  display: grid; grid-template-columns: 52px minmax(0, 1fr) auto;
+  align-items: center; gap: 8px;
+}
+.media-cmd-tag { color: var(--faint); font-size: 12px; }
+.media-cmd {
+  background: var(--card-2); border: 1px solid var(--border-soft); border-radius: 8px;
+  padding: 6px 10px; font: 12px/1.5 Consolas, monospace; color: var(--text);
+  overflow-x: auto; white-space: nowrap;
+}
+.media-cmd-copy { padding: 5px 10px; font-size: 12px; }
 
 
 
