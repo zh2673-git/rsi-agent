@@ -1,0 +1,100 @@
+[
+  {
+    "name": "image_gen",
+    "description": "Generate images from a text prompt via an OpenAI-compatible images endpoint (config: config.json media.image, read fresh on every call - saves take effect without restarting the host). Returns saved artifact path(s) under the workspace outputs dir. Run media_gen op=presets first if the user has not configured a site yet.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "prompt": {
+          "type": "string",
+          "description": "画面描述（必填）——写具体：主体/风格/构图/光线，中文英文均可"
+        },
+        "size": {
+          "type": "string",
+          "description": "图片尺寸（如 1024x1024），缺省用端点默认"
+        },
+        "n": {
+          "type": "integer",
+          "description": "生成张数 1-4，缺省 1"
+        },
+        "model": {
+          "type": "string",
+          "description": "模型名，缺省用 media.image.model 配置"
+        }
+      },
+      "required": ["prompt"]
+    },
+    "exec": {
+      "cmd": ["python", "tools/image_gen.py"],
+      "timeout_secs": 300
+    }
+  },
+  {
+    "name": "video_submit",
+    "description": "Submit an async text-to-video task (config: config.json media.video, first of the two-step submit/poll flow; read fresh on every call so saves take effect without restarting). Returns a task_id immediately; query progress with video_poll.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "prompt": {
+          "type": "string",
+          "description": "视频内容描述（必填）——主体/动作/镜头运动写具体"
+        },
+        "model": {
+          "type": "string",
+          "description": "模型名，缺省用 media.video.model 配置"
+        }
+      },
+      "required": ["prompt"]
+    },
+    "exec": {
+      "cmd": ["python", "tools/video_submit.py"],
+      "timeout_secs": 120
+    }
+  },
+  {
+    "name": "video_poll",
+    "description": "Poll a submitted video task by task_id (second of the two-step flow). status=succeeded returns the saved video artifact path; running means wait 20-60s and poll again; failed returns the reason. Config: config.json media.video (read fresh on every call).",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "task_id": {
+          "type": "string",
+          "description": "video_submit 返回的任务 id（必填）"
+        }
+      },
+      "required": ["task_id"]
+    },
+    "exec": {
+      "cmd": ["python", "tools/video_poll.py"],
+      "timeout_secs": 300
+    }
+  },
+  {
+    "name": "media_gen",
+    "description": "Media site helper. op=presets lists the built-in image/video site presets (id, name, key_url where to apply for a key, base_url/submit_url/query_url, model names, which ones are free) so you can tell the user which site to pick and fill the fields for them. op=probe sends one minimal request to the currently configured endpoint and translates the status code into a plain-language verdict (key invalid / endpoint wrong / quota out / model name rejected / usable), writing no artifact files. Use probe when image_gen or video_submit fails and the user asks why, before guessing at config.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "type": "string",
+          "enum": ["presets", "probe"],
+          "description": "presets=列站点预设；probe=向当前配置发一次最小请求判通断"
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["image", "video"],
+          "description": "image（生图）或 video（生视频），缺省 image"
+        },
+        "site": {
+          "type": "string",
+          "description": "probe 时可选：按预设 id 补空字段（modelscope/zhipu/siliconflow/dashscope/local-gw/custom），不填则只用面板已填配置"
+        }
+      },
+      "required": ["op"]
+    },
+    "exec": {
+      "cmd": ["python", "tools/media_gen.py"],
+      "timeout_secs": 90
+    }
+  }
+]
