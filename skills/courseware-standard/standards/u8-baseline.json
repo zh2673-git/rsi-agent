@@ -1,0 +1,58 @@
+{
+  "_comment": "U8 第二课时课件（复制版，38 页）实测抽出的制作标准。每个数值都能追到 probe 脚本的输出；改这里等于改标准。验收纪律：本文件必须能让标杆自己跑通——标杆上残留的 ERROR 必须与 known_defects 逐条对得上，多一条即说明检查器有误判。",
+  "_source": {
+    "deck": "outputs/U8 第二课时课件 复制版.pptx",
+    "slides": 38,
+    "shapes_top_level": 522,
+    "text_chars_total": 7758,
+    "effects": 144,
+    "videos": 9,
+    "audios": 21,
+    "tags": 35,
+    "tag_pages": 34,
+    "measured_by": "scripts/check_deck.py + .scratch/probe_deck.py / probe_grid.py / probe_presets.py / probe_tags.py"
+  },
+
+  "slide_emu": [12192000, 6858000],
+
+  "tag_anchor": {
+    "_why": "标杆 35 个 homePlate 的左上角 x∈{0.55×27, 0.0×4, 0.35×2, 0.09, -0.04}、y∈{0.04×29, 0.0×4, -0.07, -0.21}、h∈{0.79×32, 1.0, 0.64, 0.56}；而宽 w 从 3.14 到 5.54 全不一样，是随文字伸缩的。所以只卡锚点，不卡宽度——卡宽度会把每个标签都判成错的。",
+    "x_max": 0.90,
+    "y_max": 0.26,
+    "h_range": [0.55, 1.10]
+  },
+  "tag_coverage_min": 0.80,
+  "_note_tag_coverage": "分母是**内容页**（去掉首页/末页），不是全篇。标杆 38 页里 34 页有标签：缺的是 p1 封面、p11 整屏媒体、p37 结语、p38 封底——按内容页 36 页算覆盖率 94%。若拿全篇当分母，8 页课件的封面+封底就占掉 25%，数学上不可能达标。80% 的下界既容得下整屏媒体页这类豁免，又能抓到「一整套新课件忘了放标签」。",
+
+  "allowed_filters": ["wipe(left)", "wipe(down)", "wipe(up)", "fade"],
+  "entry_dur_ms": [400, 1200],
+
+  "effect_coverage_min": 0.60,
+  "_note_effect_coverage": "分母同为内容页。标杆 36 个内容页里 27 页带动效（75%），有 8 页（p6/p7/p8/p10/p21/p31/p32/p36）是 0 动效。所以「每页至少一条动效」是伪标准，会误伤这 8 页；真标准是覆盖率量级。60% 的下界挡得住「整本没做动效」，又不强迫给纯图片页硬加特效。",
+
+  "allowed_sizes": [16, 20, 24, 28, 32, 36, 40, 48, 80],
+  "min_body_size": 16,
+  "max_text_chars_per_slide": 900,
+  "_note_max_text_chars": "标杆单页最多 876 字（p9 抢答页），900 是抗溢出上界。注意统计口径必须是「顶层形状文字之和」：若把组合内部再展开一遍，组合自身已聚合过子孙的 a:t，p16 会从 607 字虚增到 1023 字，全是假警报。",
+
+  "_note_offcanvas": "标杆有 45 处图形越界（满屏出血背景、伸到画布外的装饰、鞭炮插图等），是正常设计手法而非缺陷。而组合 grpSp 的 off/ext 是带子坐标系(chOff/chExt)的外框，外框越界 ≠ 可见内容被切。从 XML 无法可靠区分「故意出血」与「事故切字」，试图把它判成 ERROR 只会逼人加豁免，最后连真事故也一并豁免掉——所以整条规则降为 WARN，不参与 verdict，本文件也不再提供任何开关。",
+  "max_offcanvas_in": 0.30,
+
+  "require_media_call": true,
+  "min_body_size_note": "标杆字号阶梯从 16pt 起，最小 16；<16 在后排投影看不清",
+
+  "tag_vocab": [
+    "Watch and sing", "Listen and guess", "Think and review", "Let’s play",
+    "Watch and circle", "Think and discuss", "Listen and fill", "Look and learn",
+    "Read and complete", "Watch and learn", "Read and answer", "Read and choose",
+    "Read and fill", "Read and learn", "Think and make", "Think and summarize",
+    "Listen and imitate", "Compare and say"
+  ],
+  "_note_tag_vocab": "实测标杆 35 个标签、17 种非空语汇；前 16 种来自最初的清单，第 17 种「Listen and imitate」出现在 p29（跟读页）。第 18 种「Compare and say」不在标杆课件里，但确实出自《U8 第二课时设计.docx》能力目标 2「能小组合作完成 Compare and say 活动」——教参指定动作，故收录。语汇表的标准是「教学动作名」，来源是设计文档 + 课件标签的并集，不是只抄课件。",
+
+  "known_defects": [
+    {"slide": 11, "rule": "placeholder-left", "msg": "标杆 p11 留着「此处后期」占位文字——标杆的真实缺陷，新课件不得复制"},
+    {"slide": 37, "rule": "tag-missing", "msg": "标杆 p37（结语页，114 字）没放章节标签——标杆的真实缺陷，新课件应补上"},
+    {"slide": "deck", "rule": "effect-coverage", "msg": "标杆 35 个内容页有 8 页 0 动效（覆盖率 74%）——这是标杆本身的水平，新课件应做到 ≥60% 但不该复制这个缺口"}
+  ]
+}

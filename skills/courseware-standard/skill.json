@@ -1,0 +1,59 @@
+{
+  "name": "courseware-standard",
+  "version": "0.1.0",
+  "status": "candidate",
+  "description": "按 U8 标杆水准新做一份英语课件（不是复制现成 pptx）：8 种固定页型 + 手写 OOXML 动效引擎 + 音视频通道 + 9 条机检门，用 python-pptx 生成、秒级完成、可挂看板 cmd check。",
+  "triggers": [
+    "按同样标准做一个新课时的课件",
+    "新主题/新课时做成这个水准的课件",
+    "做一份带动效、视频、配乐的英语课件",
+    "课件放映像静态 PDF / 媒体点不出来 / 标签位置不统一"
+  ],
+  "inputs": [
+    "教学设计 docx 或课文 pdf（内容来源）",
+    "deck.spec.json（按 8 种页型填内容）",
+    "可选：由 media-gen 产出的配图/视频/配乐文件"
+  ],
+  "outputs": [
+    "outputs/<课时名> 课件.pptx",
+    "check_report.json（机检明细，含 known/未归因 ERROR）",
+    "交付核对清单 md"
+  ],
+  "acceptance": [
+    {
+      "id": "a1",
+      "criterion": "check_deck.py 对新课件 exit 0（未归因 ERROR=0；WARN 允许）",
+      "check": "assert"
+    },
+    {
+      "id": "a2",
+      "criterion": "同一套标准在同一份标杆上 exit 0，且残留 ERROR 与 standards 的 known_defects 逐条对应，多一条即检查器误判",
+      "check": "assert"
+    },
+    {
+      "id": "a3",
+      "criterion": "tests/mutate_test.py 8/8 命中：故意破坏一份副本时对应规则必须 FAIL，证明检查器不空转",
+      "check": "assert"
+    },
+    {
+      "id": "a4",
+      "criterion": "在 PowerPoint 里能正常放映：动效逐条点出、音视频可播放、无「需要修复」提示",
+      "check": "human"
+    }
+  ],
+  "requires": ["python-pptx>=1.0.2"],
+  "handoff": [
+    "board:cmd-check",
+    "media-gen:素材",
+    "pptx-replicate:保真搬运（不同任务）"
+  ],
+  "verification": "partial",
+  "source_level": "record",
+  "created_at": "2026-12-04",
+  "parent": null,
+  "legacy": false,
+  "source": {
+    "path": "真实任务 T-20261204-09；标杆 = outputs/U8 第二课时课件 复制版.pptx（38 页 / 144 动效 / 9 视频 / 21 音频 / 7758 字）",
+    "imported_at": "2026-12-04"
+  }
+}

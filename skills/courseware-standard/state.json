@@ -1,0 +1,39 @@
+{
+  "skill": "courseware-standard",
+  "status": "candidate",
+  "updated_at": "2026-12-04T00:00:00+08:00",
+  "versions": [
+    {
+      "version": "0.1.0",
+      "score": null,
+      "signals": ["E3"],
+      "at": "2026-12-04T00:00:00+08:00",
+      "note": "来自一次真实交付拆解。标杆自检 PASS（残留 1 条已归因于标杆自带缺陷），自产 8 页 demo PASS，变异测试 8/8 命中。仅 1 例真实课件，故 verification=partial，未晋升 active。"
+    }
+  ],
+  "evidence": {
+    "bench_selfcheck": {
+      "deck": "outputs/U8 第二课时课件 复制版.pptx",
+      "verdict": "PASS",
+      "unexplained_errors": 0,
+      "attributable": 1,
+      "scanned": "slides=38 shapes=522 effects=144 videos=9 audios=21 tags=35 chars=7758"
+    },
+    "selfmade_demo": {
+      "deck": ".scratch/demo.pptx",
+      "verdict": "PASS",
+      "unexplained_errors": 0,
+      "scanned": "slides=8 shapes=44 effects=24 videos=2 audios=1"
+    },
+    "mutation": {
+      "hit": "8/8",
+      "rules": ["media-no-call", "tag-coverage", "effect-filter", "font-too-small",
+                "text-overflow", "slide-size", "dangling-rel", "placeholder-left"]
+    }
+  },
+  "known_limits": [
+    "off-canvas 从 XML 无法区分「故意出血」与「事故切字」，只作 WARN，须人工看",
+    "Python 端无法验证「动效在 PowerPoint 里真的按顺序播」——需人工放映；a4 因此是 human",
+    "只听得出 filter/时长/触发方式一致，听不出动画曲线与缓动是否与标杆观感相同"
+  ]
+}
