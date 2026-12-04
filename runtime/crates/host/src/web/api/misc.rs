@@ -310,7 +310,7 @@ pub(crate) async fn upstream_start(stream: &mut TcpStream) -> anyhow::Result<()>
         return json_resp(
             stream,
             400,
-            json!({"ok": false, "error": {"code": "K400", "message": "当前 llm.base_url 不是本机回环地址，无法一键启动本地网关（请先在站点预设选择 magpie 并保存）"}}),
+            json!({"ok": false, "error": {"code": "K400", "message": "当前【已保存】的 llm.base_url 不是本机回环地址，无法一键启动本地网关。若面板上已经选好 magpie 预设，请先点一次【保存】再试（面板里未保存的修改不会生效）。"}}),
         )
         .await;
     };

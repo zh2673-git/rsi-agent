@@ -151,7 +151,15 @@ set "NEED_MAGPIE="
 if exist "%CONFIG_FILE%" (
   findstr /c:"127.0.0.1:3425" "%CONFIG_FILE%" >nul 2>nul
   if not errorlevel 1 set "NEED_MAGPIE=1"
+) else (
+  rem -- no config.json yet (fresh install / user deleted it): the packaged gateway is the
+  rem -- only sane default, and setup.exe seeds exactly this. Without this branch NEED_MAGPIE
+  rem -- stays empty and a clean machine never starts the gateway at all.
+  set "NEED_MAGPIE=1"
 )
+rem -- packaged CLI present? then the gateway is useful even if config.json was hand-edited
+rem -- away: the right question is "is the port listening", not "is the string in config".
+if not defined NEED_MAGPIE if exist "%REPO%\bin\magpie.exe" set "NEED_MAGPIE=1"
 if defined NEED_MAGPIE (
   python "%REPO%\scripts\magpie_check.py" --gateway-only --quiet
   if errorlevel 1 (

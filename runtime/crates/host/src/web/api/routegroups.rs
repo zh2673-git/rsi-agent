@@ -375,6 +375,17 @@ pub(crate) struct CliRun {
 
 /// 定位 Magpie CLI：MAGPIE_EXE env → %USERPROFILE%\.local\bin\magpie.exe → PATH（where/which）。
 pub(crate) fn find_magpie_exe() -> Option<PathBuf> {
+    // 包内副本优先：setup.exe 把 CLI 装到 <INSTDIR>\bin\magpie.exe，而宿主在
+    // <INSTDIR>\runtime\target\release\ 下。只查 env/PATH 的话，装完的机器
+    // 明明带着 CLI 却报「未找到」。查找顺序与 api/misc.rs 的同名函数保持一致。
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(p) = exe.ancestors().skip(1).find_map(|d| {
+            let p = d.join("bin").join("magpie.exe");
+            p.is_file().then_some(p)
+        }) {
+            return Some(p);
+        }
+    }
     if let Ok(p) = std::env::var("MAGPIE_EXE") {
         let p = PathBuf::from(p);
         if p.is_file() {

@@ -829,6 +829,15 @@ $("upstream-start").onclick = async () => {
   const btn = $("upstream-start");
   btn.disabled = true; btn.textContent = "启动中…";
   try {
+    // 后端 upstream_hostport() 读的是【已保存】的 config.json：用户刚在下拉里选了网关
+    // 预设却没点「保存」时，直接 POST 只会得到 400 K400，而面板上显示的是别的站点
+    // 地址，报错指不到真原因。这里先按当前字段落一次盘（幂等），再启动。
+    const msel = $("llm-model");
+    const model = msel.value === "__custom__" ? $("llm-model-custom").value.trim() : msel.value.trim();
+    const body = { llm: { provider: $("llm-provider").value, model, base_url: $("llm-base").value.trim() } };
+    const key = $("llm-key").value.trim();
+    if (key) body.llm.api_key = key;
+    try { await api("PUT", "/api/config", body); } catch (e) { /* 落盘失败就让 start 报自己的错 */ }
     const v = await api("POST", "/api/upstream/start");
     if (!v.up) flash("llm-flash", false, "magpie serve 已拉起但未在 10s 内就绪（详情见 config 同目录 .magpie-serve.log）");
     else flash("llm-flash", true, "本地网关已就绪");

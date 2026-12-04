@@ -101,7 +101,7 @@ rsi-agent 可**源码运行**（需 Rust 工具链），也可**下载安装包�
 
 ### 方式 0. 一键安装包（免 Python / Node / Rust）
 
-从 Releases 下载 `rsi-agent-<版本>-setup.exe`（约 42MB），双击安装。**用户机器上不需要任何运行时**：
+从 Releases 下载 `rsi-agent-<版本>-setup.exe`（约 65MB），双击安装。**用户机器上不需要任何运行时**：
 
 - 安装位置 `%LOCALAPPDATA%\Programs\rsi-agent`，per-user，不弹 UAC、不写系统 PATH、不写系统注册表（只有 HKCU 的卸载项与安装目录）。
 - 包内自带便携 CPython 3.11（含 grpcio/protobuf/httpx）与 Node 22（单 exe），`run.cmd` 只把它们前置到**本进程** PATH，用完即弃。
@@ -134,7 +134,7 @@ zip 用户自带更新：Web UI 顶部出现「新版本 vX 可用」横幅时�
 |---|---|---|---|
 | `rsi-agent-<ver>-win.zip` | ~8MB | 每次发版都有 | `update_check.py download`（运行中，除 exe 外直接覆盖） |
 | `runtime-env.zip` + `runtime-env.json` | ~53MB | **只有**运行时指纹（`files.sha256`）变了才发 | `run.cmd` 下次启动时，用 `scripts/apply-env-update.ps1` 解包 |
-| `rsi-agent-<ver>-setup.exe` | ~42MB | 给新用户装 | 用户双击 |
+| `rsi-agent-<ver>-setup.exe` | ~65MB | 给新用户装 | 用户双击 |
 
 运行时包必须在「没有任何 python/node 在跑」的时刻解包，因为替换 `python.exe` / `node.exe` 时它们不能是运行中的镜像——所以更新流程是：host 发现运行时指纹变了 → 只把 zip 落到 `.rsi/update-staging/` → 用户下次双击启动时 `run.cmd` 先解包、再前置 PATH、再启动 host。app 更新不重下运行时。
 

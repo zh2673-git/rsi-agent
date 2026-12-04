@@ -266,6 +266,29 @@ def _nsi(ver: str, out_exe: Path, entries: list[tuple[Path, str]], est_kb: int,
         "!insertmacro MUI_LANGUAGE \"SimpChinese\"",
         "!insertmacro MUI_LANGUAGE \"English\"",
         "",
+        'Function SeedConfig',
+        '  ; first install only: config.json belongs to the user, never overwrite it',
+        '  IfFileExists "$INSTDIR\\config.json" seed_keep 0',
+        '  CopyFiles /SILENT "$INSTDIR\\config.default.json" "$INSTDIR\\config.json"',
+        '  seed_keep:',
+        'FunctionEnd',
+        '',
+        'Function SetGatewayEnv',
+        '  ; point MAGPIE_EXE at the packaged CLI, but never clobber a value the user set',
+        '  ReadRegStr $0 HKCU "Environment" "MAGPIE_EXE"',
+        '  StrCmp $0 "" 0 genv_have',
+        '  IfFileExists "$INSTDIR\\bin\\magpie.exe" 0 genv_have',
+        '  WriteRegStr HKCU "Environment" "MAGPIE_EXE" "$INSTDIR\\bin\\magpie.exe"',
+        '  genv_have:',
+        'FunctionEnd',
+        '',
+        'Function un.CleanGatewayEnv',
+        '  ReadRegStr $0 HKCU "Environment" "MAGPIE_EXE"',
+        '  StrCmp $0 "$INSTDIR\\bin\\magpie.exe" 0 cgenv_done',
+        '  DeleteRegValue HKCU "Environment" "MAGPIE_EXE"',
+        '  cgenv_done:',
+        'FunctionEnd',
+        '',
         "Function LaunchApp",
         "  ; must exec the SAME target as the shortcuts: a function overrides MUI_FINISHPAGE_RUN,",
         "  ; so hard-coding run.cmd here silently reopens the console even when the shell is bundled",
@@ -285,6 +308,8 @@ def _nsi(ver: str, out_exe: Path, entries: list[tuple[Path, str]], est_kb: int,
             lines.append(f"  File {_q(src)}")
     lines += [
         "",
+        "  Call SeedConfig",
+        "  Call SetGatewayEnv",
         "  CreateDirectory \"$SMPROGRAMS\\rsi-agent\"",
         "  ; CreateShortCut args: link, target, params, icon, icon_index, start_options,",
         "  ; keyboard_shortcut, description (SW_SHOWNORMAL belongs in start_options)",
@@ -309,6 +334,7 @@ def _nsi(ver: str, out_exe: Path, entries: list[tuple[Path, str]], est_kb: int,
         "",
         "Section \"Uninstall\"",
         "  Call un.GuardRunning",
+        "  Call un.CleanGatewayEnv",
         "  Delete \"$DESKTOP\\rsi-agent.lnk\"",
         "  Delete \"$SMPROGRAMS\\rsi-agent\\rsi-agent.lnk\"",
         "  RMDir \"$SMPROGRAMS\\rsi-agent\"",
@@ -322,6 +348,7 @@ def _nsi(ver: str, out_exe: Path, entries: list[tuple[Path, str]], est_kb: int,
         "  Delete \"$INSTDIR\\release.cmd\"",
         "  Delete \"$INSTDIR\\README.md\"",
         "  Delete \"$INSTDIR\\config.example.json\"",
+        "  Delete \"$INSTDIR\\config.default.json\"",
         "  Delete \"$INSTDIR\\manifest.json\"",
         "  Delete \"$INSTDIR\\uninstall.exe\"",
         "  ; gateway cli lives in bin/ (setup-only, never in the app update zip)",
@@ -334,6 +361,32 @@ def _nsi(ver: str, out_exe: Path, entries: list[tuple[Path, str]], est_kb: int,
         "",
     ]
     return "\r\n".join(lines).replace("__GUARD__", _guard_func(lock_ps1))
+
+
+def _seed_config_entry(ver: str) -> tuple[Path, str]:
+    """What a FRESH install starts from.
+
+    The installer used to ship no config.json at all, so a clean machine fell through to
+    the built-in defaults (provider=mock, base_url=https://api.openai.com/v1). Those make
+    the settings panel hide the whole local-gateway row (app-settings.js shows it only for
+    a loopback base_url) and make run.cmd skip the gateway -- the packaged CLI was sitting
+    right there and nothing ever started it.
+
+    Derived from config.example.json so the schema can never drift; only llm is replaced.
+    Installed as config.default.json; SeedConfig copies it to config.json on FIRST install
+    only, and never overwrites an existing one.
+    """
+    src = json.loads((REPO / "config.example.json").read_text(encoding="utf-8"))
+    llm = src.setdefault("llm", {})
+    llm["provider"] = "openai"
+    llm["base_url"] = "http://127.0.0.1:3425/v1"
+    llm["api_key"] = "magpie"  # 本地网关不校验令牌，非空即可
+    llm["model"] = "auto/deepseek-v4.1-flash"
+    d = WORK / f"seed-{ver}"
+    d.mkdir(parents=True, exist_ok=True)
+    out = d / "config.default.json"
+    out.write_text(json.dumps(src, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return out, "config.default.json"
 
 
 def _manifest_entries(ver: str, n_files: int) -> list[tuple[Path, str]]:
@@ -370,6 +423,9 @@ def build(out_dir: Path, ver: str, bin_dir: Path | None, with_env: bool = True) 
     if with_env:
         entries += bundle.env_entries()
     entries += _manifest_entries(ver, len(entries) + 2)
+    if with_env:
+        # setup.exe only: the in-app updater must never touch the user's config.json
+        entries.append(_seed_config_entry(ver))
     if with_env:
         # local gateway CLI: setup.exe only (64 MB -- an in-app app update must not re-pull it).
         # First %USERPROFILE%\.local\bin copy, then PATH; found by neither -> package without it.
