@@ -150,7 +150,19 @@ fn splash_url() -> tauri::Url {
     html.push_str("<!doctype html><meta charset=utf-8><style>");
     html.push_str(SHELL_CSS);
     html.push_str("</style><canvas id=f></canvas>");
-    html.push_str("<div class=wrap splash><div class=msg>正在建立本地链路</div>");
+    /* 2026-12-07：启动页与 Web 端 #boot 统一成**同一张脸**。
+       改前这里是「一行灰字：正在建立本地链路 + 发丝进度」，刻意不放 mark
+       （注释说「mark 留给 Web 端 #boot，否则同一个 R 在 1 秒内出现两次」）。
+       代价是用户点开 exe 先看到一套没有品牌面的画面，1 秒后又被 Web 端的
+       mark 版开场重放一遍 —— 两套开场。反馈原话：「开场的建立本地连接那个
+       可以去掉，统一都做成 rsi-agent 正在加载、也就是第二个那个画面」。
+       所以现在：壳里直接给 mark + rsi-agent + 进度条（与 #boot 逐像素同源：
+       同一段 SVG 路径、同一组字号/字距/圆角/阴影），并且导航时带 noboot=1
+       让 Web 端不再重放。全程只有一套开场。 */
+    html.push_str("<div class=wrap splash><div class=mark>");
+    html.push_str(MARK_SVG);
+    html.push_str("</div>");
+    html.push_str(WORDMARK);
     html.push_str("<div class=bar><b></b></div></div><script>");
     html.push_str(SHELL_JS);
     html.push_str("</script>");
@@ -404,7 +416,10 @@ fn main() {
                 let h = handle.clone();
                 std::thread::spawn(move || {
                     let addr = host::addr();
-                    let target_url = match tauri::Url::parse(&format!("http://{addr}/")) {
+                    /* noboot=1：壳里的启动页已经放过 mark + 字母 + 进度条这一套，
+                       Web 端 #boot 再放一遍就是同一个 R 二次出现（app-boot.js
+                       读到这个参数会直接摘掉遮罩）。带参数不影响其它任何路由。 */
+                    let target_url = match tauri::Url::parse(&format!("http://{addr}/?noboot=1")) {
                         Ok(u) => u,
                         Err(e) => {
                             navigate(&h, error_url(&format!("地址非法: {e}")));
@@ -427,7 +442,10 @@ fn main() {
                             // 没有这道下限会瞬间跳过 splash（用户反馈「直接进界面」）。
                             // H5：2s → 900ms —— Web 端 #boot 的开场（mark + 全屏星点向中心
                             // 聚拢）现在会真的播，壳里那段越短，越像「一次开场」。
-                            if let Some(rest) = std::time::Duration::from_millis(900)
+                            /* 1150ms：与 Web 端 #boot 的 MIN 同一个数，保证
+                               mark 缩放（.62s，.08s 起）+ 九个字母上浮（最后一个
+                               落在 ~1.02s）都演完再切走。少于这个数是「闪一下」。 */
+                            if let Some(rest) = std::time::Duration::from_millis(1150)
                                 .checked_sub(splash_at.elapsed())
                             {
                                 std::thread::sleep(rest);
