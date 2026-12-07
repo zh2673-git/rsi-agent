@@ -447,8 +447,10 @@
   .ev.assistant .stats { margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--border-soft);
     color: var(--faint); font-size: 12px; display: flex; gap: 14px; flex-wrap: wrap; }
   .ev.assistant .stats[hidden] { display: none; }
-  .ev.assistant.streaming .md::after { content: "\2588"; color: var(--point); animation: blink 1s step-end infinite; }
-  @keyframes blink { 50% { opacity: 0; } }
+  /* 2026-12-07：流式光标（字幕那枚闪烁方块）已按反馈删除。
+     它是一条 1s step-end infinite —— 常驻页面时每 1s 唤一次合成，是「还在写」
+     这套语义里唯一靠得住的信号，但用户明确要求去掉；「还在写」改由
+     .tabs / 车道那条 lanePulse 与工具卡片的 pulse 承担。 */
 
   /* ── 工具卡片 ── */
   details.tool { background: var(--card); border: 1px solid var(--border-soft); border-radius: var(--radius); overflow: hidden; }
@@ -469,6 +471,12 @@
   details.tool .body .sec { margin-top: 10px; }
   details.tool .body .sec .lbl { color: var(--faint); font-size: 11px; letter-spacing: .5px; margin-bottom: 6px; }
   @keyframes pulse { 0% { transform: scale(.8); opacity: .7; } 100% { transform: scale(1.6); opacity: 0; } }
+  /* 收起状态的工具卡：内容全部跳过渲染。历史回放的会话里卡片上万张、内部 <pre>
+     合计 7MB 文本，一次全页样式重算要 180ms（实测）——这一步把「看不见的卡」
+     从渲染树里摘出去，实测 rAF 26→39fps。contain-intrinsic-size 用 auto 关键字：
+     浏览器记住上次渲染出的真实高度，滚动条长度与展开动画都不变；展开（[open]）
+     的卡片一律照常渲染，所以点开看到的和以前完全一样。 */
+  details.tool:not([open]) { content-visibility: auto; contain-intrinsic-size: auto 34px; }
 
   /* ── 代码块 + markdown ── */
   pre.code { background: var(--code-bg); border: 1px solid var(--border-soft); border-radius: 10px; margin: 10px 0; overflow: hidden; color: var(--code-fg); }
@@ -1124,9 +1132,11 @@ details.tool[open] summary .chev,
 .toolitem.open .chev,
 .mpick-group:not(.shut) .chev { transform: rotate(90deg); }
 
-/* ── 8. 动效：只保留有信息量的三处，其余一律 120ms 淡入 ────────────────────
-   三处 infinite 都有语义（流式光标 = 还在写；工具脉冲 = 还在跑；车道脉动 =
-   那边还有活在干），不是装饰，保留。其余过渡收敛到 120ms、只动颜色与透明度。 */
+/* ── 8. 动效：只保留有信息量的两处，其余一律 120ms 淡入 ────────────────────
+   两处 infinite 有语义（工具脉冲 = 还在跑；车道脉动 = 那边还有活在干），
+   不是装饰，保留。第三处「流式光标 blink」已于 2026-12-07 删除（常驻页面时每 1s
+   唤一次合成，且用户明确要求去掉字幕动效）。水印三条由 data-wm-z 在空闲时 pause。
+   其余过渡收敛到 120ms、只动颜色与透明度。 */
 .btn, .treebtn, .fcchip, .trow, .irow, .sess, .toolitem, .skillitem,
 .chip, .lane, .bw-tabs button, #drawer .tabs button, .mpick-item, .ov-row {
   transition: background-color .12s ease, border-color .12s ease, color .12s ease;
@@ -1740,8 +1750,13 @@ footer {
 .ev.assistant .card,
 .ev.subagent .card {
   background: rgba(255, 255, 255, .80);
-  -webkit-backdrop-filter: blur(18px) saturate(1.12);
-  backdrop-filter: blur(18px) saturate(1.12);
+  /* 2026-12-07：卡片不再做 backdrop-filter。实测（活跃输入同口径）：
+     只摘卡片这层玻璃 → 1.024 核 降到 0.235 核，task 65.8% 降到 11.1%；
+     而只摘 sidebar/header/footer 的玻璃无任何变化（1.020 核）。
+     即：开销全部来自「消息卡数量 × 每帧重新模糊」。
+     观感无损：卡片背后是平滑径向渐变，模糊平滑渐变≈自身；
+     水印大字 alpha 仅 .045，叠在 .52 白卡后本就不可辨。
+     background 的半透明保留，层次不变，只是不再磨砂。 */
   border: 0;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, .9),
               0 1px 2px rgba(24, 23, 19, .03),
@@ -1896,8 +1911,7 @@ footer {
 .ev.assistant .card,
 .ev.subagent .card {
   background: rgba(255, 255, 255, .52);
-  -webkit-backdrop-filter: blur(12px) saturate(1.15);
-  backdrop-filter: blur(12px) saturate(1.15);
+  /* 同上：卡片不做 backdrop-filter（见 C4 段的实测记录）。 */
   border: 0;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, .98),
               0 0 0 1px rgba(255, 255, 255, .55),
@@ -1968,11 +1982,12 @@ body {
         跨度从 5.3 个 L* 收到 2.5 —— 起伏交给画布去动，底色不必自己扛对比。
      2. 底色搬到 html、body 交还给画布。绘制顺序是「根背景 → 负 z-index →
         块级元素背景」，所以 body 只要留着不透明背景，z-index:-1 的画布就
-        永远压在纸下面看不见。见 vendor/flow-field.js。
+        永远压在纸下面看不见。**该画布已于 2026-12-07 移除**，html 底色现在自己就是最底层。
 
-   #flowfield 的低分辨率放大是刻意的：内部只画到 1/4 尺寸，再靠 CSS 的
-   blur(40px) 糊成「光」而不是「一个模糊的圆」。全尺寸逐帧画径向渐变在
-   1440×900@2x 下是 2.6Mpx/帧，1/4 尺寸只有 162kpx，差 16 倍。 */
+   （原 #flowfield 的 1/4 渲染 + blur(40px) 放大方案已随画布一起移除。
+   保留此段只是记账：当时以为「1/4 尺寸省 16 倍」就够了，实测证明真正的开销
+   不在像素数，而在每帧一次全屏 blur 合成 —— 1/4 尺寸的 canvas 被 blur 放大时
+   仍按视口大小做合成，省的只是一半。继续降只能停画，不能降分辨率。） */
 /* E1. 暖度回补（#fbfaf7 → #fbf9f3）
    提亮到 L*98.3 之后 chk_color 的 A3 掉了：整页 R−B 只剩 4，判据要 5..14。
    这不是「仪器挑刺」—— R−B 4 的底在屏幕上是冷白，和 C 轮定下的奶油白不是一件事；
@@ -1994,38 +2009,21 @@ body {
   background-image: none;
 }
 
-/* 全屏流动光场。pointer-events: none 是硬要求 —— 它盖满整页，能点就是整页失灵。
-   inset 取负值：blur(40px) 会把边缘自身的 alpha 一起糊掉，正巧 inset:0 时四边
-   会出现一圈「变亮的框」，退到视口外就看不出接缝。 */
-#flowfield {
-  position: fixed;
-  /* ⚠ canvas 是 replaced element：`inset: -60px` 只挪位置、不撑尺寸，没有
-     width/height 时它退回 300×150 的固有尺寸 —— 1/4 渲染之后只剩 75×38，
-     整页光场糊成一块纯色（实测抓到的就是这个）。必须显式给尺寸。 */
-  top: -60px;
-  left: -60px;
-  width: calc(100% + 120px);
-  height: calc(100% + 120px);
-  z-index: -1;
-  pointer-events: none;
-  opacity: .9;
-  /* 40px 模糊把 1/4 尺寸的插值痕迹抹平。不写也会被浏览器线性放大，但那留下的
-     是「四分之一分辨率的台阶」，不是光。saturate 略提一点：玻璃后面的光从来不是
-     灰的，但也别过 —— 1.06 只是把白光的冷暖和回来。 */
-  filter: blur(40px) saturate(1.06);
-}
-/* 动效偏好：canvas 由 JS 侧停掉（flow-field.js 用 matchMedia 读，命中就不启动），
-   这里只是兜底 —— 万一脚本先跑一步，也别让它在「减少动效」下动起来。 */
-@media (prefers-reduced-motion: reduce) {
-  #flowfield { display: none; }
-}
+/* 2026-12-07：全屏流动光场 #flowfield 整块移除。
+   实测（CDP Performance.getMetrics，dpr2 / 1280x800 / 20s 窗）：base task 70.9% →
+   摘掉光场 39.3%，独占 31pt 主线程且全落在绘制桶（script 恒 0.7%、layout 0%）。
+   它 12fps 逐帧重画 + blur(40px) 全屏合成，让宿主进程生命周期均值停在 0.58 核不归零，
+   薄本因此没有机会落回最低功耗态 —— 这是风扇噪音的地板。
+   背景现在由上面的 html 渐变（E1 块）独自承担，静态、可被合成器缓存，滚动不重画。
+   水印层 #wordmark 仍是 z-index:-1，画在 html 底色之上、一切内容之下。 */
 
 /* ══ G4. 背景水印：空白处的大字 + 散落小簇（参照 deepmind gemini 页）══════════
    用户：「背景空白处显示大的 rsi-agent 字样 + 若干小 rsi-agent 字母，鼠标靠近
    微微散开；大字母处有放大镜般效果，但不要喧宾夺主」。
 
-   分层：与 #flowfield 同为 z-index:-1 但 DOM 在后 → 画在光场之上、一切内容之下；
-   主区透明（D 轮把 .main 交给光场），所以空白区直接可见，侧栏/头部玻璃的
+   分层：z-index:-1 → 画在 html 底色之上、一切内容之下（原来的光场画布
+   已于 2026-12-07 移除，它现在是压在底色上，不再是压在光场上）；
+   主区透明（.main 的 background 是 transparent），所以空白区直接可见，侧栏/头部玻璃的
    backdrop-filter 会把它磨砂。本体是纯样式（字体/颜色/探照光），指针逻辑在
    vendor/app-wordmark.js —— 本文件挂掉也只是「不散开、没探照光」，不会白屏。
 
@@ -2657,9 +2655,13 @@ pre.code ::selection, .md .result-pre::selection, .tooldetail .tparams::selectio
   0%, 100% { transform: scale(1); }
   50%      { transform: scale(1.04); }
 }
+/* 发送键的「待发暖光」原来直接给 box-shadow 做关键帧 —— 那是 paint 型动画：
+   每帧都要重绘整块阴影，4.2s 一圈不停地跑。现在把阴影拆成两层：按钮本体留静态
+   中性阴影，暖光交给 ::after 的静态 box-shadow，动画只推它的 opacity。opacity
+   走合成器，主线程一帧都不用重画阴影，肉眼看到的仍是「一圈暖光慢慢亮起又退掉」。 */
 @keyframes ff-glow {
-  0%, 100% { box-shadow: 0 1px 2px rgba(58, 53, 45, .10); }
-  50%      { box-shadow: 0 2px 12px rgba(194, 106, 69, .24); }
+  0%, 100% { opacity: 0; }
+  50%      { opacity: .9; }
 }
 @keyframes ff-nudge {
   0%, 100% { transform: translateY(0); }
@@ -2673,28 +2675,34 @@ pre.code ::selection, .md .result-pre::selection, .tooldetail .tparams::selectio
   from { opacity: 0; transform: translateY(6px); }
   to   { opacity: 1; transform: translateY(0); }
 }
-@keyframes ff-pulse {
-  0%   { box-shadow: 0 0 0 0 rgba(96, 158, 112, .55); }
-  70%  { box-shadow: 0 0 0 5px rgba(96, 158, 112, 0); }
-  100% { box-shadow: 0 0 0 0 rgba(96, 158, 112, 0); }
-}
 /* F 更新提示的入场（toast 本体由 vendor/app-update.js 注入，只有这里是样式） */
 @keyframes ff-toast-in {
   from { opacity: 0; transform: translateY(10px) scale(.98); }
   to   { opacity: 1; transform: translateY(0) scale(1); }
 }
 
-.sidebar .brand .logo { animation: ff-breathe 6.5s ease-in-out infinite; }
-#send { animation: ff-glow 4.2s ease-in-out infinite; transition: transform .16s ease, box-shadow .16s ease; }
+/* 2026-12-07：品牌 logo 的 6.5s 呼吸从 infinite 改一次性。
+   它不携带状态（不像流式光标=还在写），纯装饰，却是一条永不停歇的
+   合成动画。入场保留，之后静置。 */
+.sidebar .brand .logo { animation: ff-breathe 6.5s ease-in-out 1; }
+#send { position: relative; box-shadow: 0 1px 2px rgba(58, 53, 45, .10);
+  transition: transform .16s ease, box-shadow .16s ease; }
+#send::after { content: ""; position: absolute; inset: 0; border-radius: inherit;
+  box-shadow: 0 2px 12px rgba(194, 106, 69, .24); opacity: 0;
+  pointer-events: none; animation: ff-glow 4.2s ease-in-out 1; }
 #send:hover { transform: translateY(-1px); }
-.tabs button.on .ico { animation: ff-nudge 3.4s ease-in-out infinite; }
-.newchat .ico { animation: ff-twinkle 5.2s ease-in-out infinite; }
+.tabs button.on .ico { animation: ff-nudge 3.4s ease-in-out 1; }
+.newchat .ico { animation: ff-twinkle 5.2s ease-in-out 1; }
 #feed .ev:last-child { animation: ff-in .42s cubic-bezier(.22, .61, .36, 1) both; }
-#conn { animation: ff-pulse 2.6s ease-out infinite; }
+/* #conn 的 ff-pulse（绿点呼吸环）已删除：`:1394` 的 @supports selector(:has(*))
+   在 Chrome 158 命中，header #conn 是 display:none，这条动画从头到尾没跑过一帧
+   （实测 getAnimations() 里没有 ff-pulse 条目，真正的连接指示是 header .status::before
+   的静态 box-shadow + background 过渡）。删掉它是零观感损失的死代码清理。 */
 
 @media (prefers-reduced-motion: reduce) {
   .sidebar .brand .logo, #send, .tabs button.on .ico, .newchat .ico,
   #feed .ev:last-child, #conn { animation: none !important; }
+  #send::after { animation: none !important; opacity: 0 !important; }
   #send:hover { transform: none; }
   .wm-main, .wm-tag { animation: none !important; }
   .ev.user .bubble:hover, .ev.assistant .card:hover { transform: none; box-shadow: none; }
@@ -2826,26 +2834,15 @@ pre.code ::selection, .md .result-pre::selection, .tooldetail .tparams::selectio
 }
 /* ── H3 end ── */
 
-/* ══ H2/H6. 开场铺满屏：#boot 里的星点 field ═════════════════════════════════
-   反馈：「启动界面有点单调，画面只局限在最中间的一部分」→ 把水印的语言借到开场：
-   淡彩星点从全屏四周向中心聚拢，在 mark 周围化开（vendor/app-boot-field.js）。
-   H6 反馈：「点开图标后就要一边加载一边铺开，动画可以反复发散，一直到真加载好」
-   → field 改成**按拍循环**：每 980ms 起一拍，两拍重叠，屏幕上永远是「还在铺」
-   的状态；app-boot.js 等到 readyState=complete 才调 finish() 停止起新拍，在飞的
-   几颗飞完就收干净。canvas 铺满 #boot 但不挡内容：.boot-in 抬到 z-index:1。
-   #boot 的底与桌面壳启动页是同一组纸白渐变，所以两层之间看不出「换了一块底」，
-   只有 field 的 .26s 淡入把粒子图案接上。 */
-#boot-field {
-  position: absolute; inset: 0; width: 100%; height: 100%;
-  pointer-events: none; z-index: 0;
-  animation: boot-field-in .26s ease both;
-}
-@keyframes boot-field-in {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
+/* ══ H2/H6 已于 2026-12-07 移除：开场的星点 field ═════════════════════════════
+   用户诉求：「风扇声音依旧很大。不行就把这个字幕动效去掉，开场的动效、开始的
+   建立本地连接的可以去掉，统一都做成 rsi-agent 正在加载的也就是第二个那个画面
+   就好了。」→ 开场只保留 mark + 字母 + 进度条这一套（#boot 本体，见 G1 块），
+   #boot-field 画布、它的按拍循环（vendor/app-boot-field.js，已删）与 .26s 淡入
+   一起移除。开场不再有逐帧绘制的 canvas，加载期也不再占一个常驻 rAF。
+   .boot-in 的 z-index 保留：以后若再往上叠层，它仍然要压在遮罩底之上。 */
 #boot .boot-in { position: relative; z-index: 1; }
-/* ── H2 end ── */
+/* ── H2/H6 removed ── */
 /* ── M v2 end ── */
 /* 登录式来源的命令行：预设里带 login 块时，「装一次 / 登录 / 自查」各占一行。
    为什么用 grid 而不是 flex 换行：命令是等宽长串，flex 会让「复制」按钮跟着命令长度
@@ -2865,13 +2862,26 @@ pre.code ::selection, .md .result-pre::selection, .tooldetail .tparams::selectio
 .media-cmd-copy { padding: 5px 10px; font-size: 12px; }
 
 
+/* ══ H7. 水印低频触发：停的那一段真的停 ══════════════════════════════════════
 
+   app-wordmark.js（H7）每演完一轮就把 #wordmark 标上 data-wm-z="1"，停
+   --wm-rest 那么久再演下一轮。标记在位期间，水印这三族「常驻动画」pause。
 
+   为什么是 pause 而不是 animation: none：
+   这三条都是从 0% 起跑的循环（大字上下 ±2.6vh、逐字母呼吸、小字母三段漂移），
+   摘掉再挂回去等于从 0% 重来 —— 一睁眼整块字就跳 50 多像素。pause 是冻在
+   当前那一帧、醒来从同一帧接着走，接缝看不见。
 
+   只覆盖这三族：F2 那几条（品牌呼吸 / #send 暖光）不在这里，它们各有各的开关。
+   （#flowfield 已于 2026-12-07 整块移除，不再需要 reduce 兜底。）
+   reduce 块里已经是 animation: none !important，仍然赢，所以这条不必再进媒体查询。
 
+   旋钮：--wm-rest = 停多久（缺省/写坏由 JS 兜成 45s）；演出长度 = --wm-cycle
+   （默认 15s）+ 900ms 落点余量，写在 app-wordmark.js 的 SLEEP_AT。 */
+:root { --wm-rest: 45s; }
 
-
-
-
-
-
+#wordmark[data-wm-z="1"] .wm-big,
+#wordmark[data-wm-z="1"] .wm-big > span > i,
+#wordmark[data-wm-z="1"] .wm-let > i {
+  animation-play-state: paused;
+}

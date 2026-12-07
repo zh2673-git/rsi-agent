@@ -542,6 +542,30 @@
   }
   var CYCLES = [null, null], cycRaf = 0, cycShift = 0, cycPause = 0, cycLastDraw = 0;
 
+  /* ── H7 低频触发 ─────────────────────────────────────────────────────────
+     这块原来是一条 24/7 常驻的 rAF：聚散一轮 15s 演完，之后每帧还在为一个
+     亚像素抖动跑 400~500 次 drawImage。改成「演一轮、停一段」：
+
+       awake  = 一个整周期 CYCLE + SLEEP_AT 的落点余量
+       asleep = IDLE_MS（CSS 的 --wm-rest，默认 45s）
+
+     停的那段：rAF 撤掉、三族常驻 CSS 动画 pause（style.css H7）、#wordmark
+     整块静止 —— 观感上是「一张静态水印」，不是消失；指针推开与光圈照旧能用，
+     因为它们走的是行内 transform，不在这三族动画里。
+
+     时钟用 cycClock（只累加 awake 的毫秒）而不是 rAF 的 ts：停了再开，相位
+     从原处接着走，不会跳一段。SLEEP_AT=900 是按默认 15s 周期挑的落点（见
+     cycTick 里的注释），改 --wm-cycle 要回来核一眼。 */
+  /* H8（2026-12-07）：把「用户手不在键鼠上」也当空闲。原来的睡眠只看
+     cycClock 到点 + safePhase()，指针一动立刻醒 —— 但现实是「一边读一边
+     微动鼠标」，于是整套聚散循环 24/7 都在跑。实测这台机器上它的成本
+     是「常驻 78% 单核 vs reduce 15%」那 60 个点里的一部分。
+     现在多一个条件：连续 WM_IDLE_MS 没有任何输入事件，再允许 goSleep()。 */
+  var IDLE_MS = 0, SLEEP_AT = 900;
+  var WM_IDLE_MS = 20000, wmIdleAt = 0, wmLastInput = 0;
+  var cycClock = 0, cycLastTs = 0, sleepAt = 0;
+  var asleep = false, sleepTimer = 0, pinned = 0;
+
   function readCycleMs() {
     var v = getComputedStyle(document.documentElement).getPropertyValue("--wm-cycle");
     var n = parseFloat(v);
@@ -995,6 +1019,7 @@
       return;
     }
     st.lastDraw = ts;
+    st.tlocal = t;                         /* H7：safePhase 读它判「光扫完没」，不重算 */
 
     /* G4g：这里原来是 migrate(st, t) —— 散着的那几秒把整块画布慢慢挪到下一处，
        也就是用户说的「小字母形成之后整体偏移」。换位置现在由 swap() 在进 rest 的
@@ -1120,11 +1145,25 @@
   }
 
   function cycTick(ts) {
+    cycRaf = 0;
+    if (asleep) return;
     cycRaf = requestAnimationFrame(cycTick);
+    if (cycLastTs) {
+      var d = ts - cycLastTs;
+      if (d < 0 || d > 500) d = 16;       /* 掉帧/挂起：别把墙钟的空档算进相位 */
+      cycClock += d;
+    }
+    cycLastTs = ts;
     if (document.hidden) return;
-    if (ts - cycLastDraw < 17) return;
-    cycLastDraw = ts;
-    for (var i = 0; i < CYCLES.length; i++) if (CYCLES[i]) stepSide(CYCLES[i], i, ts);
+    /* 到点收工。sleepAt 只保证「至少演完一整轮」，真睡下去还要等 safePhase()：
+       两侧都得是静物（散着 / 完整成形且光已扫过），否则冻出来的是半成品字形，
+       或者一道白光定格在字面上。默认 15s 周期下这个窗口是 t∈[350,1700)，
+       约 1.35s 宽 —— 17ms 的节流 tick 命中它没问题。 */
+    var wmIdle = (Date.now() - wmLastInput) > WM_IDLE_MS;
+    if (pinned !== 1 && IDLE_MS > 0 && cycClock >= sleepAt && safePhase() && wmIdle) { goSleep(); return; }
+    if (cycClock - cycLastDraw < 17) return;
+    cycLastDraw = cycClock;
+    for (var i = 0; i < CYCLES.length; i++) if (CYCLES[i]) stepSide(CYCLES[i], i, cycClock);
   }
 
   function cycleAttach(big, idx, st) {
@@ -1134,18 +1173,79 @@
     rollOrder(st);
     rollScatter(st, idx);
     st.phase = "";
+    /* H7：睡眠预算在这里起算。每挂上一侧就重算一次落点 —— 此时 cycClock 还是 0，
+       两次算出来同值；不归零是关键，重排（resize）不能让相位从头再来。 */
+    IDLE_MS = readIdleMs();
+    sleepAt = cycClock - (cycClock % CYCLE) + CYCLE + SLEEP_AT;
     startCycles();
   }
 
   function startCycles() {
-    if (reduced || cycRaf) return;
+    if (reduced || cycRaf || asleep) return;
+    cycLastTs = 0;                         /* 别把停机那段当成「一帧的间隔」 */
     cycRaf = requestAnimationFrame(cycTick);
   }
 
-  /* 切到后台别烧 CPU：回来时把隐藏的那段时间从时钟里扣掉，免得相位凭空跳一段。 */
+  /* 这一帧冻下去，画面上是不是一张干净静物？
+     右枚相对左枚错开半个周期，所以「两侧都散着」永远不成立（数学上无交集）——
+     能同时干净的就只有「左枚散着 + 右枚成型完成」。这里只做排除法，不指定谁该
+     在哪个相位，--wm-cycle 改成多少都自己找得到窗口。 */
+  function safePhase() {
+    for (var i = 0; i < 2; i++) {
+      var st = CYCLES[i];
+      if (!st) continue;
+      if (st.big.style.display === "none") continue;   /* 窄屏没大字，不参与 */
+      if (st.phase === "rest") continue;
+      if (st.phase === "hold" && st.tlocal != null &&
+          st.tlocal > T_GLOSS_START + T_GLOSS_DUR) continue;
+      return false;
+    }
+    return true;
+  }
+
+  function readIdleMs() {
+    var v = getComputedStyle(document.documentElement).getPropertyValue("--wm-rest");
+    if (!v || v.replace(/\s/g, "") === "") return 45000;   /* 变量缺失：按默认 45s */
+    var n = parseFloat(v);
+    if (isNaN(n) || !isFinite(n)) return 45000;          /* 写坏（NaN/Infinity）：同上，不静默退回常驻 */
+    if (n === 0) return 0;                               /* 显式写 0 = 关掉低频触发，回到常驻（IDLE_MS>0 才睡） */
+    return v.indexOf("ms") > 0 ? n : n * 1000;
+  }
+
+  function wmZ(on) {
+    if (on) wm.setAttribute("data-wm-z", "1");
+    else wm.removeAttribute("data-wm-z");
+  }
+
+  function goSleep(noTimer) {
+    /* 不写 if (asleep) return —— 标记是幂等的事实声明，重复调用也得把它写回：
+       探针/外部若在睡的时候把属性摘掉，再一次 goSleep 必须能纠正回来。 */
+    asleep = true;
+    if (cycRaf) { cancelAnimationFrame(cycRaf); cycRaf = 0; }
+    wmZ(true);
+    if (sleepTimer) { clearTimeout(sleepTimer); sleepTimer = 0; }
+    if (!noTimer && IDLE_MS > 0) sleepTimer = setTimeout(wake, IDLE_MS);
+  }
+
+  function wake() {
+    sleepTimer = 0;
+    if (!asleep) return;
+    asleep = false;
+    wmZ(false);
+    /* 醒来先把下一次落点重算：不算的话 sleepAt 还停在刚才那一点，下一帧又被收走。 */
+    sleepAt = cycClock - (cycClock % CYCLE) + CYCLE + SLEEP_AT;
+    if (document.hidden) return;           /* 后台不跑，等 visibilitychange 再起 */
+    startCycles();
+  }
+
+  /* 切到后台：立刻睡（rAF 在后台本来就不发，但账要记对 —— cycClock 只认
+     awake 的毫秒）。切回来：本来就在睡就直接醒，不必再等满 IDLE_MS。 */
   document.addEventListener("visibilitychange", function () {
-    if (document.hidden) { cycPause = performance.now(); }
-    else if (cycPause) { cycShift += performance.now() - cycPause; cycPause = 0; }
+    if (document.hidden) { goSleep(); return; }
+    if (asleep) {
+      if (sleepTimer) { clearTimeout(sleepTimer); sleepTimer = 0; }
+      wake();
+    } else startCycles();
   });
 
   /* 探针入口：把一侧钉在某个局部时刻，截图才可能是确定性的（不是 UI 用途）。 */
@@ -1271,6 +1371,13 @@
 
   if (!reduced) {
     document.addEventListener("pointermove", onMove, { passive: true });
+    /* H8：任何输入都把「静止计时」推后，并向已睡的本体叫醒 */
+    ["pointermove", "pointerdown", "keydown", "wheel", "touchstart"].forEach(function (ev) {
+      window.addEventListener(ev, function () {
+        wmLastInput = Date.now();
+        if (asleep) wake();
+      }, { passive: true });
+    });
     window.addEventListener("resize", onResize);
     window.addEventListener("blur", resetAll);
     document.addEventListener("mouseleave", resetAll);
@@ -1296,6 +1403,34 @@
                           left: Math.round(r.left), right: Math.round(r.right),
                           top: Math.round(r.top) };
                }) };
+    }
+  };
+  /* H7 自检/探针入口：钉住醒或睡，做交错 A/B（UI 不用）。 */
+  window.__wmsleep = {
+    info: function () {
+      return { asleep: asleep, clock: Math.round(cycClock), sleepAt: Math.round(sleepAt),
+               idle: Math.round(IDLE_MS), pinned: pinned,
+               css: wm.getAttribute("data-wm-z") === "1",
+               raf: cycRaf ? 1 : 0 };
+    },
+    pin: function (v) {
+      pinned = v || 0;
+      if (pinned === 1) {
+        if (sleepTimer) { clearTimeout(sleepTimer); sleepTimer = 0; }
+        asleep = false; wmZ(false);
+        if (cycClock >= sleepAt) sleepAt = 1e15;   /* 钉醒：别被闸门收走 */
+        startCycles();
+      } else if (pinned === -1 || pinned === -2) {
+        goSleep(true);                             /* 钉睡：不设闹钟 */
+        /* -2 = 只停 JS，留着 CSS 三族跑：用来把「省在 JS 上」和「省在 CSS 上」
+           两笔账分开。不写这臂，两笔混在一起说不清是哪一笔。 */
+        if (pinned === -2) wm.removeAttribute("data-wm-z");
+      } else {
+        asleep = false; wmZ(false);
+        sleepAt = cycClock - (cycClock % CYCLE) + CYCLE + SLEEP_AT;
+        startCycles();
+      }
+      return this.info();
     }
   };
 })();

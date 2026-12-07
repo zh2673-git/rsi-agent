@@ -22,11 +22,13 @@
 
   /* H6：MIN 只保证 mark / 字母 / 进度条这一套 CSS 时序演完（最晚 1.02s），
      它不再是「放多久」的决定者 —— 决定权交给 readyState。
-     MAX 从 3s 放到 6s：field 现在是一直铺着的，等久一点也不像卡住；但总得
-     有个天花板，host 没起来时不能把用户锁在遮罩里。 */
+     MAX 从 3s 放到 6s：加载慢的时候等久一点也不像卡住；但总得有个天花板，
+     host 没起来时不能把用户锁在遮罩里。
+     2026-12-07：星点 field（app-boot-field.js）已整层移除，MIN 现在只等这一套
+     CSS 时序，finish()/DRAG 不再需要（没有在飞的粒子要等）。 */
   var MIN = 1150;   // 动画本身要放完，否则等于闪一下
   var MAX = 6000;   // 兜底：超过这个时间无论 readyState 都撤
-  var DRAG = 460;   // finish() 之后再等一拍，让在飞的星点飞完再压遮罩
+  var DRAG = 0;     // 2026-12-07：field 移除后无在飞粒子，不再压一拍
   var done = false;
   var t0 = (window.performance && performance.now) ? performance.now() : Date.now();
 
@@ -67,22 +69,14 @@
     setTimeout(kill, 720);
   }
 
-  /* H6：ready 之前 field 一直在铺（app-boot-field.js 自己循环），这里只负责
-     「什么时候收」：ready 那一刻先 finish() 停止起新拍，再压着等 DRAG 毫秒
-     让最后一拍飞完，然后走原来的淡出。快机器上 finish 落在 MIN 之后，观感与
-     改前一致；慢机器上就是「一边加载一边铺，铺到好了才收」。 */
-  var finAt = 0;
+  /* H6：ready 之前遮罩一直盖着，这里只负责「什么时候收」：MIN 演完且
+     readyState=complete 就走淡出。2026-12-07 field 移除后，这里不再有
+     finish()/DRAG 的等待（没有在飞的粒子要等飞完）。 */
   function tick() {
     if (done) return;
     var t = now() - t0;
     if (t >= MAX) { out(); return; }
-    if (t >= MIN && document.readyState === "complete") {
-      if (!finAt) {
-        finAt = t;
-        try { if (window.__bootField) window.__bootField.finish(); } catch (e) {}
-      }
-      if (t - finAt >= DRAG) { out(); return; }
-    }
+    if (t >= MIN && document.readyState === "complete") { out(); return; }
     setTimeout(tick, 90);
   }
   tick();

@@ -8,13 +8,13 @@
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<!-- G1：开场动画。放在 body 首个子节点——style.css 在 head 里先加载，所以首帧就有底色，
-     不会出现「白窗 → 内容硬闪」。Tauri 窗口一出现看到的就是这一层，约 1.2s 后淡出。
-     prefers-reduced-motion、或本窗口内的 F5 重载 → app-boot.js 直接摘掉，一帧动画都不放。 -->
+<!-- G1：开场动画（统一为「rsi-agent 正在加载」这一种）。放在 body 首个子节点——
+     style.css 在 head 里先加载，所以首帧就有底色，不会出现「白窗 → 内容硬闪」。
+     Tauri 窗口一出现看到的就是这一层，约 1.2s 后淡出。
+     prefers-reduced-motion、或本窗口内的 F5 重载 → app-boot.js 直接摘掉，一帧动画都不放。
+     2026-12-07（用户诉求「统一都做成正在加载那一个画面」）：星点 field 整层移除，
+     开场只剩 mark + 字母 + 进度条这一套。 -->
 <div id="boot" aria-hidden="true">
-  <!-- H2：铺满屏的星点 field（淡彩，与水印同色盘）。app-boot.js 的三条 kill
-       路径先跑：遮罩被摘时这层一起消失，reduce/noboot/重载下一帧都不画。 -->
-  <canvas id="boot-field" aria-hidden="true"></canvas>
   <div class="boot-in">
     <span class="boot-mark"><svg viewBox='0 0 100 100' aria-hidden='true'><path d='M33 74V28h19a16 16 0 0 1 0 32H33M45 60l26 16' transform='translate(-1.5 -1.5)'/></svg></span>
     <span class="boot-word"><i>r</i><i>s</i><i>i</i><i>-</i><i>a</i><i>g</i><i>e</i><i>n</i><i>t</i></span>
@@ -22,12 +22,17 @@
   </div>
 </div>
 <script src="/vendor/app-boot.js"></script>
-<script src="/vendor/app-boot-field.js"></script>
 
-<canvas id="flowfield" aria-hidden="true"></canvas>
-<!-- G4：背景水印层（deepmind 式空白处大字 + 散落小簇）。z-index:-1：与光场同层但 DOM 在后，
-     故画在光场之上、全部内容之下；侧栏玻璃的 backdrop-filter 会自然把它磨砂。 -->
-<div id="wordmark" aria-hidden="true"></div>
+<!-- 2026-12-07：全屏流动光场 canvas 已移除（实测独占主线程约 31pt，是「地板永不归零」的主要来源）。
+     背景改由 html 的静态渐变承担（style.css 的 E1 块），观感是「光定住了」而不是背景消失。 -->
+<!-- G4 已于 2026-12-07 移除：背景水印层 #wordmark（用户选 A「彻底去掉」）。
+     同实例配对实测：该层引擎醒着 2.246 / 1.808 核，钉睡降到 0.98 / 0.73 核；
+     节奏是每 61 秒醒 16 秒（wm-cycle 15s + wm-rest 45s + SLEEP_AT 900ms），
+     所以用户听到的是「隔一会儿猛一下」的脉冲，不是稳定高转。
+     元素连同底部引用 app-wordmark.js 的 script 标签一起摘掉：引擎不再下载、
+     不再执行，页面从此没有任何常驻 rAF。背景只剩 html 的静态渐变（style.css E1 块）。
+     style.css 里 #wordmark 一族规则保留（无元素命中 → 零运行时开销），
+     将来要恢复观感，把这一段和 script 标签加回来即可。 -->
 <aside class="sidebar" id="sidebar">
   <div class="brand"><span class="logo"><svg viewBox='0 0 100 100' aria-hidden='true'><path d='M33 74V28h19a16 16 0 0 1 0 32H33M45 60l26 16' transform='translate(-1.5 -1.5)'/></svg></span><span>rsi-agent</span><span class="inst-badge" id="inst-badge" hidden></span></div>
 
@@ -412,8 +417,6 @@
 <script src="/vendor/app-events.js" defer></script>
 <script src="/vendor/app-board.js" defer></script>
 <script src="/vendor/app-update.js" defer></script>
-<script src="/vendor/flow-field.js" defer></script>
-<script src="/vendor/app-wordmark.js" defer></script>
 <script src="/vendor/media-site.js" defer></script>
 </body>
 </html>
