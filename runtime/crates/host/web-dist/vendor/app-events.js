@@ -77,11 +77,11 @@ function render(ev) {
       const card = el(`<details class="tool" open><summary><span class="statedot"></span><span class="name">${ICO.settings} ${esc(ev.name)}</span><span class="round">round ${esc(ev.round)}</span><span class="ms"></span><span class="chev">›</span></summary><div class="body"><div class="sec"><div class="lbl">参数</div><pre class="result-pre">${esc(JSON.stringify(ev.args ?? {}, null, 2))}</pre></div>${renderFileDiff(ev)}<div class="sec result-sec" style="display:none"><div class="lbl">结果</div><div class="result-pre result-body"></div></div></div></details>`);
       tagFileCard(card, ev); // V2：文件工具卡打定位标记（抽屉点击回跳）
       processBody.appendChild(card);
-      pending.set(`${ev.round}|${ev.name}`, card);
+      pending.set(ev.id ?? `${ev.round}|${ev.name}`, card); // id 优先：同轮同名工具共用 round|name 会互相覆盖，导致前者永挂「运行中」
       break;
     }
     case "tool_result": {
-      const key = `${ev.round}|${ev.name}`;
+      const key = ev.id ?? `${ev.round}|${ev.name}`; // 与 tool_call 侧同一 key 规则
       let card = pending.get(key);
       if (!card) {
         ensureProcessBox();

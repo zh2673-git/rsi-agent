@@ -233,11 +233,11 @@ function renderSubEvent(ev) {
       const card = el(`<details class="tool" open><summary><span class="statedot"></span><span class="name">${ICO.settings} ${esc(ev.name)}</span><span class="round">round ${esc(ev.round)}</span><span class="ms"></span><span class="chev">›</span></summary><div class="body"><div class="sec"><div class="lbl">参数</div><pre class="result-pre">${esc(JSON.stringify(ev.args ?? {}, null, 2))}</pre></div>${renderFileDiff(ev)}<div class="sec result-sec" style="display:none"><div class="lbl">结果</div><div class="result-pre result-body"></div></div></div></details>`);
       tagFileCard(card, ev); // V2：子代理文件卡同样可从变更抽屉定位
       s.body.appendChild(card);
-      pending.set(`sub:${ev.sub}|${ev.round}|${ev.name}`, card); // key 带 sub 前缀，与主框 pending 不串位
+      pending.set(ev.id ? `sub:${ev.id}` : `sub:${ev.sub}|${ev.round}|${ev.name}`, card); // key 带 sub 前缀，与主框 pending 不串位
       break;
     }
     case "tool_result": {
-      const key = `sub:${ev.sub}|${ev.round}|${ev.name}`;
+      const key = ev.id ? `sub:${ev.id}` : `sub:${ev.sub}|${ev.round}|${ev.name}`;
       let card = pending.get(key);
       if (!card) {
         card = el(`<details class="tool"><summary><span class="statedot"></span><span class="name">${ICO.settings} ${esc(ev.name)}</span><span class="round">round ${ev.round}</span><span class="ms"></span><span class="chev">›</span></summary><div class="body"><div class="sec result-sec"><div class="lbl">结果</div><div class="result-pre result-body"></div></div></div></details>`);
