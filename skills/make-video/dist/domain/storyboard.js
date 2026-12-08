@@ -381,6 +381,10 @@ export async function storyboard(store, project, llm, recipe, registry, material
     // 语法要约束 LLM 场景生成（payload 带动作谱）与模板语义归位，晚于分镜就失去约束力。
     // compose 期 composer 只沿用既有 actionSheet，不再重算（导演/人工可改，改了就算数）。
     const grammarRecent = [];
+    // S2：最近几镜**实际落成的画面形态**（模板 id）。与 grammarRecent 分开记：
+    // y5 与 t2 都承载 kinetic-type，语法不同、画面却是同一张模板，
+    // 用语法 id 反推看不到这次重复（20/30 镜同一模板就是这么发生的）。
+    const formRecent = [];
     let y5Count = 0;
     // T1c 能量曲线：风格包 pacing.curve（或项目 overrides）→ 每镜能量目标，喂给选型
     const energyCurve = parseEnergyCurve(stylePack.pacing?.curve);
@@ -391,6 +395,7 @@ export async function storyboard(store, project, llm, recipe, registry, material
         const declared = shot.visual.params['actionSheet'];
         if (declared?.grammar) {
             grammarRecent.push(declared.grammar);
+            formRecent.push(shot.visual.template ?? '');
             if (declared.grammar === 'y5_kinetic_type')
                 y5Count += 1;
             continue;
@@ -400,7 +405,9 @@ export async function storyboard(store, project, llm, recipe, registry, material
         // 死板清除 X2：上一镜已落 b_roll → 本镜抑制 b_roll 兜底（成对氛围镜=默认不会选型）
         const lastGrammar = grammarRecent.at(-1);
         const g = pickGrammar(shot.narration, {
-            recent: grammarRecent.slice(-2),
+            // S2：窗口 2 → 4。窗口 2 只防「立刻重复」，在 y1/t2/y5 三家轮流时刚好够用——
+            // 于是三家轮换永远合法，30 镜就成了 10 轮循环。窗口 4 让第三、第四家必须进场。
+            recent: grammarRecent.slice(-4),
             hasRealMaterial: shot.visual.kind === 'user-material' || shot.visual.kind === 'imported',
             singleNumber: (shot.narration.match(/\d+/g) ?? []).length === 1,
             suppressTextLed: suppress,
@@ -411,6 +418,9 @@ export async function storyboard(store, project, llm, recipe, registry, material
             // 于是「科技风格」只换了配色，动效与镜头跟风格无关。
             styleBias: stylePack.visuals?.sceneBias ?? [],
             scenePool: templatePool,
+            // S2：种子（镜头 id，稳定可复算）+ 最近几镜实际形态（多样性目标的输入）
+            seed: shot.id,
+            formRecent: formRecent.slice(-4),
         });
         grammarRecent.push(g.id);
         if (g.id === 'y5_kinetic_type')
@@ -435,6 +445,9 @@ export async function storyboard(store, project, llm, recipe, registry, material
                 shot.visual.template = preferred ?? pickTemplateBySemantics(shot.narration, carriers, bias);
             }
         }
+        // S2：形态窗口在**模板对齐之后**才记账——要记的是这一镜真正画成什么，
+        // 不是对齐之前 LLM 随手填的那个模板名。
+        formRecent.push(shot.visual.template ?? '');
     }
     // V-CAM-006 兜底修正（I-05）：缺省机位不再一律 push-in，按各镜语法取机位偏好
     // （b_roll→drift、y4→static、y2→pan…）。「static 是合法选择」的提示词承诺

@@ -469,6 +469,18 @@ export const StyleVisualSchema = z.object({
     texture: z.array(z.string()).default([]),
     /** 一句话素材语言（给 LLM 的风格指令，进 scene prompt） */
     note: z.string().default(''),
+    /**
+     * 种子化值域（PLAN §17.3 L3，S1）：风格块从「定值」降为「范围」。
+     *
+     * 键 = DesignTokens 里的连续量名（grain / vignette / dof / bloom / intensity /
+     * titleSize / stagePadding），值 = `[min, max]`。缺省空对象 = 按定值工作
+     * （无 range 的存量风格包行为与改造前完全一致，这是灰度开关）。
+     *
+     * ⚠️ 口径：这里覆盖的是**模板消费的 fx 层**（`pack.effects` → `{{GRAIN}}`/
+     * `{{VIGNETTE}}`/`{{DOF}}`/`{{BLOOM}}`）与排版连续量。`media.grain`/`media.vignette`
+     * 是**真实素材镜的皮肤**（composer 消费），与这里是两套，别混为一谈。
+     */
+    range: z.record(z.string(), z.tuple([z.number(), z.number()])).default({}),
     /** 真实素材镜的呈现参数（代码绘制镜不读） */
     media: StyleMediaSchema.default({}),
     /**
@@ -509,7 +521,10 @@ export const StylePackSchema = z.object({
     layout: z.object({
         density: z.number().min(0).max(1),
         maxElementsPerShot: z.number().int().min(1).max(5),
-        whitespace: z.number().min(0).max(1),
+        // 2026-11-29（第三轮）：删掉 `whitespace`。它与 `density` 是同一件事的两个来源
+        // （scene-forge 里曾让 whitespace 压掉 density 派生值），而它注入的 {{WHITESPACE}}
+        // 槽在 16 个模板里消费数为 0。留白从此只有一个真源：density
+        // （→ tokens.stagePadding → {{STAGE_PAD}}，12/15 模板真的在消费）。
     }),
     motion: z.object({
         easing: z.string(),
@@ -579,21 +594,29 @@ export const RecipeSchema = z.object({
         rationale: z.string(),
     }),
     pacing: z.object({
+        /**
+         * 节奏**意图**（具名曲线，见 continuity.ts 的 NAMED_ENERGY_CURVES）。
+         *
+         * 第三轮删除了配方侧的 shotLenMs / breathEvery / comedyBeat：全片真正生效的镜长与
+         * 呼吸来自**风格包**的 pack.pacing（composer.ts:723-724），配方侧那份数字与之 7/10 矛盾
+         * （见 outputs 第三轮报告 §3 的镜长/呼吸对比表）。两处并存时观众看到的是风格包那份，
+         * 配方那份只是文档——所以只留一个真源。
+         * curve 保留：它是配方对「这支片该是什么节奏形状」的声明，且由
+         * tests/template-contract.test.ts ⑥ 机检必须可解析（不是纯纸面字段）。
+         */
         curve: z.string(),
-        shotLenMs: z.tuple([z.number(), z.number()]),
-        breathEvery: z.number().int().positive(),
-        comedyBeat: z.boolean().default(false),
         /** P13 阶段4：V-RHY-010 静止镜占比上限，缺省 0.6（沿用原硬编码，不新增规则编号） */
         maxStaticRatio: z.number().min(0).max(1).default(0.6),
     }),
     density: z.enum(['low', 'medium', 'high']),
-    subtitles: z.string(),
-    headTail: z.object({ head: z.string(), tail: z.string() }),
-    sound: z.object({ bgmArc: z.string(), sfxSet: z.array(z.string()).default([]) }),
+    // 第三轮删除 subtitles / headTail / sound / durationTiers.structure / durationTiers.chapters：
+    // 全仓 0 读取（grep 证据见 outputs 第三轮报告 §3）。它们的「真源」本来就在别处——
+    // 字幕策略 = 风格包 style.subtitlePolicy（composer.ts 读它定卡拉OK/关键词高亮）；
+    // 配乐 = audio-plan（llm-client.ts:166 的 AUDIO_PLAN_SYSTEM_PROMPT 明令「禁止所有片子都是同一首默认 bed」，
+    // 配方里写死 bgmArc 恰恰就是那首默认 bed）；片头尾/章节数 = 预设结构，
+    // 与编剧系统提示词「没有预设结构」的纪律同向冲突。
     templates: z.array(z.string()).min(1),
     durationTiers: z.record(z.object({
         wordsPerMin: z.number(),
-        structure: z.string(),
-        chapters: z.number().int().nonnegative(),
     })),
 });

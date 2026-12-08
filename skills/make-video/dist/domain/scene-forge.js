@@ -7,9 +7,9 @@ import { TEMPLATES_DIR, SCENE_LLM_RETRIES } from '../core/constants.js';
 import { atomicWriteText, atomicWriteJson, exists, readJson } from '../infrastructure/fs-utils.js';
 import { assembleContentValues, injectPlaceholders, loadTemplateContracts, sampleMarkup, } from './template-contract.js';
 import { contextForShot, deriveContent } from './template-content.js';
-export function tokensFromPack(pack) {
+export function tokensFromPack(pack, seed = 'style') {
     const fx = pack.effects;
-    return {
+    const base = {
         primary: pack.palette.primary,
         accent: pack.palette.accent,
         neutral: pack.palette.neutral,
@@ -23,14 +23,10 @@ export function tokensFromPack(pack) {
         springStiffness: pack.motion.spring.stiffness,
         springDamping: pack.motion.spring.damping,
         maxElements: pack.layout.maxElementsPerShot,
-        whitespace: pack.layout.whitespace,
         // P12 阶段2：信息密度（此前零消费，F7）。口径：密度越高，留白越少。
-        // 风格包同时声明了 layout.whitespace 时以它为准（那是显式声明）；
-        // 没有声明才用 density 派生（0.15 疏 → 0.85 密）。
+        // 2026-11-29（第三轮）：`layout.whitespace` 已删——它和 density 是同一件事的两个来源，
+        // 而 {{WHITESPACE}} 在 16 个模板里消费数为 0。留白只由 density 派生，单一真源。
         density: pack.layout.density,
-        whitespaceRatio: pack.layout.whitespace > 0 && pack.layout.whitespace <= 1
-            ? pack.layout.whitespace
-            : 1 - pack.layout.density * 0.7,
         // 舞台内边距（%）：密度越高留白越少。0.15（疏）→ 10%；0.85（密）→ 4%。
         stagePadding: Math.round((10 - pack.layout.density * 7) * 10) / 10,
         // P12 阶段2：运动强度（此前零消费，F6）
@@ -41,6 +37,54 @@ export function tokensFromPack(pack) {
         dof: Number(fx['dof'] ?? 0),
         bloom: Number(fx['bloom'] ?? 0),
     };
+    // ── 种子化（PLAN §17.3 L3 / S1）：风格块从「定值」变成「范围」 ────────────
+    // 为什么：30 镜样片里 grain 只有 1 个值（0.13）、vignette 1 个值（0.62）、
+    // titleSize 由 type.scale 算出的数字 30 镜全同——同一部片子里每一镜的
+    // 「皮肤」一模一样，观众看到的不是风格，是同一张贴图重复 30 次。
+    // 怎么做：`visuals.range` 声明 `[min,max]`，这里用 (风格 id + 镜 id) 的
+    // 哈希在区间内取一个值。**种子含镜 id**，所以逐镜不同；不含帧号，
+    // 所以同一镜重渲染结果稳定（幂等：drawScene 对同 id 复用已落盘产物）。
+    //
+    // 覆盖的是 fx 层（effects → {{GRAIN}}/{{VIGNETTE}}/{{DOF}}/{{BLOOM}}）与排版
+    // 连续量——这些正是模板真正消费的槽（GRAIN/VIGNETTE 15/15、TITLE_SIZE 15/15、
+    // STAGE_PAD 12/15、INTENSITY 8/15）。`visuals.media.grain` 是真实素材镜的
+    // 皮肤（composer 消费），是另一套，不在这里动。
+    //
+    // 向后兼容：没有 `range` 的存量风格包 → 空表 → 下面的循环一次都不跑，
+    // 返回的 base 与改造前逐字段相同。这就是 §17.4 的灰度开关。
+    const range = (pack.visuals?.range ?? {});
+    const keys = Object.keys(range);
+    if (keys.length === 0)
+        return base;
+    const out = { ...base };
+    for (const key of keys) {
+        const span = range[key];
+        if (!span)
+            continue;
+        const [lo, hi] = span;
+        if (!Number.isFinite(lo) || !Number.isFinite(hi))
+            continue;
+        // 区间写反了就按大小重排，而不是抛错——风格包是手写 JSON，容错优于崩片
+        const a = Math.min(lo, hi);
+        const b = Math.max(lo, hi);
+        const t = (hashSeed(`${pack.id}|${seed}|${key}`) % 10000) / 10000;
+        const v = a + (b - a) * t;
+        if (key === 'titleSize' || key === 'bodySize') {
+            out[key] = Math.round(v);
+        }
+        else if (key === 'stagePadding') {
+            out[key] = Math.round(v * 10) / 10;
+        }
+        else if (key === 'letterbox') {
+            out[key] = v >= 0.5;
+        }
+        else {
+            // grain / vignette / dof / bloom / intensity 等都是 0–1 的连续量，
+            // 保留 3 位小数：模板里当 opacity 用，多余精度只是噪声
+            out[key] = Math.round(Math.min(1, Math.max(0, v)) * 1000) / 1000;
+        }
+    }
+    return out;
 }
 export async function drawScene(store, project, shot, pack, llm) {
     const dir = store.projectDir(project.meta.id);
@@ -97,7 +141,8 @@ export async function drawScene(store, project, shot, pack, llm) {
     if (!exists(templateFile)) {
         throw mvError(ERR.SCENE_INVALID, `场景模板不存在: ${templateName}`);
     }
-    const tokens = tokensFromPack(pack);
+    // 种子 = 镜 id：range 里的连续量逐镜取样（同镜稳定，不同镜不同）
+    const tokens = tokensFromPack(pack, shot.id);
     // 重音预算（V-MOT-013）：按镜序号确定性地挑约 1/3 的镜头带标点。
     // 为什么在 forge 里分而不是在模板里随手砸：标点是全片资源，单镜看不见全片。
     // 为什么用镜序号的哈希而不是「每 3 镜一次」：固定节拍就是节拍器，
@@ -121,15 +166,7 @@ export async function drawScene(store, project, shot, pack, llm) {
         contract,
         content,
         issues: wiringIssues,
-    })
-        .replace('{{SCENE_PROGRAM}}', isCanvas ? templateName.slice('canvas:'.length) : '')
-        .replace('{{KICKER}}', isCanvas ? escapeHtml(String(shot.visual.params?.['kicker'] ?? '')) : '')
-        .replace('{{BEATS}}', isCanvas ? String(BEATS_PER_PROGRAM[templateName.slice('canvas:'.length)] ?? 6) : '')
-        .replace('{{ACCENT_FLAG}}', accentOn ? '1' : '0')
-        // 画幅注入（v1.4 竖屏）：canvas 程序坐标系跟随项目画幅
-        .replace(/\{\{CANVAS_W\}\}/g, String(project.meta.aspect === '9:16' ? 1080 : 1920))
-        .replace(/\{\{CANVAS_H\}\}/g, String(project.meta.aspect === '9:16' ? 1920 : 1080))
-        .replace(/\{\{STAR_SEED\}\}/g, String(hashSeed(shot.id)));
+    });
     const issues = [
         ...wiringIssues,
         ...validateSceneHtml(html, shot, project, templateName, pack.visuals?.dimension, 
@@ -320,7 +357,8 @@ async function writeArtifacts(store, project, shot, origin) {
  * 重试耗尽或引擎无 scene 能力（template 模式返回空 html）→ 返回 null 由 forge 兜底。
  */
 async function tryLlmScene(llm, project, shot, pack) {
-    const tokens = tokensFromPack(pack);
+    // 种子 = 镜 id：与 forge 路径同一口径，LLM 拿到的皮肤数值也必须逐镜不同
+    const tokens = tokensFromPack(pack, shot.id);
     const seg = project.script?.segments.find((x) => x.id === shot.segmentId);
     const accentBudget = allocateAccentShots(project);
     const base = {
@@ -365,6 +403,15 @@ async function tryLlmScene(llm, project, shot, pack) {
             easing: tokens.easing,
             durationMs: tokens.durationMs,
             staggerMs: tokens.staggerMs,
+            // S1（PLAN §17.3）：皮肤层也进 payload——LLM 路径此前只拿到 9 个排版键，
+            // grain/vignette/intensity 只能靠它自己猜（样片里 30 镜全是它自填的 0.13/0.62）。
+            // 种子化后这几个值逐镜不同，不告诉它，它就会继续把每一镜画成同一张皮肤。
+            grain: tokens.grain,
+            vignette: tokens.vignette,
+            letterbox: tokens.letterbox,
+            dof: tokens.dof,
+            bloom: tokens.bloom,
+            intensity: tokens.intensity,
         },
     };
     let feedback = '';
@@ -497,15 +544,27 @@ export function accentBudget(project, shotId) {
     return accentAllowedFor(project, shotId);
 }
 // 各画面程序的编排节拍数（V-RHY-006 每 2-3s 一次视觉变化的校验数据源）
+//
+// 2026-11-29 修：此表是 data-beats 的来源（composer.ts:565 优先采信），此前两个毛病：
+//   ① 只有 s01–s08，而 short-vibe 配方引用 s09/s10/s11/s12 → 回落 ?? 6（虚报）
+//   ② 声明值远高于 canvas-programs.js 里真实的 tl.to() 数（机检 .scratch/r2_tweens.py）：
+//      s01 6/4、s02 7/3、s03 5/2、s04 6/3、s05 7/3、s06 6/2、s07 6/3、s08 5/2
+// 虚报的后果不是「少报」，而是 V-RHY-006 这条 warn 永远不响：它拿声明值比对
+// Math.ceil(durationMs/3000)，虚高一倍就等于把 2-3s 一次变化的底线让掉了。
+// 现在一律取实测值，并补齐 s09–s12。
 const BEATS_PER_PROGRAM = {
-    s01: 6,
-    s02: 7,
-    s03: 5,
-    s04: 6,
-    s05: 7,
-    s06: 6,
-    s07: 6,
-    s08: 5,
+    s01: 4,
+    s02: 3,
+    s03: 2,
+    s04: 3,
+    s05: 3,
+    s06: 2,
+    s07: 3,
+    s08: 2,
+    s09: 2,
+    s10: 2,
+    s11: 1,
+    s12: 2,
 };
 async function readTemplate(file) {
     const fs = await import('node:fs/promises');
@@ -519,6 +578,14 @@ function sheetGrammar(shot) {
 function renderTemplate(tpl, ctx) {
     const { shot, project, tokens } = ctx;
     const sheet = shot.visual.params['actionSheet'];
+    // canvas 专用槽的判定（此前这些值由 renderTemplate 之后的链式 replace 补，
+    // 现已并入 system 映射；判定条件与 scene-forge.ts:153 的 isCanvas 同口径）
+    const tplName = shot.visual.template ?? 'typography';
+    const isCanvas = tplName.startsWith('canvas:');
+    const progId = isCanvas ? tplName.slice('canvas:'.length) : '';
+    // 重音预算（V-MOT-013）：与 scene-forge.ts:165 同源，保证 ACCENT_FLAG 与
+    // accentBudget 裁决一致——此前该值只在外层算，模板永远拿到空串。
+    const accentOn = accentBudget(project, shot.id);
     // 阶段1：参数值分两层来源——
     //   ① 系统层（token/镜别/机位…）：由风格包与本镜属性决定，模板不可改；
     //   ② 内容层（HERO_WORD/STOP1…）：由内容派生 + 导演覆盖决定，模板契约里声明过。
@@ -556,6 +623,16 @@ function renderTemplate(tpl, ctx) {
         LETTERBOX: tokens.letterbox ? 'block' : 'none',
         DOF: String(tokens.dof),
         BLOOM: String(tokens.bloom),
+        // 死槽诚实登记（2026-11-29 第三轮机检）：以下 3 个 SYSTEM 槽在 16 个模板里消费数为 0，
+        // 保留是有意的接线位，不是忘了删——
+        //   · MAX_ELEMENTS：留给 capacity.maxElements 的核验接线（template-contract.ts:100 声明了
+        //     这个上限，15 个 meta 都写了，但 checkCapacity 从未读它）；
+        //   · DENSITY：派生出 stagePadding（:67），模板消费的是 {{STAGE_PAD}}（12/15），
+        //     它本身作为原始档位值保留，供将来模板做分档；
+        //   · NARRATION_HINT：恒为空串（V-CP-001：画面不得复述旁白），占位是给
+        //     「模板想留一个旁白提示位」的历史接口，恒空。
+        // 这三条由 tests/template-contract.test.ts 的「SYSTEM 死槽白名单」门禁守住：
+        // 除它们之外再出现 0 消费的槽，测试就红。
         MAX_ELEMENTS: String(tokens.maxElements),
         // P12 阶段2：运动强度（风格包的 motion.intensity）——此前零消费，
         // 10 个风格包声明的「运动有多猛」从来没有兑现过。现在注入给 MV.camera。
@@ -563,10 +640,40 @@ function renderTemplate(tpl, ctx) {
         // P12 阶段2：信息密度（风格包的 layout.density）——此前零消费。
         // 口径：密度越高，留白越少（元素越挤）。0.15 = 克制，0.85 = 密集。
         DENSITY: String(tokens.density),
-        WHITESPACE: String(tokens.whitespaceRatio),
         // P12 阶段2：舞台内边距（由 density 派生）——模板用 calc(var(--pad) * 1%) 消费。
         // 映射：density 0.15（疏）→ 10%；0.85（密）→ 4%。
         STAGE_PAD: String(tokens.stagePadding),
+        // ---------------------------------------------------------------------
+        // 2026-11-29 修：以下 7 个槽此前由 renderTemplate **之后**的链式 .replace() 补，
+        // 但 injectPlaceholders（template-contract.ts:314-315）会先把「不在 values 里的
+        // 占位符」清成空串——于是这些 replace 永远匹配不到，静默失效。实测后果：
+        //   · canvas 镜 window.CinemaPrograms[''] → undefined → 整镜不绘制（12 个程序全废）
+        //   · data-beats="" → composer.ts:565 的 /\d+/ 不匹配 → 回落数 MV.* = 2
+        //   · 7 个场景模板 data-accent="" → 标点分支永不进入（重音预算白算）
+        // 必须进 system 映射，让注入器在有值的时候替换、且不再由外层补救。
+        // ---------------------------------------------------------------------
+        SCENE_PROGRAM: progId,
+        KICKER: isCanvas ? String(shot.visual.params?.['kicker'] ?? '') : '',
+        BEATS: isCanvas ? String(BEATS_PER_PROGRAM[progId] ?? 6) : '',
+        ACCENT_FLAG: accentOn ? '1' : '0',
+        // 画幅（v1.4 竖屏）：canvas 程序坐标系与 backing store 都跟随项目画幅。
+        CANVAS_W: String(project.meta.aspect === '9:16' ? 1080 : 1920),
+        CANVAS_H: String(project.meta.aspect === '9:16' ? 1920 : 1080),
+        STAR_SEED: String(hashSeed(shot.id)),
+        // 风格令牌下发（2026-11-29）：canvas 程序此前零引用 tokens，19 个风格套在
+        // canvas 镜上像素一致。这里把品牌层三色 + 底色交给 canvas-programs.js 的
+        // PAL（bg/accent/ink/cool）。只下发**品牌层**，各程序自己的场景色（星云紫、
+        // 超新星橙…）保留——那是画面内容，不是风格。
+        CANVAS_PAL: JSON.stringify({
+            bg: tokens.neutral[0] ?? '#04060f',
+            accent: tokens.accent,
+            ink: tokens.neutral[4] ?? '#f5f5f5',
+            cool: tokens.primary,
+        }),
+        // cinema.html 的 lower-third 样式（CSS 上下文，走的是转义后的 text 通道）
+        BG: tokens.neutral[0] ?? '#04060f',
+        INK: tokens.neutral[4] ?? '#f5f5f5',
+        MUTED: tokens.neutral[2] ?? '#777777',
     };
     // 内容层：契约声明的参数 + 派生值。导演显式覆盖优先于派生值。
     // 阶段0（P12 阶段4 接线）：合并、素材槽 ifMissing、容量三条判据统一由
@@ -584,7 +691,14 @@ function renderTemplate(tpl, ctx) {
     const all = { ...system, ...contentValues };
     // 阶段1：统一走占位符注入器——它按占位符所在位置决定转义与否，
     // 并且把「没给值的占位符」清成空串（残留 {{X}} 会让 script 块语法错误 → 整镜无动画）。
-    return injectPlaceholders(tpl, all, escapeHtml);
+    //
+    // 2026-11-29：把「被清成空串」的名字收出来交给 V-SCENE-008。
+    // 这一步是 canvas 事故的正面教训——那 7 个槽清空后产物里不留任何痕迹，
+    // V-SCENE-007（查残留）与全部既有校验器因此全程绿灯。
+    const unresolved = new Set();
+    const html = injectPlaceholders(tpl, all, escapeHtml, unresolved);
+    (ctx.issues ?? []).push(...V.validateNoSilentEmpty(unresolved, { templateId: tplName }));
+    return html;
 }
 export function escapeHtml(s) {
     return s

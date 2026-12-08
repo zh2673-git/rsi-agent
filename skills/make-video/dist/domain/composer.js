@@ -22,7 +22,14 @@ import { actionSheet, auditMotionMix, auditOpening, pickGrammar, } from './motio
 const MOTIF_AMP_TO_PX = 6;
 /** pulse/breathe/rotate 类：缩放母题按「400px 元素上的边移」折算，amp/8 × 400 */
 const MOTIF_SCALE_BASE_PX = 400;
-const MOTIF_SCALE_KINDS = new Set(['pulse', 'breathe', 'compress', 'settle', 'drain', 'rotate', 'shimmer', 'scan', 'sweep']);
+/**
+ * 按「元素自身尺寸的百分比」折算的母题。
+ *
+ * flow 虽然动的是位移（xPercent），但 xPercent 是**相对元素自身宽度**的百分比，
+ * 不是 px —— 用 MOTIF_AMP_TO_PX（固定 px 系数）会把它算成 5px 的微动而误判「看不见」。
+ * 百分比类一律走 400px 基准折算，这是唯一对 xPercent/x/yPercent 都成立的近似。
+ */
+const MOTIF_SCALE_KINDS = new Set(['pulse', 'breathe', 'compress', 'settle', 'drain', 'rotate', 'shimmer', 'scan', 'sweep', 'flow']);
 /**
  * 「这一镜有没有主动作」的判据：主动作原语名单由 core/catalog.js 统一给出。
  * 以前这里手写正则枚举了 18 个原语，等于第三份手写清单——白名单加了 drift 之后
@@ -73,6 +80,13 @@ function toMotionFact(t, project, facts, grammarByShot) {
         hasMainAction,
         compositionKey: `${shot?.zoom ?? 'MS'}:${side}`,
         ...(grammar ? { grammar } : {}),
+        // S3：V-MOT-026 判「整片画了几张不同的图」，只能看模板不能看语法
+        // （y5 与 t2 都承载 kinetic-type：语法不同、画面同一张）。
+        // canvas 程序镜（`canvas:s09`）不是场景模板，跳过——它的「版式」由 canvas 程序决定，
+        // 放进模板分布里会把 distinct 虚高。
+        ...(shot?.visual.template && !shot.visual.template.startsWith('canvas:')
+            ? { template: shot.visual.template }
+            : {}),
         motifKinds: motif.kinds,
         minMotifMotionPx: motif.minMotionPx,
         // T3a：切入转场是 continuity → 与上一镜为同一连续长镜的节拍段
@@ -492,11 +506,19 @@ export async function compose(store, project, pack, recipe) {
     for (const shot of project.shots) {
         if (grammarByShot.has(shot.id))
             continue;
-        const recent = [...grammarByShot.values()].slice(-2);
+        // S2：与 storyboard.ts:487 同步改 2→4。两处窗口必须一致——否则老项目在
+        // compose 期补的语法与新建项目在分镜期选的语法会走两套口径（同一个
+        // 讲稿，新项目出片和补跑老项目出片不一样）。
+        const recent = [...grammarByShot.values()].slice(-4);
         const g = pickGrammar(shot.narration, {
             recent,
             hasRealMaterial: shot.visual.kind === 'user-material' || shot.visual.kind === 'imported',
             singleNumber: (shot.narration.match(/\d+/g) ?? []).length === 1,
+            seed: shot.id,
+            formRecent: [...grammarByShot.keys()].slice(-4).map((id) => {
+                const s = project.shots.find((x) => x.id === id);
+                return s?.visual.template ?? '';
+            }),
         });
         grammarByShot.set(shot.id, g.id);
         shot.visual.params['actionSheet'] = actionSheet(shot, g);

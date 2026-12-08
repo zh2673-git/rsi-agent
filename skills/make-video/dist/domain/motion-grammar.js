@@ -77,7 +77,23 @@ export const GRAMMARS = [
         cameraBias: ['punch-in', 'static', 'drift'],
         textShare: 0.7,
         motifs: ['shimmer', 'float', 'scan'],
-        sceneForms: ['kinetic-type'],
+        sceneForms: [
+            // S1-B（PLAN §17.4）：池 1 → 5。此前 y5 只有 kinetic-type 一个承载形态，
+            // 而 30 镜样片里 20 镜选了 y5 → 画面 20 镜全是同一张动态大字。
+            // 依据不是「谁长得像」，而是**这 4 个模板的 HTML 真的调用了 y5 的三条动作要求**
+            // （slam|emphasis|punch + staggeredIn|counter + motifLoop，实测逐个 MV.* 清单）：
+            //   flow           slam / staggeredIn / motifLoop
+            //   compare-stage  punch / staggeredIn / motifLoop
+            //   hierarchy-stack punch / staggeredIn / motifLoop
+            //   process-track  punch / staggeredIn / motifLoop
+            // 只加「真的做到了」的模板——否则 V-MOT-023 会把正常的镜判 error（这正是
+            // 本轮之前 y5 机械失败的原因）。
+            'kinetic-type',
+            'flow',
+            'compare-stage',
+            'hierarchy-stack',
+            'process-track',
+        ],
         energy: 0.85,
     },
     {
@@ -89,7 +105,16 @@ export const GRAMMARS = [
         cameraBias: ['push-in', 'crane-up', 'drift'],
         textShare: 0.25,
         motifs: ['float', 'rotate', 'compress'],
-        sceneForms: ['paper-stage'],
+        sceneForms: [
+            // S1-B：池 1 → 2。y6 要求五项原语齐全（maskReveal + staggeredIn|counter +
+            // highlight|emphasis + morphTo + motifLoop），15 个模板里**只有这两个**同时具备
+            // （逐个 MV.* 实测）：deep-stage（maskReveal/staggeredIn/highlight/morphTo/motifLoop）、
+            // paper-stage（maskReveal/cards/highlight/morphTo/staggeredIn/motifLoop）。
+            // 池到不了 4–5 不是选择，是存量模板的能力边界：硬把别的模板算进来，
+            // V-MOT-023 会立刻把该模板判 error（它的画面里根本没有 morphTo）。
+            'paper-stage',
+            'deep-stage',
+        ],
         energy: 0.8,
     },
     {
@@ -199,6 +224,57 @@ export function grammarFitsStyleBias(g, ctx) {
     return g.sceneForms.some((f) => bias.includes(f));
 }
 /**
+ * 平局打破：内容哈希（S2）。
+ *
+ * 为什么必须做：`.sort((a, b) => b.score - a.score)` 是**稳定排序**，同分时
+ * 顺序就等于 GRAMMARS 的声明序——30 镜样片里 `y1 t2 y5` 交替十轮，
+ * 每一轮里 y1 与 t2 都是 4 分并列、y1 因声明在前而胜出，接着两者都进
+ * `recent` 被排除、y5 以 3 分补位。这不是导演的选择，是「同分 + 声明序」
+ * 的算术结果。改按内容哈希排，同分也会因旁白/镜号不同而分散。
+ *
+ * 纯函数契约不变：同一 (seed, narration, grammarId) 永远同一排序键。
+ */
+function tieBreak(seed, narration, id) {
+    const s = `${seed}|${narration}|${id}`;
+    let h = 2166136261;
+    for (let i = 0; i < s.length; i += 1) {
+        h ^= s.charCodeAt(i);
+        h = Math.imul(h, 16777619);
+    }
+    return h >>> 0;
+}
+/** 同一形态在窗口内重复到第几次开始衰减（S2 多样性目标） */
+const FORM_REPEAT_CAP = 2;
+/**
+ * 多样性系数（S2）：风格加分不再是一个定值，而是**随重复次数衰减的权重**。
+ *
+ * 为什么保留加分而不删：实测删掉风格加分会退化为 b_roll 刷屏（4/0/10）——
+ * 风格先验是基底，不是噪音。但它原先只有「命中/不命中」两态，于是
+ * vibe-cosmos 的 sceneBias（kinetic-type / deep-stage / typography / atmosphere）
+ * 让 y1(+4)、t2(+4)、y5(+3) 三家的相对次序**恒定不变**，30 镜就只剩这三家。
+ *
+ * 现在：命中仍加分，但这一语法承载的形态在最近几镜里已被用到第 3 次起
+ * 按 `cap / 最热形态次数` 衰减——**只衰减不删除**（系数恒 > 0）。
+ * 取「最热形态」而不是求和：语法只要有一个承载形态已经饱和，
+ * 选它就会再画一张同样的画面，这才是要压的那件事。
+ */
+function diversityFactor(forms, formRecent) {
+    if (forms.length === 0 || formRecent.length === 0)
+        return 1;
+    let worst = 0;
+    for (const f of forms) {
+        let c = 0;
+        for (const r of formRecent)
+            if (r === f)
+                c += 1;
+        if (c > worst)
+            worst = c;
+    }
+    if (worst <= FORM_REPEAT_CAP)
+        return 1;
+    return FORM_REPEAT_CAP / worst;
+}
+/**
  * 语法选型（纯函数：同一输入永远同一语法）。
  *
  * 分两轮：先按硬规则排除候选，排空了再放宽——这样「不许连用」和
@@ -264,36 +340,61 @@ export function pickGrammar(narration, ctx = {}) {
         // 素材兜底：有真实素材时优先能给材料位置的语法
         if (ctx.hasRealMaterial && (g.id === 't2_keynote' || g.id === 'y2_collage'))
             s += 3;
-        // P12 阶段2：风格偏好加分（不是排除）——「这一派偏好的形态」应当被尊重。
+        // P12 阶段2 + S2：风格偏好加分（不是排除）——「这一派偏好的形态」应当被尊重。
         // 加 3 分 = 与线索词同级：风格与语义冲突时，语义赢；
         // 语义无明显倾向时，风格赢（这正是用户要的「整体像同一派」）。
+        //
+        // S2 改动：加分再乘**多样性系数**（见 diversityFactor）。原先是定值
+        // 3 + min(2, hit-1)，对 vibe-cosmos 而言 y1/t2/y5 的相对次序恒定不变，
+        // 于是风格先验变成「只有这三家可选」。现在同一形态在最近几镜里被用得多，
+        // 这一家就衰减（不删除），窗口一过自动恢复。
         if (grammarFitsStyleBias(g, ctx)) {
             const bias = ctx.styleBias ?? [];
             const hit = g.sceneForms.filter((f) => bias.includes(f)).length;
-            if (hit > 0)
-                s += 3 + Math.min(2, hit - 1);
+            if (hit > 0) {
+                const base = 3 + Math.min(2, hit - 1);
+                s += base * diversityFactor(g.sceneForms, ctx.formRecent ?? []);
+            }
         }
         return s;
+    };
+    // 平局打破（S2）：分数降序 → 同分按 hash(seed|narration|grammarId) 升序。
+    // 没有 seed 时退回 hash(narration|grammarId)：仍是纯函数，只是同镜号同旁白的两镜
+    // 会取到同一语法（这正是「同一输入永远同一语法」契约的要求）。
+    const seed = ctx.seed ?? '';
+    const order = (a, b) => {
+        if (b.score !== a.score)
+            return b.score - a.score;
+        return tieBreak(seed, narration, a.g.id) - tieBreak(seed, narration, b.g.id);
     };
     const strict = GRAMMARS.filter((g) => !isExcluded(g) && g.id !== 'b_roll');
     const ranked = strict
         .map((g) => ({ g, score: score(g) }))
         .filter((x) => x.score > 0)
-        .sort((a, b) => b.score - a.score);
+        .sort(order);
     if (ranked[0])
         return ranked[0].g;
     // 放宽：只有「连用」是软规则（可以放宽一次），singleNumber / hasRealMaterial 是硬规则不放宽。
     // suppressBroll 在放宽轮仍然生效（X2 的目的就是不让 b_roll 成对）——放宽后仍无候选
     // 才落回 b_roll（192 行兜底），此时是「真没有任何语法可讲」而不是「成对偷懒」。
     // P12 阶段2：场景池相容性在放宽轮仍然生效——放宽的是「连用」，不是「画面接不住」。
+    //
+    // S2：放宽的是**窗口 4 的多样性**，不是「相邻不重复」这条原始规则。
+    // 二者要分开：窗口 4 是这一轮新加的表达质量目标（可以退让），
+    // 而「同一语法不连用」是选型层从第一天就有的硬规则（花叔原话：同一个模板不要连续用两次）。
+    // 之前两轮都用 `recent.includes` 判，放宽轮于是把「相邻」也一起放宽了——
+    // 实测 win=4 序列里仍出现一次 `y1 y1` 相邻重复（第 26/27 镜），
+    // 正是「相邻」被当成可退让项的结果。现在放宽轮只把相邻那条留着。
+    const lastId = recent.at(-1);
     const relaxed = GRAMMARS.filter((g) => !(ctx.suppressBroll && g.id === 'b_roll') &&
         !(ctx.singleNumber && g.id === 't3_finance') &&
         !(ctx.hasRealMaterial && g.id === 'y3_whiteboard') &&
         !(ctx.suppressTextLed && g.id === 'y5_kinetic_type') &&
+        !(lastId !== undefined && g.id === lastId) &&
         grammarFitsScenePool(g, ctx))
         .map((g) => ({ g, score: score(g) - (recent.includes(g.id) ? 1 : 0) }))
         .filter((x) => x.score > 0)
-        .sort((a, b) => b.score - a.score);
+        .sort(order);
     return relaxed[0]?.g ?? getGrammar('b_roll');
 }
 /**
@@ -449,9 +550,39 @@ export const SETTLE_BY_GRAMMAR = {
     b_roll: '慢漂自然收住',
 };
 /**
+ * S4：`actionSheet.secondary` 的措辞池（配角让位）。
+ *
+ * 为什么不能只有一条（PLAN §17.4 S4）：此前 30 镜的 secondary 是同一个字符串，
+ * 也就是「每镜配角都按同一种方式退」——动作谱号称逐镜施工图，这一栏却是常数。
+ * 四条覆盖四种真实让位方式（原地压暗 / 反向让位 / 先静后随 / 分批退），
+ * 都由 V-MOT-004（非主语透明度 ≤70%）约束，所以每条都必须带这个上限。
+ * 取值按镜头 id 种子化：同一讲稿重跑结果一致，不同镜之间才拉开。
+ */
+export const SECONDARY_RECIPES = [
+    '非主语元素透明度 ≤70%、压后 180ms，且在主动作落点前不动',
+    '配角反向让位：主体推进时背景层反向位移 ≤2%，透明度 ≤70%，压后 120ms',
+    '配角先静后随：主动作开始即 hold（透明度 ≤70%），落点后再补 240ms 跟随',
+    '配角分批退：远景层先淡到 ≤70% 并压后 300ms，近景层留到落点后 120ms 才退',
+];
+/**
+ * 按种子从池里取一个（稳定：同 seed 同结果）。
+ *
+ * 复用 S2 的 `tieBreak`（FNV-1a）：同一套哈希、同一套复算口径，
+ * 探针重放时不必再实现第二种随机。
+ */
+function pickBySeed(seed, pool) {
+    if (pool.length === 0)
+        return undefined;
+    return pool[tieBreak(seed, '', 'pick') % pool.length];
+}
+/**
  * 由语法 + 镜头生成动作谱。
  * prepare/settle/secondary 的措辞按语法给具体值，不是模板套话——
  * 这三条正是「画面素」与「画面有戏」的差别所在。
+ *
+ * S4（PLAN §17.4）：secondary 与 motif 从「每镜同一个值」改成「按镜头种子在值域内取」。
+ * 这两栏此前是常数（secondary 30 镜 1 种、motif 只有各语法的 motifs[0]），
+ * 于是动作谱看着逐镜不同、实际只有 4 栏在变。
  */
 export function actionSheet(shot, grammar) {
     const beats = grammar.motionBeats;
@@ -464,10 +595,13 @@ export function actionSheet(shot, grammar) {
         prepare: textLed ? '关键字先缩小到 1.2 倍外、留 120ms 蓄势' : '主体先反向位移 3%（60-100ms anticipation）',
         main: beats[Math.min(1, beats.length - 1)].replace(/^→\s*/, ''),
         settle: settleText(grammar.id),
-        secondary: '非主语元素透明度 ≤70%、压后 180ms，且在主动作落点前不动',
+        // S4：值域 = SECONDARY_RECIPES 全集（4 条），按镜头 id 种子取
+        secondary: pickBySeed(`${shot.id}|secondary`, SECONDARY_RECIPES) ?? SECONDARY_RECIPES[0],
         cameraPath: shot.camera && shot.camera !== 'none' ? shot.camera : normalizeCameraBias(bias),
         soundCue: textLed ? 'hit 与砸入同帧' : 'whoosh 峰值落在动作启动帧',
-        motif: grammar.motifs[0] ?? 'float',
+        // S4：值域 = 该语法在语法表里声明的 motifs 全集（不再恒取 [0]）。
+        // 取不到（语法没声明）才落 float——那是兜底，不是默认值。
+        motif: pickBySeed(`${shot.id}|motif`, grammar.motifs) ?? grammar.motifs[0] ?? 'float',
         requiredPrimitives: requiredPrimitivesFor(grammar.id),
     };
 }
@@ -558,6 +692,26 @@ function settleText(grammarId) {
  * 「调用了 motifLoop」不等于「画面活着」——动至少 3px 才算活。
  */
 export const MOTIF_MIN_MOTION_PX = 3;
+/**
+ * V-MOT-026 同片版式差异度阈值（S3）。
+ *
+ * 为什么需要这条门：V-MOT-019 判的是**语法**多样性（怎么动），V-MOT-020 判的是
+ * **相邻**构图变化。两者都看不见「整片 30 镜只画了 4 张图」——
+ * S2 把语法 distinct 从 3 拉到 7 之后，模板 distinct 仍是 4（样片实测），
+ * 也就是说「动效换着花样演同一批画面」，观众看到的重复并没有减少。
+ *
+ * 判据拆两维，都只 warn（创作质量域，不阻断出片）：
+ *   ① **版式集中度**：distinct 模板 / 带模板镜数 < MIN_COVERAGE，或头部模板占比 > MAX_TOP_SHARE；
+ *   ② **换语法没换画面**：相邻两镜模板相同、语法却不同（= 动了动效没动版式），
+ *      次数 > ADJ_SAME_FORM_SHARE × (镜数-1)。
+ *
+ * 为什么不用「任两镜两两比较」：30 镜是 435 对，报出来是 435 个数字，
+ * 作者无从下手。两个可执行的数（覆盖度、相邻同形态数）才对应两个可执行的动作
+ * （加模板 / 换镜的版式），符合「门禁要给动作，不给分数」。
+ */
+export const MOT_FORM_MIN_COVERAGE = 0.25;
+export const MOT_FORM_MAX_TOP_SHARE = 0.4;
+export const MOT_ADJ_SAME_FORM_SHARE = 0.25;
 const PUSH_SET = PUSH_CAMERA_WORDS;
 /**
  * 混剪审计：把两家「哪些做法被判过坏片」的判据落成能数的比例。
@@ -724,6 +878,62 @@ export function auditMotionMix(shots, totalMs) {
             level: 'warn',
             message: `${noMotif.length}/${total} 镜无母题循环：入场结束后画面全静止（阿杜/花叔铁律「画一直是活的」）`,
         });
+    }
+    // V-MOT-026 同片版式差异度（S3）
+    //
+    // 与 V-MOT-019/020 的分工：019 数「语法」、020 数「相邻构图」，
+    // 026 数「整片到底画了几张不同的图」。样片实测：语法 distinct=7 而模板 distinct=4，
+    // 前两条全绿、观众看到的重复一点没少——这就是需要 026 的空档。
+    // 只在**有 template 信息**的镜上判（老项目 / canvas 程序镜没有该字段，整条跳过）。
+    const withForm = shots.filter((s) => typeof s.template === 'string' && s.template !== '');
+    if (withForm.length >= 4) {
+        const formCounts = new Map();
+        for (const s of withForm)
+            formCounts.set(s.template, (formCounts.get(s.template) ?? 0) + 1);
+        const coverage = formCounts.size / withForm.length;
+        const topForm = [...formCounts.entries()].sort((a, b) => b[1] - a[1])[0];
+        const topShare = topForm[1] / withForm.length;
+        if (coverage < MOT_FORM_MIN_COVERAGE || topShare > MOT_FORM_MAX_TOP_SHARE) {
+            // 只报**真正触发**的那一条：40% 恰好等于阈值时不能写成「40% > 40%」，
+            // 否则告警正文会自称一个没成立的判据，作者按它改会白改。
+            const reasons = [];
+            if (coverage < MOT_FORM_MIN_COVERAGE) {
+                reasons.push(`覆盖度 ${(coverage * 100).toFixed(0)}% < ${Math.round(MOT_FORM_MIN_COVERAGE * 100)}%`);
+            }
+            if (topShare > MOT_FORM_MAX_TOP_SHARE) {
+                reasons.push(`「${topForm[0]}」独占 ${topForm[1]} 镜 = ${Math.round(topShare * 100)}% > ${Math.round(MOT_FORM_MAX_TOP_SHARE * 100)}%`);
+            }
+            issues.push({
+                rule: 'V-MOT-026',
+                level: 'warn',
+                message: `同片版式差异度不足：${withForm.length} 镜只用了 ${formCounts.size} 种画面形态（${reasons.join('，')}）：` +
+                    `语法换着花样演同一批画面——给配方补承载模板，或把重复镜改到别的版式`,
+            });
+        }
+        // 换语法没换画面：相邻两镜语法不同、模板却相同。
+        // 这是「看起来动了，其实没换景」的最直接证据——比全片覆盖率更接近观众的感受。
+        const sameFormAdj = [];
+        for (let i = 1; i < shots.length; i += 1) {
+            const cur = shots[i];
+            const prev = shots[i - 1];
+            if (cur.continuity === true)
+                continue;
+            if (!cur.template || !prev.template)
+                continue;
+            if (cur.template === prev.template && cur.grammar && prev.grammar && cur.grammar !== prev.grammar) {
+                sameFormAdj.push(`${prev.shotId}→${cur.shotId}(${cur.template})`);
+            }
+        }
+        const adjLimit = Math.floor((shots.length - 1) * MOT_ADJ_SAME_FORM_SHARE);
+        if (sameFormAdj.length > adjLimit) {
+            issues.push({
+                rule: 'V-MOT-026',
+                level: 'warn',
+                message: `${sameFormAdj.length}/${shots.length - 1} 处相邻镜换了语法但画面形态没变` +
+                    `（> ${Math.round(MOT_ADJ_SAME_FORM_SHARE * 100)}%：${sameFormAdj.slice(0, 4).join(', ')}）：` +
+                    `动效不同、版式相同，观众感到的是「同一张图反复动」`,
+            });
+        }
     }
     return issues;
 }

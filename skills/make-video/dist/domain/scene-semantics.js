@@ -47,6 +47,13 @@ export const TEMPLATE_CUES = [
     // 3D 素材语言（风格 visuals.sceneBias 引入时才在候选池里，语义命中才会被选中）
     { template: 'iso-stage', cues: ['结构', '搭建', '框架', '立体', '空间', '舞台', '坐标', '层级', '齿轮', '机器'] },
     { template: 'depth-layers', cues: ['纵深', '层叠', '远近', '深处', '走进', '穿进', '镜头拉', '望向', '背后'] },
+    // talking-head = 口播主播（人对镜头说话）。它长期是零可达模板：10 个配方的 templates 都不含它，
+    // 19 个风格的 sceneBias 也一个都没提它——模板存在、契约存在、却永远不会被选中。
+    // 这里补线索词是「可达性」的一半（另一半是风格 bias，见 styles/talking-head-punch.json），
+    // 因为 bestTemplate 只遍历 TEMPLATE_CUES：不在表里的模板即使进了候选池也永远得 0 分。
+    // 线索必须**窄**：只有真正在对镜头讲话的句子才该落这个形态，不能把陈述句也吸过来
+    // （tests/semantics.test.ts:23 与 tests/style-visual.test.ts:52 钉住「无 bias 的陈述句 → typography」）。
+    { template: 'talking-head', cues: ['这期', '本期', '大家好', '评论区', '弹幕', '关注我', '口播', '对着镜头'] },
 ];
 /**
  * 风格 → 素材池（V-STYLE-008）：风格说禁用的一律剔除，说偏好的提到候选池最前。
