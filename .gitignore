@@ -58,9 +58,8 @@ config/*.bak
 
 # 出片渲染产物（成片 mp4/srt/png + 审计报告 json/md），本机生成不入库
 /outputs/
-skills/make-video/outputs/
 # skill 本机运行状态（版本评分/晋升时间戳），非发行资产
-skills/make-video/state.json
+skills/*/state.json
 
 
 # 凭证：只存本机，永不入库（AppID/AppSecret 一旦进历史，重置也救不回已推送的那份）

@@ -74,8 +74,7 @@ rsi-agent/
 │   ├── project-dev/       # vendored：项目方法论编排
 │   ├── repo-explorer/     # project-dev 依赖
 │   ├── tdd/               # project-dev 依赖（含 run_tests 工具）
-│   ├── media-gen/         # 生图 / 生视频（image_gen、video_submit）
-│   └── make-video/        # 视频流水线（体积例外：13 GB 资产，不入总仓库）
+│   └── media-gen/         # 生图 / 生视频（image_gen、video_submit）
 ├── ledger/                # 工作账本（运行时生成，不进 git；evidence/proposals/reports/review 同）
 ├── scripts/               # skill_validate / run_evals / ledger / skill_state / conformance_gate /
 │                          # import_skill / skill_ab / usage_report / dashboard / rsi_routine / health_report
@@ -89,7 +88,9 @@ rsi-agent/
 
 ## 技能总仓库（全部技能的唯一事实源）
 
-本仓 `skills/` 只是**内置子集**（`origin: preset`，随发行装载即启用）。全部技能——内置 8 个 + 用户 42 个——
+本仓 `skills/` 只是**内置子集**（`origin: preset`，随发行装载即启用），且**只有 7 个**（`rsi-steward`
+`skill-eval` `creat-skill` `project-dev` `repo-explorer` `tdd` `media-gen`）。第 8 个内置技能
+`web-research` 走 `runtime/plugins/assets/skills/`，不在这棵树下。全部技能——内置 8 个 + 用户 42 个——
 的单一事实源是独立仓库 **[zh2673-git/skills](https://github.com/zh2673-git/skills)**，
 `rsi-agent/skills/` 由它单向同步而来（`scripts/sync_skills.py --check` 报漂移即红）。
 

@@ -224,7 +224,6 @@ COMMIT_PATHS = [
 COMMIT_EXCLUDE = [
     ":(exclude)skills/**/outputs/**",
     ":(exclude)skills/**/config/**",
-    ":(exclude)skills/make-video/gen-scenes/**",
 ]
 
 
