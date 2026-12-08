@@ -67,13 +67,15 @@ rsi-agent/
 ├── specs/                 # 规格与任务记录
 ├── policies/              # skill-contract / eval-case / ledger schema + lifecycle + promotion
 ├── config/                # rsi.toml、skills.lock.json
-├── skills/                # 预置与自产技能（SKILLS_DIR）
+├── skills/                # 内置技能（origin: preset，即 SKILLS_DIR）
 │   ├── rsi-steward/       # 十阶段生产线编排
 │   ├── skill-eval/        # 案例 / rubric / 基线
 │   ├── creat-skill/       # vendored：技能编译器
 │   ├── project-dev/       # vendored：项目方法论编排
 │   ├── repo-explorer/     # project-dev 依赖
-│   └── tdd/               # project-dev 依赖（含 run_tests 工具）
+│   ├── tdd/               # project-dev 依赖（含 run_tests 工具）
+│   ├── media-gen/         # 生图 / 生视频（image_gen、video_submit）
+│   └── make-video/        # 视频流水线（体积例外：13 GB 资产，不入总仓库）
 ├── ledger/                # 工作账本（运行时生成，不进 git；evidence/proposals/reports/review 同）
 ├── scripts/               # skill_validate / run_evals / ledger / skill_state / conformance_gate /
 │                          # import_skill / skill_ab / usage_report / dashboard / rsi_routine / health_report
@@ -84,6 +86,30 @@ rsi-agent/
     ├── Cargo.toml
     └── Cargo.lock
 ```
+
+## 技能总仓库（全部技能的唯一事实源）
+
+本仓 `skills/` 只是**内置子集**（`origin: preset`，随发行装载即启用）。全部技能——内置 8 个 + 用户 42 个——
+的单一事实源是独立仓库 **[zh2673-git/skills](https://github.com/zh2673-git/skills)**，
+`rsi-agent/skills/` 由它单向同步而来（`scripts/sync_skills.py --check` 报漂移即红）。
+
+用户技能（`origin: user`）**不随本仓分发**，按需安装：
+
+```bash
+git clone https://github.com/zh2673-git/skills.git
+cd skills
+
+python install.py --all              # 一次装全部 50 个
+python install.py git-ops rsi-board  # 只装某几个
+python install.py --check            # 看装了哪些 / 有没有落后
+python install.py --reindex          # 装完后重建 registry.json
+```
+
+安装目标目录解析顺序：`--to <dir>` → 环境变量 `SKILLS_DIR` → 本仓默认位置。技能目录就是 `SKILLS_DIR`
+下的一级子目录，所以「安装」= 复制目录，没有别的约定。
+
+> 建议把用户技能装到 `SKILLS_DIR` **之外**的目录：安装包的卸载流程会 `RMDir /r "$INSTDIR\skills"`，
+> 装在里面的用户件会一起被删。
 
 ## 安装方式总览（先读这里）
 
