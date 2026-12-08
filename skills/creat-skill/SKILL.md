@@ -1,6 +1,6 @@
 ---
 name: creat-skill
-description: 技能编译器：先还原一个行当的专业生产体系（角色/工件/验收/裁决），再转译成 AI 可执行的 skill。支持新建、逆向审计、存量优化与沉淀。Invoke when 用户要"做一个技能/改造技能/审计技能"，或说"把这件工作做成技能、沉淀成技能"。
+description: 技能编译器：先还原一个行当的专业生产体系（角色/工件/验收/裁决），再转译成 AI 可执行的 skill，支持新建、逆向审计、存量优化。触发：做一个技能、把工作沉淀成技能。
 origin: preset
 ---
 
@@ -152,3 +152,10 @@ origin: preset
 | 一页纸行业还原图 | templates/profession-map.md |
 | 技能契约（先填后写） | templates/skill-contract.md |
 | 常见反模式与修正 | registry/failure-fixes.md |
+
+## 触发范围（完整描述）
+
+> 目录页只保留一句摘要（单条 120 字符预算，见 `runtime/crates/agent-loop/src/skills.rs`
+> 的 `clamp_desc`）。以下是原先写在 frontmatter `description` 里的全文，逐字保留：
+
+技能编译器：先还原一个行当的专业生产体系（角色/工件/验收/裁决），再转译成 AI 可执行的 skill。支持新建、逆向审计、存量优化与沉淀。Invoke when 用户要"做一个技能/改造技能/审计技能"，或说"把这件工作做成技能、沉淀成技能"。

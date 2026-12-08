@@ -1,6 +1,6 @@
 ---
 name: trace-analysis
-description: Query agent trace jsonl (tool distribution, writes, errors, multiline-bash, bash-substitutability, chat summaries) with fixed subcommands instead of writing throwaway probe scripts. Use when asked to 统计工具调用/分析本次会话/trace 里有没有 X/为什么这么慢/调用效率复盘/bash 用得该不该.
+description: 用固定子命令查 agent trace jsonl：工具分布、写入、错误、多行 bash、可替代性、chat 摘要。触发：统计工具调用、分析本次会话、trace 里有没有 X、调用效率复盘。
 origin: user
 ---
 
@@ -83,3 +83,10 @@ python skills/trace-analysis/trace_query.py substitutability --trace s-mvzz0e2s
 4. **只读**：不修改任何 trace 文件（`git status` 对 traces 目录零改动）。
 
 反例（一律判不合格）：为回答「统计一下」而新建 `.py` 探针；把大 jsonl 全量 `json.loads` 进内存后报 OOM/超时；报错直接抛 traceback 让调用方猜。
+
+## 触发范围（完整描述）
+
+> 目录页只保留一句摘要（单条 120 字符预算，见 `runtime/crates/agent-loop/src/skills.rs`
+> 的 `clamp_desc`）。以下是原先写在 frontmatter `description` 里的全文，逐字保留：
+
+Query agent trace jsonl (tool distribution, writes, errors, multiline-bash, bash-substitutability, chat summaries) with fixed subcommands instead of writing throwaway probe scripts. Use when asked to 统计工具调用/分析本次会话/trace 里有没有 X/为什么这么慢/调用效率复盘/bash 用得该不该.

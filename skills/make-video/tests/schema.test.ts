@@ -29,7 +29,7 @@ const stylePack = {
     colorArc: 'x→y',
   },
   type: { families: ['sans'], scale: { title: 0.1, body: 0.03 }, tracking: {} },
-  layout: { density: 0.3, maxElementsPerShot: 3, whitespace: 0.4 },
+  layout: { density: 0.3, maxElementsPerShot: 3 },
   motion: { easing: 'power3.out', intensity: 0.5, staggerMs: 80, spring: { stiffness: 180, damping: 20 } },
   pacing: { curve: 'three-act', shotLenMs: [1500, 3000], breathEvery: 5 },
   effects: { grain: 0.1, vignette: 0.2 },

@@ -13,7 +13,47 @@
     "push-in",
     "pull-out"
   ],
-  "params": [],
+  "params": [
+    {
+      "name": "LEFT_TAG",
+      "type": "string",
+      "context": "text",
+      "note": "左侧对照物名（对比语料的前半句术语）"
+    },
+    {
+      "name": "LEFT_NOTE",
+      "type": "string",
+      "context": "text",
+      "note": "左侧一句注解"
+    },
+    {
+      "name": "RIGHT_TAG",
+      "type": "string",
+      "context": "text",
+      "note": "右侧对照物名"
+    },
+    {
+      "name": "RIGHT_NOTE",
+      "type": "string",
+      "context": "text",
+      "note": "右侧一句注解"
+    },
+    {
+      "name": "SUB_LINE",
+      "type": "string",
+      "context": "text",
+      "note": "底部结论句"
+    },
+    {
+      "name": "SIDES",
+      "type": "number",
+      "context": "code",
+      "default": 2,
+      "min": 1,
+      "max": 2,
+      "note": "对照是否成立（内容层判）：2=并排 VS，1=单侧陈述。切不出第二方时右卡必然空着，摆出来就是伪对照"
+    }
+  ],
   "materials": [],
   "capacity": {
     "maxChars": 40,

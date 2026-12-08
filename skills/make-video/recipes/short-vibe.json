@@ -70,21 +70,9 @@
     "rationale": "深底金线粒子聚字是赛道签名；keynote-minimal 作无风格化退路，mtv-beat 给强拍卡点混剪，talking-head-punch 给逐词弹出的口播大字幕"
   },
   "pacing": {
-    "curve": "beat-grid",
-    "shotLenMs": [2600, 5600],
-    "breathEvery": 6,
-    "comedyBeat": false
+    "curve": "beat-grid"
   },
   "density": "medium",
-  "subtitles": "逐词卡拉OK，词点亮节奏跟随重音词",
-  "headTail": {
-    "head": "反直觉事实直入",
-    "tail": "开放问题 + 轻行动号召"
-  },
-  "sound": {
-    "bgmArc": "钩子即律动（无前奏）→ 转折抬升 → 尾段回落留白",
-    "sfxSet": ["whoosh", "hit"]
-  },
   "templates": [
     "canvas:s09",
     "canvas:s10",
@@ -97,7 +85,7 @@
     "typography"
   ],
   "durationTiers": {
-    "short-60": { "wordsPerMin": 273, "structure": "五拍 60-90s 竖屏", "chapters": 0 },
-    "0-5": { "wordsPerMin": 130, "structure": "五拍扩展", "chapters": 2 }
+    "short-60": { "wordsPerMin": 273 },
+    "0-5": { "wordsPerMin": 130 }
   }
 }

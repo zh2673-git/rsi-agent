@@ -19,11 +19,8 @@
     "recommended": ["cinematic-dark", "kurzgesagt-explainer"],
     "rationale": "宇宙题材需要暗调高对比与程序化粒子画面，代码绘制主线"
   },
-  "pacing": { "curve": "three-act", "shotLenMs": [1500, 3200], "breathEvery": 7, "comedyBeat": false },
+  "pacing": { "curve": "three-act" },
   "density": "high",
-  "subtitles": "关键词高亮（重音词优先）",
-  "headTail": { "head": "深渊凝视开场", "tail": "剪影拉远收束" },
-  "sound": { "bgmArc": "压抑→揭示→震撼→释然", "sfxSet": ["whoosh", "hit"] },
   "templates": [
     "canvas:s01",
     "canvas:s02",
@@ -38,8 +35,8 @@
     "flow"
   ],
   "durationTiers": {
-    "0-5": { "wordsPerMin": 240, "structure": "钩子前置，单章节，句读密集", "chapters": 0 },
-    "5-10": { "wordsPerMin": 250, "structure": "完整三幕，2-4 章节标记", "chapters": 3 },
-    "10+": { "wordsPerMin": 250, "structure": "多章节 + 回顾锚点", "chapters": 5 }
+    "0-5": { "wordsPerMin": 240 },
+    "5-10": { "wordsPerMin": 250 },
+    "10+": { "wordsPerMin": 250 }
   }
 }

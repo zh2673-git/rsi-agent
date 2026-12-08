@@ -29,7 +29,9 @@ import json
 import locale
 import os
 import subprocess
+import time
 import uuid
+from pathlib import Path
 
 from . import ToolError, optional_int, require, worker_root, workspace_root
 from .files import _NOISE_DIRS, _UNDO_MAX_BYTES, _snapshot_change
@@ -41,6 +43,12 @@ _MAX_OUTPUT = 64 * 1024
 _SNAP_MAX_BYTES = 32 * 1024 * 1024
 _SNAP_MAX_FILES = 4_000
 _CHANGES_MAX = 50
+# I-2 溢出落盘：截断时把完整输出写进 `.scratch/tool-output/`。目录以点开头，
+# `_scan_zone` 在遍历期就把它剪掉（见 :155），故这些文件不进写追溯快照。
+# 滚动保留最近 _SPILL_KEEP 个；单文件落盘上限防一条疯命令写满磁盘。
+_SPILL_DIR = ".scratch/tool-output"
+_SPILL_KEEP = 50
+_SPILL_MAX_BYTES = 8 * 1024 * 1024
 
 # 助手退出码协议（sandbox-run）：0=已执行（stdout 单行 JSON）；2=用法；3=平台不支持；4=沙箱建立失败
 # 惰性读取（不再 import 期固化）：spawn 期 env 已固定，行为不变；可测试注入。
@@ -353,16 +361,73 @@ def _decode_output(raw: bytes) -> str:
     return "".join(out)
 
 
+def _prune_spill(d: Path) -> None:
+    """滚动清理：只留最近 _SPILL_KEEP 个 .log。按 mtime 排序删最旧的，失败静默。"""
+    try:
+        files = [p for p in d.iterdir() if p.is_file() and p.suffix == ".log"]
+        if len(files) <= _SPILL_KEEP:
+            return
+        files.sort(key=lambda p: p.stat().st_mtime)
+        for p in files[: len(files) - _SPILL_KEEP]:
+            try:
+                p.unlink()
+            except OSError:
+                pass
+    except OSError:
+        pass
+
+
+def _spill_output(output: str) -> tuple[str, int] | None:
+    """I-2：把完整输出落盘，返回 (工作区相对路径, 落盘字节数)；失败返回 None。
+
+    为什么要有这条通道：截断只留头 40KB + 尾 20KB 时，中段是**永久**丢弃——被淹没的
+    报错、表格、diff 再也取不回来，模型只能看到「略去约 N KB」。落盘后回给模型一张
+    取件单，需要时用 read_file 局部读回。
+
+    文件名本地生成（时间戳 + uuid4 前 8 位）：`_result` 拿不到 tool_call_id / session，
+    计划文档里 `<tool_call_id>.log` 那种命名在这里不可实现。
+
+    落盘失败必须返回 None 而不是抛：这是便利通道，不是正确性前提，绝不能因此让命令
+    结果本身丢失（与 `_run_bash` 里「追溯失败不影响命令结果」同一条纪律）。
+    """
+    try:
+        ws = workspace_root()
+        d = ws / _SPILL_DIR
+        d.mkdir(parents=True, exist_ok=True)
+        body = output.encode("utf-8")
+        cut = len(body) > _SPILL_MAX_BYTES
+        p = d / f"{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:8]}.log"
+        with open(p, "wb") as f:
+            f.write(body[:_SPILL_MAX_BYTES])
+            if cut:
+                f.write(
+                    f"\n…[落盘上限 {_SPILL_MAX_BYTES // 1024}KB，其后 "
+                    f"{len(body) - _SPILL_MAX_BYTES} 字节未写入]…\n".encode("utf-8")
+                )
+        _prune_spill(d)
+        return p.relative_to(ws).as_posix(), min(len(body), _SPILL_MAX_BYTES)
+    except OSError:
+        return None
+
+
 def _result(exit_code, timeout: bool, output: str) -> dict:
     total = len(output.encode("utf-8"))
     truncated = total > _MAX_OUTPUT
+    result = {"exit_code": exit_code, "timeout": timeout, "truncated": truncated, "output": output}
     if truncated:
         # head+tail 双保留：报错信息多在尾部，只留头部会丢关键线索（v3）
         eb = output.encode("utf-8")
         head = eb[:40_000].decode("utf-8", errors="ignore")
         tail = eb[-20_000:].decode("utf-8", errors="ignore")
         output = head + f"\n…[中段略去约 {(total - 60_000) // 1024}KB，保留头部 40KB + 尾部 20KB]…\n" + tail
-    return {"exit_code": exit_code, "timeout": timeout, "truncated": truncated, "output": output}
+        # I-2：中段不再永久消失——完整输出落盘，回一张取件单。
+        spilled = _spill_output(result["output"])
+        if spilled:
+            rel, nbytes = spilled
+            result["output_file"] = rel
+            output += f"\n…[完整输出：{rel}（{nbytes} 字节）]…"
+        result["output"] = output
+    return result
 
 
 def _run_bash(args: dict) -> dict:
@@ -411,6 +476,7 @@ def _description() -> str:
         "Run a shell command in the workspace (cwd = WORKSPACE_ROOT) via a restricted-token sandbox helper "
         "(reduced privileges, admin groups deny-only; fail-closed). Large output keeps head 40KB + tail 20KB. "
         "Never kill processes by name (Stop-Process -Name node / taskkill /IM node.exe / killall node): node.exe is also this agent's own memory guest, so a by-name kill takes the host down with it - locate the PID first and kill by PID. "
+        "Output over 64KB is spilled to .scratch/tool-output/<stamp>-<rand>.log (latest 50 kept) and the returned text names that file - read it back with read_file when the middle of the output matters. "
         "Args: command (required), timeout_ms (default 30000, max 60000). "
         "IMPORTANT: command must be a SINGLE line - a newline makes cmd.exe /c run only the first line "
         "and silently drop the rest with exit_code=0; chain steps with && or & instead. "
@@ -428,6 +494,7 @@ def _description() -> str:
             "Runs with full user permissions - NOT sandboxed (BASH_SANDBOX=off). "
             "Large output keeps head 40KB + tail 20KB. "
             "Never kill processes by name (Stop-Process -Name node / taskkill /IM node.exe / killall node): node.exe is also this agent's own memory guest, so a by-name kill takes the host down with it - locate the PID first and kill by PID. "
+            "Output over 64KB is spilled to .scratch/tool-output/<stamp>-<rand>.log (latest 50 kept) and the returned text names that file - read it back with read_file when the middle of the output matters. "
             "Args: command (required), timeout_ms (default 30000, max 60000). "
             "IMPORTANT: command must be a SINGLE line - a newline makes cmd.exe /c run only the first line "
             "and silently drop the rest with exit_code=0; chain steps with && or & instead. "

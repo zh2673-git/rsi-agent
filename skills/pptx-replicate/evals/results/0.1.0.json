@@ -1,0 +1,79 @@
+{
+  "ok": true,
+  "skill": "pptx-replicate",
+  "version": "0.1.0",
+  "suite": "D:\\ZH\\vibe code\\skills\\tool\\rsi-agent\\skills\\pptx-replicate\\evals\\cases.jsonl",
+  "evaluated_at": "2026-12-04T06:34:37+08:00",
+  "summary": {
+    "total": 5,
+    "decided": 3,
+    "pending": 2,
+    "invalid": 0,
+    "pass_rate": 1.0
+  },
+  "cases": [
+    {
+      "id": "c1",
+      "signal": "assert",
+      "weight": 1.0,
+      "status": "decided",
+      "score": 1.0,
+      "pass": true,
+      "reason": "全部命中"
+    },
+    {
+      "id": "c2",
+      "signal": "assert",
+      "weight": 1.0,
+      "status": "decided",
+      "score": 1.0,
+      "pass": true,
+      "reason": "全部命中"
+    },
+    {
+      "id": "c3",
+      "signal": "judge",
+      "weight": 1.0,
+      "status": "pending",
+      "score": null,
+      "pass": null,
+      "reason": "未提供 --judge-cmd（pending）"
+    },
+    {
+      "id": "c4",
+      "signal": "judge",
+      "weight": 1.0,
+      "status": "pending",
+      "score": null,
+      "pass": null,
+      "reason": "未提供 --judge-cmd（pending）"
+    },
+    {
+      "id": "c5",
+      "signal": "assert",
+      "weight": 1.0,
+      "status": "decided",
+      "score": 1.0,
+      "pass": true,
+      "reason": "全部命中"
+    }
+  ],
+  "llm": {
+    "provider": "",
+    "models": [],
+    "drift": false,
+    "recorded": false
+  },
+  "baseline": {
+    "path": "D:\\software\\rsi-agent\\ledger\\baseline.json",
+    "version": null,
+    "pass_rate": null
+  },
+  "regressions": [],
+  "degraded": false,
+  "promotion": {
+    "eligible": true,
+    "reasons": [],
+    "note": "仍需至少一条 E1/E2/E3 外部信号（见 skill_state.py promote）"
+  }
+}

@@ -207,18 +207,61 @@ export function validateDensity(
     }
   }
   // 档位偏移：聚合记账（风格表态，不是逐镜过错）
-  const off = timeline.shots.filter(
-    (t) => t.durationMs < minMs - 300 || t.durationMs > maxMs + 1500,
-  );
-  if (off.length > 2) {
+  //
+  // S2 重写（原逻辑见 git 历史）：原判据是 `off.length > 2 ? 聚合一条 : 逐镜 warn`，
+  // 于是**偏离越多，信号越弱**——13 镜 >6.5s（上限 5600）时整片只留一行 log，
+  // 而只偏 1 镜时反而逐个点名。这与「让作者看见问题」的目的正好相反。
+  //
+  // 新判据分三层，按可执行性排序：
+  //   ① 系统性偏档（过半镜、且全在同一侧）→ 一条结论式 warn：这是**风格包档位
+  //      与内容密度对不上**，不是剪辑过错。给出中位数与倍数，并点名两个真正可做的动作。
+  //      （为什么不判 error：镜长=配音实测时长，compose 期无权改；判 error 只会
+  //      拦住出片，属于降级安全边界，不做。）
+  //   ② 极端离群单镜（> 上限 2 倍或 < 下限一半）→ 逐镜点名，不因数量多而被折叠。
+  //   ③ 其余零散偏档 → 保持原口径（>2 镜聚合一条，否则逐镜）。
+  const total = timeline.shots.length;
+  const isBelow = (ms: number): boolean => ms < minMs - 300;
+  const isAbove = (ms: number): boolean => ms > maxMs + 1500;
+  const off = timeline.shots.filter((t) => isBelow(t.durationMs) || isAbove(t.durationMs));
+  if (off.length === 0) return issues;
+
+  const sorted = timeline.shots.map((t) => t.durationMs).sort((a, b) => a - b);
+  const medianMs = sorted[Math.floor((sorted.length - 1) / 2)] ?? 0;
+  const sameSide = off.every((t) => isAbove(t.durationMs)) || off.every((t) => isBelow(t.durationMs));
+  const share = off.length / total;
+  if (sameSide && share > 0.5) {
+    const above = off.every((t) => isAbove(t.durationMs));
+    const maxChars = Math.floor(((above ? maxMs : minMs) * 5.5) / 1000);
     issues.push(
       warn(
         'V-RHY-003',
-        `档位 [${minMs},${maxMs}] 偏移 ${off.length}/${timeline.shots.length} 镜（${off[0]!.shotId}:${(off[0]!.durationMs / 1000).toFixed(1)}s…）——镜长随配音实测，整片偏档是节奏风格表态，非逐镜过错`,
+        `系统性偏档 ${off.length}/${total} 镜（${Math.round(share * 100)}%）全部${above ? '长于' : '短于'}档位 [${minMs},${maxMs}]：中位 ${(medianMs / 1000).toFixed(1)}s、最长 ${(sorted.at(-1)! / 1000).toFixed(1)}s` +
+          `（上限的 ${(sorted.at(-1)! / maxMs).toFixed(1)} 倍）——这不是剪辑过错：镜长=配音实测，compose 无权改。` +
+          `可做的两件事：① 删句/拆镜，把每镜旁白压到 ≈${maxChars} 字以内；② 换一份档位与内容密度匹配的风格包`,
+      ),
+    );
+  }
+  const extremes = off.filter(
+    (t) => t.durationMs > maxMs * 2 || t.durationMs < Math.max(200, minMs * 0.5),
+  );
+  for (const t of extremes) {
+    issues.push(
+      warn(
+        'V-RHY-003',
+        `镜头 ${t.shotId} 时长 ${(t.durationMs / 1000).toFixed(1)}s 极端偏离档位 [${minMs},${maxMs}]（超上限 2 倍或不足下限一半）——单独点名：这一镜的旁白长度或停顿需要处理`,
+      ),
+    );
+  }
+  const rest = off.filter((t) => !extremes.includes(t));
+  if (rest.length > 2) {
+    issues.push(
+      warn(
+        'V-RHY-003',
+        `档位 [${minMs},${maxMs}] 偏移 ${rest.length}/${timeline.shots.length} 镜（${rest[0]!.shotId}:${(rest[0]!.durationMs / 1000).toFixed(1)}s…）——镜长随配音实测，整片偏档是节奏风格表态，非逐镜过错`,
       ),
     );
   } else {
-    for (const t of off) {
+    for (const t of rest) {
       issues.push(
         warn('V-RHY-003', `镜头 ${t.shotId} 时长 ${(t.durationMs / 1000).toFixed(1)}s 偏离档位区间 [${minMs}, ${maxMs}]`),
       );

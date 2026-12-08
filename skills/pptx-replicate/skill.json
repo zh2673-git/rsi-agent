@@ -1,0 +1,52 @@
+{
+  "name": "pptx-replicate",
+  "version": "0.1.0",
+  "status": "candidate",
+  "description": "课件/演示稿保真复制：把现成 pptx 搬成可编辑副本（页/形状/动画/音视频/背景逐页对齐），用四道机检门验收，而不是照着源重画。",
+  "triggers": [
+    "复制/照做一份课件，动画和音视频也要",
+    "把这份 ppt 做成可编辑副本",
+    "上次重画的效果差，要保真版"
+  ],
+  "inputs": [
+    "源 pptx（普通或 WPS 安全容器）",
+    "可选：源清单 json（无则用 inv.py 采）"
+  ],
+  "outputs": [
+    "outputs/<源名> 复制版.pptx",
+    "inv.json（源基线清单）",
+    "pix.json（逐页像素差异，含归因）",
+    "逐页核对清单 md"
+  ],
+  "acceptance": [
+    {
+      "id": "a1",
+      "criterion": "xmlverify.py 三道纯 XML 门 exit 0：页数、逐页动画条数、媒体引用与签名、背景装配",
+      "check": "assert"
+    },
+    {
+      "id": "a2",
+      "criterion": "逐页像素非零页 ⊆ 已归因集合，每条归因有独立证据（如字体缺失的对称性对照）",
+      "check": "assert"
+    },
+    {
+      "id": "a3",
+      "criterion": "副本可编辑：改字保存后重开读得到，动画/媒体/自有背景未丢",
+      "check": "human"
+    }
+  ],
+  "requires": [],
+  "handoff": [
+    "board:cmd-check",
+    "eval:scorecard"
+  ],
+  "verification": "partial",
+  "source_level": "design",
+  "created_at": "2026-12-04",
+  "parent": null,
+  "legacy": false,
+  "source": {
+    "path": "真实任务 T-20261204-07（U8 第二课时课件 38 页 / 144 动画 / 136 媒体 part）",
+    "imported_at": "2026-12-04"
+  }
+}

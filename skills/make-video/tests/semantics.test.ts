@@ -180,7 +180,7 @@ beforeAll(async () => {
     palette: { primary: '#123456', accent: '#abcdef', neutral: ['#111', '#333', '#777', '#bbb', '#f5f5f5'] },
     type: { families: ['sans-serif'], scale: { title: 0.11, body: 0.05 } },
     motion: { easing: 'power2.out', staggerMs: 120, spring: { stiffness: 170, damping: 14 } },
-    layout: { maxElementsPerShot: 4, whitespace: 8 },
+    layout: { density: 0.3, maxElementsPerShot: 4 },
     effects: { grain: 0.1, vignette: 0.2 },
   } as unknown as StylePack;
 });

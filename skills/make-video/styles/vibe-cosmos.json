@@ -55,8 +55,7 @@
   },
   "layout": {
     "density": 0.35,
-    "maxElementsPerShot": 3,
-    "whitespace": 0.45
+    "maxElementsPerShot": 3
   },
   "motion": {
     "easing": "sine.inOut",
@@ -116,6 +115,13 @@
     "accent": "#FFD75E"
   },
   "visuals": {
+    "range": {
+      "grain": [0.054, 0.21],
+      "vignette": [0.36, 0.59],
+      "bloom": [0.209, 0.513],
+      "intensity": [0.492, 0.672],
+      "titleSize": [96, 110]
+    },
     "dimension": "2d",
     "motifs": [
       "particle-converge",

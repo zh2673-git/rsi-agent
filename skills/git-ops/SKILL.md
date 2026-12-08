@@ -1,6 +1,6 @@
 ---
 name: git-ops
-description: GitHub/git operations for this repo (origin = rsi-agent): repo state queries, commit message drafting with repo conventions, push, PR (gh pr create), release (gh release create). Use when asked to 提交/推送/发 PR/建 release/看仓库状态/写 commit message, or before any git push to origin.
+description: 本仓库 git/GitHub 操作：状态查询、按仓库惯例写 commit message、push、gh pr create、gh release create。触发：提交、推送、发 PR、建 release、看仓库状态。
 origin: user
 ---
 
@@ -112,3 +112,10 @@ bash 直调 `python skills/git-ops/repo_query.py state` 始终可用，两者等
 5. **无探针包装**：整个过程没有出现 `python -c "subprocess...git"` 这类包装，也没有用 `dir` / `findstr` / `type` 代替专用工具（发布链路的查询次数应在个位数）。
 
 反例（一律判不合格）：`git add -A` 后直接 commit；把多个主题塞进一笔提交；release 未给用户过目就创建；force push 到 main；用 python 包装 git 反复确认同一份状态。
+
+## 触发范围（完整描述）
+
+> 目录页只保留一句摘要（单条 120 字符预算，见 `runtime/crates/agent-loop/src/skills.rs`
+> 的 `clamp_desc`）。以下是原先写在 frontmatter `description` 里的全文，逐字保留：
+
+GitHub/git operations for this repo (origin = rsi-agent): repo state queries, commit message drafting with repo conventions, push, PR (gh pr create), release (gh release create). Use when asked to 提交/推送/发 PR/建 release/看仓库状态/写 commit message, or before any git push to origin.

@@ -54,8 +54,7 @@
   },
   "layout": {
     "density": 0.45,
-    "maxElementsPerShot": 4,
-    "whitespace": 0.3
+    "maxElementsPerShot": 4
   },
   "motion": {
     "easing": "power3.out",
@@ -99,6 +98,13 @@
   "references": "kurzgesagt-explainer.references.md",
   "antiPatterns": "kurzgesagt-explainer.anti-patterns.md",
   "visuals": {
+    "range": {
+      "grain": [0.023, 0.088],
+      "vignette": [0.058, 0.094],
+      "bloom": [0.055, 0.135],
+      "intensity": [0.574, 0.784],
+      "titleSize": [100, 116]
+    },
     "dimension": "2d",
     "motifs": [
       "flat-vector",

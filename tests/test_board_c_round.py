@@ -177,6 +177,114 @@ class EvaluationTest(unittest.TestCase):
             self.assertEqual(code, 1, "timeout_secs 超界必须拒绝")
 
 
+    def test_cmd_evidence_records_command_and_log_file(self):
+        """I-4-a：cmd 检查的 evidence 含 command / log_path，且 log_path 指向的文件存在。"""
+        with tempfile.TemporaryDirectory() as td:
+            ws = Path(td)
+            tid = make_task(ws, acceptance=["x"], checks=[
+                {"id": "c1", "kind": "cmd", "name": "打印", "target": "python -c \"print('证据一行')\""},
+            ])
+            code, out = board_json("eval", tid, ws=ws)
+            self.assertEqual(code, 0, out)
+            _, shown = board_json("show", tid, ws=ws)
+            ev = shown["task"]["checks"][0]["evidence"]
+            self.assertEqual(ev["command"], "python -c \"print('证据一行')\"")
+            self.assertIn("log_path", ev, "cmd 证据必须记完整输出的落盘路径")
+            log = ws / ev["log_path"]
+            self.assertTrue(log.is_file(), f"log_path 必须真实存在: {ev['log_path']}")
+            self.assertIn("证据一行", log.read_text(encoding="utf-8"))
+            self.assertIn("证据一行", ev["tail"])
+
+    def test_file_evidence_records_size_and_mtime(self):
+        """I-4：file 分支记大小与修改时间——「存在」与「是刚才那个」是两件事。"""
+        with tempfile.TemporaryDirectory() as td:
+            ws = Path(td)
+            (ws / "artifact.txt").write_text("hello", encoding="utf-8")
+            tid = make_task(ws, checks=[
+                {"id": "c1", "kind": "file", "name": "产物", "target": "artifact.txt"},
+            ])
+            board_json("eval", tid, ws=ws)
+            _, shown = board_json("show", tid, ws=ws)
+            ev = shown["task"]["checks"][0]["evidence"]
+            self.assertEqual(ev["exists"], True)
+            self.assertEqual(ev["size"], 5)
+            self.assertIn("mtime", ev)
+            self.assertTrue(ev["mtime"].endswith("+00:00"), f"mtime 必须是带时区的 ISO: {ev['mtime']}")
+
+    def test_manual_check_writes_no_evidence_file(self):
+        """I-4-b：manual 仍为 skip，且不产生证据文件。"""
+        with tempfile.TemporaryDirectory() as td:
+            ws = Path(td)
+            tid = make_task(ws, checks=[{"id": "c4", "kind": "manual", "name": "人判"}])
+            code, out = board_json("eval", tid, ws=ws)
+            self.assertEqual(code, 0, out)
+            self.assertEqual(out["verdict"], "pending", "只有 manual 时无机器证据可判")
+            _, shown = board_json("show", tid, ws=ws)
+            self.assertEqual(shown["task"]["checks"][0]["status"], "skip")
+            evdir = ws / ".rsi" / "evidence" / tid
+            logs = list(evdir.glob("*.log")) if evdir.is_dir() else []
+            self.assertEqual(logs, [], f"manual 不该留下证据文件: {logs}")
+
+    def test_eval_pass_auto_closes_verifying_task(self):
+        """I-5-a：verifying + 全过 + 步骤全完成 → done，并留 closed_by/closed_at。"""
+        with tempfile.TemporaryDirectory() as td:
+            ws = Path(td)
+            tid = make_task(ws, acceptance=["x"], status="verifying", plan=[
+                {"step": "改代码", "status": "completed", "owner": "self"},
+                {"step": "跑测试", "status": "completed", "owner": "self"},
+            ], checks=[{"id": "c1", "kind": "cmd", "name": "退出 0", "target": "python -c \"pass\""}])
+            code, out = board_json("eval", tid, ws=ws)
+            self.assertEqual(code, 0, out)
+            self.assertEqual(out["verdict"], "pass")
+            self.assertEqual(out["status"], "done", "过线即发证：verifying 全过应自动收口")
+            _, shown = board_json("show", tid, ws=ws)
+            ev = shown["task"]["evaluation"]
+            self.assertEqual(ev["closed_by"], "eval")
+            self.assertTrue(ev["closed_at"])
+            self.assertEqual(shown["task"]["outcomes"], {"brief": "", "pro": ""},
+                             "自动收口不得代写结论——机器写不出「所以呢」")
+
+    def test_eval_pass_keeps_verifying_when_steps_open(self):
+        """I-5-b：仍有 in_progress/pending 步骤时，eval 通过也不转 done。"""
+        with tempfile.TemporaryDirectory() as td:
+            ws = Path(td)
+            tid = make_task(ws, acceptance=["x"], status="verifying", plan=[
+                {"step": "改代码", "status": "completed", "owner": "self"},
+                {"step": "补 PLAN.md", "status": "in_progress", "owner": "self"},
+            ], checks=[{"id": "c1", "kind": "cmd", "name": "退出 0", "target": "python -c \"pass\""}])
+            code, out = board_json("eval", tid, ws=ws)
+            self.assertEqual(code, 0, out)
+            self.assertEqual(out["verdict"], "pass")
+            self.assertEqual(out["status"], "verifying", "步骤没走完不许自动收口")
+
+    def test_done_task_pass_eval_keeps_status_and_no_close_marker(self):
+        """I-5-c：已 done 的任务再跑 eval，状态不变，也不补 closed_by（不是它收的口）。"""
+        with tempfile.TemporaryDirectory() as td:
+            ws = Path(td)
+            tid = make_task(ws, acceptance=["x"], status="done", plan=[
+                {"step": "唯一一步", "status": "completed", "owner": "self"},
+            ], checks=[{"id": "c1", "kind": "cmd", "name": "退出 0", "target": "python -c \"pass\""}])
+            code, out = board_json("eval", tid, ws=ws)
+            self.assertEqual(code, 0, out)
+            self.assertEqual(out["status"], "done")
+            _, shown = board_json("show", tid, ws=ws)
+            self.assertNotIn("closed_by", shown["task"]["evaluation"])
+
+    def test_auto_close_marker_survives_next_upsert(self):
+        """I-5：closed_by/closed_at 必须活过下一次 task-upsert（evaluation 是白名单式重建）。"""
+        with tempfile.TemporaryDirectory() as td:
+            ws = Path(td)
+            tid = make_task(ws, acceptance=["x"], status="verifying", plan=[
+                {"step": "唯一一步", "status": "completed", "owner": "self"},
+            ], checks=[{"id": "c1", "kind": "cmd", "name": "退出 0", "target": "python -c \"pass\""}])
+            board_json("eval", tid, ws=ws)
+            board_json("task-status", tid, "done", ws=ws)
+            _, shown = board_json("show", tid, ws=ws)
+            ev = shown["task"]["evaluation"]
+            self.assertEqual(ev["closed_by"], "eval", "自动收口痕迹被 upsert 抹掉了")
+            self.assertTrue(ev["closed_at"])
+
+
 class ReferenceResolveTest(unittest.TestCase):
     """C2：@引用装载——一次给全，缺失显式上报，不改板。"""
 

@@ -193,6 +193,36 @@ def add_video(slide, path, box, poster=None):
                                   poster_frame_image=poster)
 
 
+def add_pic(slide, ctx, spec):
+    """插一张静态视觉（代码绘制的主视觉 / 横幅 / 图标都走这里）。"""
+    return slide.shapes.add_picture(ctx.path(spec['src']), inches(spec['box'][0]),
+                                    inches(spec['box'][1]), inches(spec['box'][2]),
+                                    inches(spec['box'][3]))
+
+
+def place_visual(slide, sp, tl, ctx):
+    """页型共享的「视觉位」。
+
+    为什么做成共享函数：视觉是版式的一部分，不是内容。八个页型若各画各的，
+    同一种图在不同页就会落在不同高度，翻页时学生的眼睛要重新找位置。
+    这里只认 spec 给的一个 box（位置由排版脚本按每页剩余空间算），
+    页型自己不再管图放哪。
+    """
+    v = sp.get('visual')
+    if not v:
+        return None
+    sh = add_pic(slide, ctx, v)
+    mode = v.get('anim', 'click')
+    flt = v.get('filter', 'wipe(left)')
+    if mode == 'click':
+        tl.click(sh.shape_id, flt)
+    elif mode == 'after':
+        tl.after(sh.shape_id, 'fade')
+    elif mode == 'with':
+        tl.with_(sh.shape_id, 'fade')
+    return sh
+
+
 # ---------------- 页型 ----------------
 def page_cover(prs, s, sp, tl, ctx):
     slide = prs.slides.add_slide(prs.slide_layouts[6])
@@ -233,6 +263,7 @@ def page_section(prs, s, sp, tl, ctx):
         tl.click(s.shapes[-1].shape_id if False else _qid(slide, q), 'wipe(down)')
     for c in chips:
         tl.click(c.shape_id, 'wipe(left)')
+    place_visual(slide, sp, tl, ctx)
     return slide
 
 
@@ -271,6 +302,7 @@ def page_media(prs, s, sp, tl, ctx):
     for p in sp.get('pics', []):
         slide.shapes.add_picture(ctx.path(p['src']), inches(p['box'][0]), inches(p['box'][1]),
                                  inches(p['box'][2]), inches(p['box'][3]))
+    place_visual(slide, sp, tl, ctx)
     add_bar(slide, ctx.theme)
     return slide
 
@@ -307,6 +339,7 @@ def page_fill(prs, s, sp, tl, ctx):
         shp = ctx.add_audio(slide, sp['media']['audio'],
                             sp.get('media_box', [8.2, 3.2, 4.4, 2.9]))
         tl.play_media(shp.shape_id, sp['media'].get('dur_ms', 30000))
+    place_visual(slide, sp, tl, ctx)
     add_bar(slide, ctx.theme)
     return slide
 
@@ -335,6 +368,7 @@ def page_read(prs, s, sp, tl, ctx):
     for p in sp.get('pics', []):
         slide.shapes.add_picture(ctx.path(p['src']), inches(p['box'][0]), inches(p['box'][1]),
                                  inches(p['box'][2]), inches(p['box'][3]))
+    place_visual(slide, sp, tl, ctx)
     add_bar(slide, ctx.theme)
     return slide
 
@@ -361,10 +395,13 @@ def page_choose(prs, s, sp, tl, ctx):
     for a in sp.get('answers', []):
         c = add_chip(slide, a['box'], a['text'], a.get('size'))
         tl.after(c.shape_id, 'fade')
+    for p in sp.get('pics', []):
+        add_pic(slide, ctx, p)
     m = sp.get('media') or {}
     if m.get('video'):
         shp = add_video(slide, ctx.path(m['video']), sp.get('media_box', [1.6, 3.5, 6.4, 3.2]))
         tl.play_media(shp.shape_id, m.get('dur_ms', 60000))
+    place_visual(slide, sp, tl, ctx)
     add_bar(slide, ctx.theme)
     return slide
 
@@ -395,6 +432,9 @@ def page_venn(prs, s, sp, tl, ctx):
         sh = add_text(slide, c['box'], c['text'], c.get('size', STD['sz_body']),
                       c.get('color', STD['c_dark']), PP_ALIGN.CENTER, MSO_ANCHOR.TOP)
         tl.click(sh.shape_id, 'fade')
+    for p in sp.get('pics', []):
+        add_pic(slide, ctx, p)
+    place_visual(slide, sp, tl, ctx)
     add_bar(slide, ctx.theme)
     return slide
 

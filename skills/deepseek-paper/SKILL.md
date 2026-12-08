@@ -1,6 +1,6 @@
 ---
 name: deepseek-paper
-description: 把项目记录写成 DeepSeek 官方技术报告风格的论文：先从项目里挖研究点建证据账本，再按 DeepSeek 骨架/措辞/图表规范成稿并机检。Invoke when 要写论文/技术报告/把项目沉淀成论文，或要模仿 DeepSeek 论文风格。
+description: 把项目记录写成 DeepSeek 官方技术报告风格的论文：先从项目挖研究点建证据账本，再按骨架/措辞/图表规范成稿并机检。触发：写论文、技术报告、模仿 DeepSeek 风格。
 origin: user
 ---
 
@@ -106,3 +106,10 @@ paper_render   Markdown → 单文件 HTML + DOCX（交付给人读的形态）
 | 查本技能为什么这样设计（成熟度/算子/档位/单元失败信号/裁决优先级） | `registry/skill-contract.md` |
 | 查行业还原（角色谱系/工件链/裁决权/真实反例/未验证假设） | `registry/profession-map.md` |
 | 填素材 / 填账本 / 填空摘要 / 填图表数据 | `templates/01-项目素材卡.md`、`templates/02-证据账本.json`、`templates/03-摘要填空.md`、`templates/04-贡献与结论填空.md`、`templates/05-图表数据.json` |
+
+## 触发范围（完整描述）
+
+> 目录页只保留一句摘要（单条 120 字符预算，见 `runtime/crates/agent-loop/src/skills.rs`
+> 的 `clamp_desc`）。以下是原先写在 frontmatter `description` 里的全文，逐字保留：
+
+把项目记录写成 DeepSeek 官方技术报告风格的论文：先从项目里挖研究点建证据账本，再按 DeepSeek 骨架/措辞/图表规范成稿并机检。Invoke when 要写论文/技术报告/把项目沉淀成论文，或要模仿 DeepSeek 论文风格。

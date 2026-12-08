@@ -26,11 +26,11 @@
     "colorArc": "深底开场 → 亮字断言 → 强调色重点 → 反差翻转 → 金句定格"
   },
   "type": {
-    "families": ["'Microsoft YaHei','PingFang SC','Arial Black',sans-serif"],
+    "families": ["'Arial Black',SimHei,'Microsoft YaHei',sans-serif"],
     "scale": {"title": 0.15, "body": 0.05},
     "tracking": {"title": -0.03}
   },
-  "layout": {"density": 0.45, "maxElementsPerShot": 2, "whitespace": 0.3},
+  "layout": {"density": 0.45, "maxElementsPerShot": 2},
   "motion": {
     "easing": "back.out(2.6)",
     "intensity": 0.8,
@@ -52,9 +52,15 @@
   "antiPatterns": "talking-head-punch.anti-patterns.md",
   "subtitlePolicy": "word",
   "visuals": {
+    "range": {
+      "vignette": [0.058, 0.094],
+      "bloom": [0.028, 0.068],
+      "intensity": [0.656, 0.896],
+      "titleSize": [151, 173]
+    },
     "dimension": "2d",
     "motifs": ["punch-subtitle", "word-pop", "kinetic-word", "emphasis-scale"],
-    "sceneBias": ["kinetic-type", "typography"],
+    "sceneBias": ["kinetic-type", "talking-head", "typography"],
     "sceneDeny": ["deep-stage", "atmosphere", "paper-stage"],
     "texture": ["clean"],
     "note": "字是主体：逐词弹出与重音放大；背景只做节奏衬底，2D 禁立体、禁氛围空镜抢戏"

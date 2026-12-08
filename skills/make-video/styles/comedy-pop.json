@@ -41,7 +41,8 @@
   },
   "type": {
     "families": [
-      "'Microsoft YaHei','PingFang SC','Arial Black',sans-serif"
+      
+      "'Arial Black',SimHei,'Microsoft YaHei',sans-serif"
     ],
     "scale": {
       "title": 0.13,
@@ -53,8 +54,7 @@
   },
   "layout": {
     "density": 0.5,
-    "maxElementsPerShot": 4,
-    "whitespace": 0.25
+    "maxElementsPerShot": 4
   },
   "motion": {
     "easing": "back.out(2.2)",
@@ -100,6 +100,13 @@
   "antiPatterns": "comedy-pop.anti-patterns.md",
   "subtitlePolicy": "keyword",
   "visuals": {
+    "range": {
+      "grain": [0.036, 0.14],
+      "vignette": [0.108, 0.177],
+      "bloom": [0.138, 0.338],
+      "intensity": [0.697, 0.952],
+      "titleSize": [130, 150]
+    },
     "dimension": "css3d",
     "motifs": [
       "heroic-low-angle",

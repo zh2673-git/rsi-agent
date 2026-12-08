@@ -1,6 +1,6 @@
 ---
 name: project-dev
-description: Meta-methodology orchestrator for project-level work (build-from-scratch / reverse architecture reading / iterative optimization). Decides the working mode, routes phases to companion skills (repo-explorer = reverse reading, tdd = verification), enforces the PLAN.md iteration loop and P/Q/I acceptance. Load FIRST for 做项目/从零开发/设计方案/重构优化/大文件拆分/解读分析项目; skip for small one-off edits.
+description: 项目级方法论编排：定工作模式（从零开发/逆向阅读/迭代优化），路由 repo-explorer 与 tdd，强制 PLAN.md 迭代与 P/Q/I 验收。做项目、重构、大文件拆分先 load。
 origin: preset
 ---
 
@@ -99,3 +99,10 @@ origin: preset
 - [ ] 正向模式无 program.md 时先出草稿并等待确认，草稿含主要消费者判定；
 - [ ] 消费者含 agent 时调用面契约入时空契约；逆向报告含可调用面结论；
 - [ ] 优化模式有 PLAN 轨迹与回退点，测试未全绿不宣称完成。
+
+## 触发范围（完整描述）
+
+> 目录页只保留一句摘要（单条 120 字符预算，见 `runtime/crates/agent-loop/src/skills.rs`
+> 的 `clamp_desc`）。以下是原先写在 frontmatter `description` 里的全文，逐字保留：
+
+Meta-methodology orchestrator for project-level work (build-from-scratch / reverse architecture reading / iterative optimization). Decides the working mode, routes phases to companion skills (repo-explorer = reverse reading, tdd = verification), enforces the PLAN.md iteration loop and P/Q/I acceptance. Load FIRST for 做项目/从零开发/设计方案/重构优化/大文件拆分/解读分析项目; skip for small one-off edits.

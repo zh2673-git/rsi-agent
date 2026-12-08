@@ -69,6 +69,10 @@ MAX_TAG = 32
 MAX_ID = 40
 # 评价体系（C1）：acceptance = 人读的标准；checks = 机跑的证明；evaluation = 跑出来的结论。
 MAX_CHECKS = 30
+# I-4 证据落盘：一次检查的完整输出上限。evidence 只留尾部 2000 字，中段（多行报错、
+# 表格、diff）事后要靠这个文件复核；单文件设上限防一条刷屏命令写满磁盘。
+_EVIDENCE_MAX_BYTES = 512 * 1024
+_EVIDENCE_TAIL = 2000
 MAX_CMD = 500
 CHECK_KINDS = ("cmd", "file", "grep", "manual")
 CHECK_STATUSES = ("pending", "pass", "fail", "skip")
@@ -590,6 +594,12 @@ def validate_task(raw: dict, existing: dict | None) -> dict:
         "skip": int(evaluation.get("skip") or 0) if isinstance(evaluation.get("skip"), (int, float)) else 0,
         "note": _str(evaluation.get("note"), "evaluation.note", MAX_NOTE, required=False),
     }
+    # I-5：自动收口的留痕键。本函数对 evaluation 是**白名单式重建**，故新键必须在这里
+    # 显式放行——否则 cmd_eval 写下的 closed_by/closed_at 会被下一次 task-upsert 抹掉，
+    # 表现是「自动收口过一次，后来痕迹就没了」。
+    for k in ("closed_by", "closed_at"):
+        if evaluation.get(k):
+            task["evaluation"][k] = _str(evaluation.get(k), f"evaluation.{k}", 40, required=False)
 
     # 验收闸：进 verifying/done 时 acceptance 不得为空（提示级——回写 warn 不阻断，
     # 因为「改一个错别字」这类任务写不出有意义验收项，硬闸会逼模型编造）。
@@ -691,13 +701,44 @@ def check_acceptance_warning(task: dict) -> str | None:
 # ── 命令 ─────────────────────────────────────────────────────────────────────
 
 
-def _run_check(check: dict, ws: Path) -> dict:
+def _evidence_log(log_dir: Path | None, check_id: str, text: str) -> str | None:
+    """I-4：把一次检查的完整输出落盘，返回相对 data_root 的路径；失败返回 None。
+
+    为什么要有这条通道：evidence 里只留尾部 2000 字，中段（多行报错、表格、diff）
+    事后无法复核——「跑过了」与「跑出了什么」是两件事。
+
+    落盘失败必须返回 None 而不是抛：这是证据便利通道，不是判定前提，绝不能因为
+    写不了日志就让一条本来 pass 的检查变成异常（与 bash 工具溢出落盘同一条纪律）。
+    """
+    if log_dir is None:
+        return None
+    try:
+        log_dir.mkdir(parents=True, exist_ok=True)
+        safe = "".join(ch if (ch.isalnum() or ch in "-_") else "_" for ch in str(check_id))[:40] or "check"
+        p = log_dir / f"{safe}.log"
+        body = text.encode("utf-8")
+        if len(body) > _EVIDENCE_MAX_BYTES:
+            body = body[:_EVIDENCE_MAX_BYTES] + (
+                f"\n…[证据上限 {_EVIDENCE_MAX_BYTES // 1024}KB，其后 "
+                f"{len(body) - _EVIDENCE_MAX_BYTES} 字节未写入]…\n"
+            ).encode("utf-8")
+        p.write_bytes(body)
+        try:
+            return p.relative_to(data_root()).as_posix()
+        except ValueError:
+            return str(p)
+    except OSError:
+        return None
+
+
+def _run_check(check: dict, ws: Path, log_dir: Path | None = None) -> dict:
     """跑一条可执行验收，返回 {status, evidence}。超过 scope 的条目记 skip 而非 fail：
 
     - `manual` 永远 skip（待人判，agent 不能自己给自己判过）；
-    - `file` 只判存在性（内容判定交给 grep）；
+    - `file` 只判存在性（内容判定交给 grep），附带大小与修改时间；
     - `grep` 走纯 Python 扫描（不引第三方、不依赖 PATH 里的 findstr）；
-    - `cmd` 走 shell，超时或非零退出即 fail，输出尾部 400 字进 evidence。
+    - `cmd` 走 shell，超时或非零退出即 fail，输出尾部 2000 字进 evidence，
+      完整输出落盘到 `log_dir/<check>.log` 并记 `log_path`（I-4）。
     """
     kind = check.get("kind")
     ev: dict = {"at": now_iso()}
@@ -711,8 +752,15 @@ def _run_check(check: dict, ws: Path) -> dict:
             exists = p.exists()
         except OSError:
             exists = False
+        info: dict = {}
+        try:
+            st = p.stat()
+            info = {"size": st.st_size,
+                    "mtime": datetime.fromtimestamp(st.st_mtime, timezone.utc).isoformat()}
+        except OSError:
+            info = {}  # 不存在就是没有大小/时间，不留半截字段
         return {"status": "pass" if exists else "fail",
-                "evidence": {**ev, "path": target, "exists": exists}}
+                "evidence": {**ev, "path": target, "exists": exists, **info}}
     if kind == "grep":
         pattern = str(check.get("pattern") or target)
         scope = str(check.get("scope") or ".")
@@ -766,12 +814,19 @@ def _run_check(check: dict, ws: Path) -> dict:
             r = subprocess.run(target, shell=True, cwd=cwd, capture_output=True,
                                text=True, encoding="utf-8", errors="replace", timeout=to)
         except subprocess.TimeoutExpired:
-            return {"status": "fail", "evidence": {**ev, "timeout_secs": to}}
+            return {"status": "fail",
+                    "evidence": {**ev, "command": target, "timeout_secs": to}}
         except OSError as e:
-            return {"status": "fail", "evidence": {**ev, "error": str(e)}}
-        tail = ((r.stdout or "") + (r.stderr or "")).strip()[-400:]
-        return {"status": "pass" if r.returncode == 0 else "fail",
-                "evidence": {**ev, "exit_code": r.returncode, "tail": tail}}
+            return {"status": "fail",
+                    "evidence": {**ev, "command": target, "error": str(e)}}
+        raw_out = (r.stdout or "") + (r.stderr or "")
+        # I-4：先落盘再截尾——反过来的话落下的就是被截过的那份，等于没留证据。
+        log_path = _evidence_log(log_dir, str(check.get("id") or "check"), raw_out)
+        evidence = {**ev, "command": target, "exit_code": r.returncode,
+                    "tail": raw_out.strip()[-_EVIDENCE_TAIL:]}
+        if log_path:
+            evidence["log_path"] = log_path
+        return {"status": "pass" if r.returncode == 0 else "fail", "evidence": evidence}
     return {"status": "skip", "evidence": {**ev, "reason": f"未实现的 kind: {kind}"}}
 
 
@@ -790,13 +845,17 @@ def cmd_eval(args: argparse.Namespace) -> dict:
         )
     only = {c.strip() for c in (args.only or "").split(",") if c.strip()}
     ws = workspace_root()
+    # I-4：证据根从 `board_path()` 派生（`<数据根>/.rsi/evidence/<task>/`），不从
+    # workspace_root() 派生——看板跟着 RSI_HOME 走，证据必须跟着同一本账走，
+    # 否则 CLI 跑出来的证据和 UI 展示的位置是两个目录（data_root 的教训）。
+    ev_dir = board_path().parent / "evidence" / str(task.get("id") or args.id)
     results, npass, nfail, nskip = [], 0, 0, 0
     for c in checks:
         if only and c.get("id") not in only:
             results.append({"id": c.get("id"), "status": c.get("status", "pending"),
                             "kept": True})
             continue
-        r = _run_check(c, ws)
+        r = _run_check(c, ws, ev_dir)
         c["status"] = r["status"]
         c["evidence"] = r["evidence"]
         c["last_run"] = now_iso()
@@ -815,6 +874,16 @@ def cmd_eval(args: argparse.Namespace) -> dict:
     task["checks"] = checks
     if verdict == "fail" and task.get("status") in ("verifying", "done"):
         task["status"] = "doing"  # 验收挂了不许停在验收/完成态（把「假完成」退回执行）
+    # I-5：过线即发证。三条同时成立才收口——① 全过；② 已在验收态（planning/doing 还在干活，
+    # 不替人提前宣告完成）；③ 没有未完成的计划步骤（证据只覆盖 checks，步骤是人的账）。
+    # 只写 closed_by/closed_at 留痕，**不写 outcomes**：机器写不出「所以呢」，那仍归代理。
+    steps = task.get("plan") if isinstance(task.get("plan"), list) else []
+    open_steps = [s for s in steps if isinstance(s, dict)
+                  and s.get("status") in ("pending", "in_progress")]
+    if verdict == "pass" and task.get("status") == "verifying" and not open_steps:
+        task["status"] = "done"
+        task["evaluation"]["closed_by"] = "eval"
+        task["evaluation"]["closed_at"] = now_iso()
     task["updated_at"] = now_iso()
     save(board)
     out = {"ok": True, "id": args.id, "verdict": verdict,

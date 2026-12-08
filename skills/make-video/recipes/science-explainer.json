@@ -75,27 +75,10 @@
     "rationale": "科普需要复杂系统可视化 + 故事化人格：kurzgesagt-explainer 给扁平色块与流程图，keynote-minimal 给克制排版与清晰层级，bright-paper 给纸面结构和清晰的证据层次，vox-explainer 给单一强调色编码与层级缩放的信息图"
   },
   "pacing": {
-    "curve": "three-act",
-    "shotLenMs": [
-      1800,
-      3200
-    ],
-    "breathEvery": 5,
-    "comedyBeat": false
+    "curve": "three-act"
   },
   "density": "high",
-  "subtitles": "关键词高亮（Mayer 信号原则）",
-  "headTail": {
-    "head": "钩子大字卡",
-    "tail": "订阅引导尾"
-  },
-  "sound": {
-    "bgmArc": "轻快→专注→明亮",
-    "sfxSet": [
-      "whoosh",
-      "pop"
-    ]
-  },
+
   "templates": [
     "typography",
     "chart",
@@ -110,19 +93,13 @@
   ],
   "durationTiers": {
     "0-5": {
-      "wordsPerMin": 130,
-      "structure": "钩子前置，单章节",
-      "chapters": 0
+      "wordsPerMin": 130
     },
     "5-10": {
-      "wordsPerMin": 150,
-      "structure": "完整三幕，2-4 章节标记",
-      "chapters": 3
+      "wordsPerMin": 150
     },
     "10+": {
-      "wordsPerMin": 160,
-      "structure": "多章节 + 回顾锚点",
-      "chapters": 5
+      "wordsPerMin": 160
     }
   }
 }

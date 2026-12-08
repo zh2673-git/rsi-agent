@@ -30,7 +30,7 @@
     "scale": {"title": 0.11, "body": 0.038},
     "tracking": {"title": -0.01}
   },
-  "layout": {"density": 0.4, "maxElementsPerShot": 3, "whitespace": 0.3},
+  "layout": {"density": 0.4, "maxElementsPerShot": 3},
   "motion": {
     "easing": "back.out(2.4)",
     "intensity": 0.85,
@@ -52,6 +52,13 @@
   "antiPatterns": "pixar-2d.anti-patterns.md",
   "subtitlePolicy": "full",
   "visuals": {
+    "range": {
+      "grain": [0.009, 0.035],
+      "vignette": [0.058, 0.094],
+      "bloom": [0.044, 0.108],
+      "intensity": [0.697, 0.952],
+      "titleSize": [111, 127]
+    },
     "dimension": "2d",
     "motifs": ["squash-stretch", "anticipation", "round-form", "expressive-face"],
     "sceneBias": ["paper-stage", "comparison"],

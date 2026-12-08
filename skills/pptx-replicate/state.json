@@ -1,0 +1,14 @@
+{
+  "skill": "pptx-replicate",
+  "status": "candidate",
+  "updated_at": "2026-12-04T00:00:00+08:00",
+  "versions": [
+    {
+      "version": "0.1.0",
+      "score": null,
+      "signals": ["E3"],
+      "at": "2026-12-04T00:00:00+08:00",
+      "note": "来自一次真实交付（38 页课件 174.7 MB，四道门全过，唯一非零页已归因为缺字体）。仅 1 例，故 verification=partial，未晋升 active。"
+    }
+  ]
+}

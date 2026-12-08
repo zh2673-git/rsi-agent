@@ -3,30 +3,55 @@
 <head>
 <meta charset="utf-8">
 <style>
+  :root { --pad: {{STAGE_PAD}}; }
   html, body { margin: 0; height: 100%; overflow: hidden; }
   body { font-family: {{FONT}}; background: {{NEUTRAL_4}}; }
   .stage { position: relative; width: 100%; height: 100%; display: flex; flex-direction: column; justify-content: center; padding: calc(var(--pad) * 1%) calc(var(--pad) * 1.1%); box-sizing: border-box; }
-  .title { font-size: {{TITLE_SIZE}}px; font-weight: 700; color: {{NEUTRAL_0}}; margin-bottom: 7%; text-align: center; }
+  .title { font-size: {{TITLE_SIZE}}px; font-weight: 700; color: {{NEUTRAL_0}}; margin-bottom: 6%; text-align: center; }
   .versus { display: flex; gap: 4%; align-items: stretch; }
-  .side { flex: 1; background: {{NEUTRAL_3}}; border-radius: 16px; padding: 6% 5%; box-shadow: 0 10px 40px rgba(0,0,0,0.35); }
+  .side { flex: 1; background: {{NEUTRAL_3}}; border-radius: 16px; padding: 5% 4.5%; box-shadow: 0 10px 40px rgba(0,0,0,0.35); }
   .side.right { border: 2px solid {{ACCENT}}; }
-  .side h3 { margin: 0 0 1em; font-size: {{BODY_SIZE}}px; color: {{NEUTRAL_2}}; font-weight: 600; }
+  .side h3 { margin: 0 0 1.2em; font-size: calc({{BODY_SIZE}}px * 0.82); letter-spacing: 0.16em; text-transform: uppercase; color: {{NEUTRAL_2}}; font-weight: 700; }
   .side.right h3 { color: {{ACCENT}}; }
-  .side p { margin: 0; font-size: {{TITLE_SIZE}}px; font-weight: 700; color: {{NEUTRAL_0}}; line-height: 1.3; }
+  /* 两侧主体原来是 ◯ / ● 两个几何符号——那不是内容，是占位符。
+     没有内容层的对比镜 =「两个色块 + 一个 VS」，观众读完不知道在比什么。
+     改成「对照物的名字 + 一句注解」，字号从 TITLE_SIZE 收到 BODY_SIZE：
+     原来 p 用 TITLE_SIZE 只能装下一个字符，所以模板作者只好塞 ◯。 */
+  .side p { margin: 0; font-size: calc({{BODY_SIZE}}px * 1.05); font-weight: 700; color: {{NEUTRAL_0}}; line-height: 1.4; }
   .vs { align-self: center; font-size: {{TITLE_SIZE}}px; font-weight: 700; color: {{PRIMARY}}; }
-  .note { margin-top: 7%; text-align: center; font-size: {{BODY_SIZE}}px; color: {{NEUTRAL_2}}; }
-  .grain, .vignette, .letterbox { position: absolute; inset: 0; pointer-events: none; }
+  .note { margin-top: 6%; text-align: center; font-size: {{BODY_SIZE}}px; color: {{NEUTRAL_2}}; }
+  /* 对照是否成立由内容层判（SIDES）：切不出第二方时收起 VS 与右卡，
+     换成单侧陈述——摆着空的右卡不是「留白」，是伪对照。 */
+  .versus[data-sides="1"] { display: none; }
+  .single { display: none; flex-direction: column; gap: 1.4em; align-items: center; text-align: center; }
+  .versus[data-sides="1"] ~ .single { display: flex; }
+  .single-tag { margin: 0; font-size: calc({{BODY_SIZE}}px * 0.82); letter-spacing: 0.16em; text-transform: uppercase; color: {{ACCENT}}; font-weight: 700; }
+  .single-note { margin: 0; font-size: calc({{TITLE_SIZE}}px * 0.62); font-weight: 700; color: {{NEUTRAL_0}}; line-height: 1.35; max-width: 78%; }
+.grain, .vignette, .letterbox { position: absolute; inset: 0; pointer-events: none; }
   .letterbox { display: {{LETTERBOX}}; background: linear-gradient(to bottom, #000 0 8%, transparent 8% 92%, #000 92% 100%); }
 </style>
 </head>
 <body data-scene-id="{{SCENE_ID}}">
   <div class="stage">
     <div class="title">{{TITLE}}</div>
-    <div class="versus">
-      <div class="side left"><p>◯</p></div>
+    <div class="versus" data-sides="{{SIDES}}">
+      <div class="side left">
+        <h3>{{LEFT_TAG}}</h3>
+        <p>{{LEFT_NOTE}}</p>
+      </div>
       <div class="vs">VS</div>
-      <div class="side right"><p>●</p></div>
+      <div class="side right">
+        <h3>{{RIGHT_TAG}}</h3>
+        <p>{{RIGHT_NOTE}}</p>
+      </div>
     </div>
+    <!-- 旁白里切不出第二方时，「并排对照」就是伪对照：左半边有话说，右半边空着。
+         这类镜退化成「单侧陈述」——只有一个主体、一句注解，不再摆出 VS 的姿态。 -->
+    <div class="single">
+      <h3 class="single-tag">{{LEFT_TAG}}</h3>
+      <p class="single-note">{{LEFT_NOTE}}</p>
+    </div>
+    <div class="note">{{SUB_LINE}}</div>
   </div>
   <div class="letterbox"></div>
   <div class="grain" style="opacity:{{GRAIN}}"></div>
@@ -36,13 +61,14 @@
     document.addEventListener('DOMContentLoaded', function () {
       MV.enter('.title', { easing: '{{EASING}}', duration: {{DURATION}} });
       // 错峰入场：两侧压后不同时响（y2 的「材料冲印件落下」语汇）
-      MV.staggeredIn('.side', { delay: 60, secondary: 200, tertiary: 320 });
-      MV.enter('.vs', { easing: '{{EASING}}', duration: 400, delay: {{STAGGER}} * 2, from: { opacity: 0, scale: 2 } });
+      // 单侧形态下 .side/.vs 被收起，改成给 .single 做同一套动作
+      MV.staggeredIn('.side, .single-tag', { delay: 60, secondary: 200, tertiary: 320 });
+      MV.enter('.vs, .single-note', { easing: '{{EASING}}', duration: 400, delay: {{STAGGER}} * 2, from: { opacity: 0, scale: 2 } });
       MV.performance('.side.right', { stiffness: {{SPRING_STIFFNESS}}, damping: {{SPRING_DAMPING}} });
 
       // 左右对峙：两侧缓慢呼吸（对立张力），VS 脉冲——入场完不能死
-      MV.motifLoop('.side', { kind: 'breathe', amp: 0.8, duration: 1600, span: 16 });
-      MV.motifLoop('.vs', { kind: 'pulse', amp: 0.9, duration: 1200, span: 16 });
+      MV.motifLoop('.side, .single-note', { kind: 'breathe', amp: 0.8, duration: 1600, span: 16 });
+      MV.motifLoop('.vs, .single-tag', { kind: 'pulse', amp: 0.9, duration: 1200, span: 16 });
     });
   </script>
 </body>

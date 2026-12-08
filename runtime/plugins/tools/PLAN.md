@@ -101,3 +101,46 @@
 - `python -m pytest tests -q`：**428 passed**（改动前后同值，无回归）。
 - `python scripts/apply-tool-patches.py --dry-run`：`FAIL` 0 行；`p6-bash-scan-perf-1`
   二次执行为 `OK 已应用过（applied_marker 命中）`。
+
+## I 轮改动（I-2 bash 溢出落盘）
+
+### I-2 截断前把完整输出落盘（`tools/bash.py`）
+
+- 现状（改前）：`_MAX_OUTPUT = 64*1024`（`bash.py:40`），超过就只留头 40,000 字节 +
+  尾 20,000 字节，中段换成「约 N KB 略去」——**中段是永久丢弃**：被淹没的报错、表格、
+  diff 再也取不回来，模型只能看到一句「略去了多少」。
+- 改后：常量 `_SPILL_DIR = ".scratch/tool-output"` / `_SPILL_KEEP = 50` /
+  `_SPILL_MAX_BYTES = 8MB`（`bash.py:46-51`）；`_prune_spill`（`:364-377`）按 mtime
+  只留最近 50 个 `.log`；`_spill_output`（`:380-410`）返回
+  `(工作区相对路径, 落盘字节数)`；`_result`（`:413-430`）在拼完 head+tail 之后
+  **拿未截断的 `result["output"]` 落盘**（`:424`），再追加
+  「…[完整输出：<rel>（N 字节）]…」（`:428`）并写入 `result["output_file"]`（`:427`）。
+- 为什么先落盘再截尾：反过来的话落下的就是被截过的那份，等于没留证据（与
+  `board.py::_run_check` 的 cmd 分支同一条纪律）。
+- 为什么落盘失败返回 `None` 而不抛：这是便利通道，不是正确性前提，绝不能因为写不了
+  日志就让命令结果本身丢失（与 `_run_bash` 里「追溯失败不影响命令结果」同一条纪律）。
+- 文件名为什么是 `<YYYYmmdd-HHMMSS>-<uuid8>.log` 而不是计划文档写的
+  `<tool_call_id>.log`：`_result` 拿不到 tool_call_id / session，那种命名在这里不可
+  实现；本地生成时间戳 + uuid4 前 8 位，既唯一又能按时间排序清理。
+- 为什么这些文件不会污染写追溯快照：`_scan_zone` 遍历时对 `entry.name.startswith(".")`
+  的目录直接剪掉（`bash.py:163`），`.scratch/` 整棵子树不进快照，故落盘不产生假的
+  「本轮修改了文件」账目。
+- 描述（给模型的工具说明）：`bash.py:479`（沙箱支）与 `:497`（直连支）各加一句
+  「Output over 64KB is spilled to .scratch/tool-output/<stamp>-<rand>.log (latest 50 kept)
+  and the returned text names that file - read it back with read_file when the middle of
+  the output matters.」
+  **锚点约束**：这句必须放在 kill-by-PID 那句**之后**。`scripts/patches/k7c-desc-sandbox.json`
+  与 `k7d-desc-direct.json` 的锚点是连续的 `:5-6` 两行（沙箱提示 + kill 提示），
+  插在中间会让两个补丁的锚点断裂、`--dry-run` 转红。这条是本次踩到的坑，写在这里
+  防止后来者「顺手把新句子挪到前面」。
+- 测试：`tests/test_bash_overflow.py`（5 例，0.058 s）——
+  ① 小输出原样、不建 spill 目录；② 110 KB 输出保留头尾、丢中段、`output_file` 存在且
+  内容等于原始全文；③ 预置 60 个旧 `.log` → 清理后恰 50 个且最旧的 `old059` 被删；
+  ④ monkeypatch `_SPILL_MAX_BYTES=1000` → 落盘 1000 字节且带「其后 N 字节未写入」标记；
+  ⑤ 落盘失败（把 spill 目录换成同名普通文件）返回 `None`，截断语义不受影响。
+
+### 本轮验证
+
+- `python -m unittest` 跑 `tests/test_bash_overflow.py`：**5 passed**（0.058 s）。
+- 全量补丁 `--dry-run`：`k7c` / `k7d` / `p6-bash-scan-perf-1` 三条与 bash 相关的补丁
+  仍为 `OK`，无新增 FAIL（其余 FAIL 见 `scripts/PLAN.md` 的「范围外」清单）。

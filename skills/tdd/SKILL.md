@@ -1,6 +1,6 @@
 ---
 name: tdd
-description: Test-driven verification discipline - the Q executor of the P/Q/I acceptance loop. Run the workspace test suite with the run_tests companion tool after every substantive edit; baseline first, small steps, red means not done. Also guards invariants (no regression, init/destroy pairing, no unbounded loops). Triggers: 改完验证/补测试/跑测试. Orchestrated by project-dev (验证阶段).
+description: 改完就验证：每次实质修改后跑 run_tests（先测基线、小步、红即未完成），守回归/初始化配对/无界循环三条不变量。触发：改完验证、补测试、跑测试。
 tools: tools.json
 origin: preset
 ---
@@ -46,3 +46,10 @@ python -m unittest / npm test，不接受任意命令。装载后（skill_instal
 - [ ] 动手前跑过基线，并显式区分既有失败；
 - [ ] 每个逻辑完整的修改后都跑过 run_tests；
 - [ ] 最终回答包含 P/Q/I 状态；未全绿时没有使用「完成」。
+
+## 触发范围（完整描述）
+
+> 目录页只保留一句摘要（单条 120 字符预算，见 `runtime/crates/agent-loop/src/skills.rs`
+> 的 `clamp_desc`）。以下是原先写在 frontmatter `description` 里的全文，逐字保留：
+
+Test-driven verification discipline - the Q executor of the P/Q/I acceptance loop. Run the workspace test suite with the run_tests companion tool after every substantive edit; baseline first, small steps, red means not done. Also guards invariants (no regression, init/destroy pairing, no unbounded loops). Triggers: 改完验证/补测试/跑测试. Orchestrated by project-dev (验证阶段).

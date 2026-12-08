@@ -30,7 +30,7 @@
     "scale": {"title": 0.09, "body": 0.034},
     "tracking": {"title": 0.08}
   },
-  "layout": {"density": 0.28, "maxElementsPerShot": 2, "whitespace": 0.5},
+  "layout": {"density": 0.28, "maxElementsPerShot": 2},
   "motion": {
     "easing": "power2.inOut",
     "intensity": 0.6,
@@ -52,6 +52,13 @@
   "antiPatterns": "wongkar-wai.anti-patterns.md",
   "subtitlePolicy": "full",
   "visuals": {
+    "range": {
+      "grain": [0.09, 0.35],
+      "vignette": [0.324, 0.531],
+      "bloom": [0.275, 0.675],
+      "intensity": [0.492, 0.672],
+      "titleSize": [90, 104]
+    },
     "dimension": "mixed",
     "motifs": ["step-print", "motion-blur", "warm-neon", "off-center-frame"],
     "sceneBias": ["atmosphere", "depth-layers"],

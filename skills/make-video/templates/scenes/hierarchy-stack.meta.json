@@ -2,7 +2,8 @@
   "id": "hierarchy-stack",
   "name": "层级堆栈",
   "grammar": [
-    "y7_system_map"
+    "y7_system_map",
+    "y5_kinetic_type"
   ],
   "motifs": [
     "breathe",

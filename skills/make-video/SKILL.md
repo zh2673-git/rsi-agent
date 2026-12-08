@@ -133,15 +133,15 @@ cd skills/make-video && npm test && git add -A && git commit -m "fix: ..." && gi
 | 吉卜力/手绘/水彩纸感/自然光 | `ghibli-painterly` | 水彩纸感手绘云，风与自然光 | story/kids | 2d |
 | 皮克斯/卡通/角色表演 | `pixar-2d` | 圆润形体，夸张表演，暖调 | story/kids | 2d |
 | Vox/解释型新闻/单一强调色 | `vox-explainer` | 扁平矢量信息图，单一强调色编码 | science-explainer/news | 2d |
-| 塔可夫斯基/极慢/诗性长镜 | `tarkovsky-pacing` | 长镜凝视自然元素，极慢节奏 | documentary-mood | 2d |
+| 塔可夫斯基/极慢/诗性长镜 | `tarkovsky-pacing` | 极慢长镜**节奏预设**（母题只约束提示词，模板无硬编码视觉） | documentary-mood | 2d |
 | 古典剪辑/连续性/正反打 | `classical-continuity` | 180°线/视线匹配，无痕叙事 | story/interview | 2d |
 | 口播/大字幕/梗图/逐词强调 | `talking-head-punch` | 动态排版逐词击打，梗卡强调 | short-vibe/news-brief | 2d |
 | 王家卫/抽帧/慢门/霓虹 | `wongkar-wai` | 浓艳霓虹×慢门拖影，偏心构图 | documentary-mood/short-vibe | 2d |
 | MV/卡点/混剪/强拍切 | `mtv-beat` | 强拍切点×频闪分屏，速度渐变 | short-vibe/promo | 2d |
 
 菜单未命中 → 先按六轴找最近 recipe+style（匹配优先），差异大才走沉淀。
-**素材语言速查**：`comedy-pop`=css3d（立体字/转台卡阵只在梗落点）；`cinematic-dark`=mixed
-（纵深合成）；其余 17 个包=2d（含新海诚/吉卜力/皮克斯/Vox/塔可夫斯基/古典连续性/口播/王家卫/MV），
+**素材语言速查**：`comedy-pop`=css3d（立体字/转台卡阵只在梗落点）；`cinematic-dark` / `wongkar-wai`
+=mixed（纵深合成）；其余 **16 个包=2d**（含新海诚/吉卜力/皮克斯/Vox/塔可夫斯基/古典连续性/口播/MV），
 并禁用立体舞台/纵深模板。用户点名「要 3D/立体/空间感」而所选风格是 2d 时，
 先建议换到 css3d/mixed 包或走风格沉淀，不要私自越维。
 **新需求组装公式：成品 = recipe（结构）× style（部门指令）× override（参数覆写）**

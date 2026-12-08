@@ -292,6 +292,10 @@ export function placeholderContext(html: string, name: string): 'text' | 'code' 
  * @param html  模板原文
  * @param values 参数名 → 值（**裸名**，不带 {{}}；值必须是原始值，不要提前转义）
  * @param escapeText 文本位置的转义函数
+ * @param unresolved 可选出参：把「模板里有、values 里没有 → 将被清成空串」的占位符记进来。
+ *   这是 V-SCENE-007 查不到的那一类缺陷——查残留只能看见 `{{X}}`，
+ *   而「被清成空串」在产物里**不留任何痕迹**（data-accent="" 看起来只是少个值）。
+ *   调用方据此发告警，而不是让缺陷静默通过。
  *
  * 关键行为：
  *   ① **逐个出现位置**判定上下文并分别转义（见 contextAt 的说明）；
@@ -303,6 +307,7 @@ export function injectPlaceholders(
   html: string,
   values: Record<string, string | number | boolean>,
   escapeText: (s: string) => string,
+  unresolved?: Set<string>,
 ): string {
   // 一次性扫出所有占位符位置，倒序替换（避免替换后位置偏移）
   const hits: Array<{ name: string; index: number; length: number }> = [];
@@ -312,6 +317,7 @@ export function injectPlaceholders(
   let out = html;
   for (const hit of hits.reverse()) {
     const raw = values[hit.name];
+    if (raw === undefined || raw === null) unresolved?.add(hit.name);
     const text = raw === undefined || raw === null ? '' : String(raw);
     const ctx = contextAt(out, hit.index);
     const replacement = ctx === 'code' ? text : escapeText(text);

@@ -74,19 +74,46 @@ describe('① 模板契约：每个模板都有契约（阶段1 的地基）', (
   });
 });
 
+/**
+ * 系统级占位符：由渲染层（scene-forge.ts 的 system 表）注入，不进模板契约。
+ * 提到模块级是为了让「契约对齐」与「死槽门禁」两条测试共用同一份清单——
+ * 两份清单各自维护，正是本文件存在的理由所要防的那种漂移。
+ */
+const SYSTEM_SLOTS = new Set([
+  'SCENE_ID', 'TITLE', 'PROMPT', 'NARRATION_HINT', 'PRIMARY', 'ACCENT',
+  'NEUTRAL_0', 'NEUTRAL_1', 'NEUTRAL_2', 'NEUTRAL_3', 'NEUTRAL_4',
+  'FONT', 'TITLE_SIZE', 'BODY_SIZE', 'EASING', 'DURATION', 'STAGGER',
+  'SPRING_STIFFNESS', 'SPRING_DAMPING', 'ZOOM', 'CAMERA', 'GRAIN',
+  'VIGNETTE', 'LETTERBOX', 'DOF', 'BLOOM', 'MAX_ELEMENTS',
+  'ACCENT_FLAG', 'KICKER', 'BEATS', 'SCENE_PROGRAM', 'CANVAS_W', 'CANVAS_H', 'STAR_SEED',
+  // P12 阶段2 新增的系统级参数（风格包 → 版式/运动的通道）
+  'INTENSITY', 'DENSITY', 'STAGE_PAD',
+  // canvas 专属（cinema.html）：调色/墨色/次级文字色
+  'CANVAS_PAL', 'BG', 'INK', 'MUTED',
+]);
+
+/**
+ * 已登记的死槽（注入但 16 个模板零消费）。白名单必须短，且每条写明保留理由——
+ * 这不是「允许的死槽清单」，而是「欠账清单」：加进来一条，就该有一次解释。
+ */
+const DEAD_SLOT_WHITELIST = new Map<string, string>([
+  ['MAX_ELEMENTS', '留给 capacity.maxElements 的核验接线（checkCapacity 至今没读这个上限）'],
+  ['DENSITY', '派生出 STAGE_PAD；原始档位值保留给将来模板做分档'],
+  ['NARRATION_HINT', '恒空串（V-CP-001：画面不得复述旁白），历史接口位'],
+]);
+
+/** 所有会被渲染的模板 HTML（场景 15 + canvas 1）。 */
+const ALL_TEMPLATE_FILES = (): string[] => [
+  ...TEMPLATE_IDS.map((id) => `templates/scenes/${id}.html`),
+  ...readdirSync(path.join(ROOT, 'templates', 'canvas'))
+    .filter((f) => f.endsWith('.html'))
+    .map((f) => `templates/canvas/${f}`),
+];
+
 describe('② 占位符 ↔ 契约 ↔ 派生：三源对齐', () => {
   it('模板里的每个占位符都在契约里声明（否则渲染时无人负责）', () => {
     // 系统级占位符由渲染层提供（token/镜别/机位），不进契约
-    const SYSTEM = new Set([
-      'SCENE_ID', 'TITLE', 'PROMPT', 'NARRATION_HINT', 'PRIMARY', 'ACCENT',
-      'NEUTRAL_0', 'NEUTRAL_1', 'NEUTRAL_2', 'NEUTRAL_3', 'NEUTRAL_4',
-      'FONT', 'TITLE_SIZE', 'BODY_SIZE', 'EASING', 'DURATION', 'STAGGER',
-      'SPRING_STIFFNESS', 'SPRING_DAMPING', 'ZOOM', 'CAMERA', 'GRAIN',
-      'VIGNETTE', 'LETTERBOX', 'DOF', 'BLOOM', 'MAX_ELEMENTS',
-      'ACCENT_FLAG', 'KICKER', 'BEATS', 'SCENE_PROGRAM', 'CANVAS_W', 'CANVAS_H', 'STAR_SEED',
-      // P12 阶段2 新增的系统级参数（风格包 → 版式/运动的通道）
-      'INTENSITY', 'DENSITY', 'WHITESPACE', 'STAGE_PAD',
-    ]);
+    const SYSTEM = SYSTEM_SLOTS;
     const bad: string[] = [];
     for (const id of TEMPLATE_IDS) {
       const html = read(`templates/scenes/${id}.html`);
@@ -97,6 +124,49 @@ describe('② 占位符 ↔ 契约 ↔ 派生：三源对齐', () => {
       }
     }
     expect(bad, `模板占位符没在契约里声明（渲染时无人填 → 残留 {{X}}）：${bad.join(', ')}`).toEqual([]);
+  });
+
+  /**
+   * 死槽门禁（2026-11-29 第三轮）。
+   *
+   * 为什么需要它：`{{WHITESPACE}}` 这种槽被注入、被类型检查、被文档描述，却在
+   * 16 个模板里一次都没被读——它连同「whitespace 与 density 两套留白口径」一起漂了
+   * 好几轮才被发现。占位符的失效方向是静默的：没人消费不会报错，只会让某个旋钮
+   * 转了没有反应。所以这里把「注入清单 − 消费清单」的差集钉成白名单：
+   * 除白名单外再出现零消费的槽，测试就红；白名单里删一条，也得同步把槽删掉。
+   */
+  it('SYSTEM 死槽白名单：注入但零消费的系统槽只能是登记过的那几条', () => {
+    const consumed = new Set<string>();
+    for (const rel of ALL_TEMPLATE_FILES()) {
+      for (const hit of scanPlaceholders(read(rel))) consumed.add(hit.name);
+    }
+    const dead = [...SYSTEM_SLOTS].filter((s) => !consumed.has(s)).sort();
+    const allowed = [...DEAD_SLOT_WHITELIST.keys()].sort();
+    expect(dead, `出现了没登记的死槽（注入但 16 个模板零消费）：${dead.join(', ')}；` +
+      `若是有意保留，请写进 DEAD_SLOT_WHITELIST 并说明理由；否则删掉注入`).toEqual(allowed);
+  });
+
+  it('白名单里的槽若已被模板消费，就该从白名单删掉（欠账还清了要销账）', () => {
+    const consumed = new Set<string>();
+    for (const rel of ALL_TEMPLATE_FILES()) {
+      for (const hit of scanPlaceholders(read(rel))) consumed.add(hit.name);
+    }
+    const paid = [...DEAD_SLOT_WHITELIST.keys()].filter((s) => consumed.has(s));
+    expect(paid, `这些槽已被模板消费，请从 DEAD_SLOT_WHITELIST 移除：${paid.join(', ')}`).toEqual([]);
+  });
+
+  it('SYSTEM_SLOTS 与 scene-forge.ts 实际注入的系统槽集合一致（两份清单不许各自漂移）', () => {
+    const src = read('src/domain/scene-forge.ts');
+    const m = /const system[^=]*=\s*\{([\s\S]*?)\n  \}/.exec(src);
+    expect(m, 'scene-forge.ts 里找不到 system 注入表（改名了？同步本测试）').toBeTruthy();
+    const injected = new Set(
+      [...m![1]!.matchAll(/^ {4}([A-Z_0-9]+):/gm)].map((x) => x[1]!),
+    );
+    expect(injected.size).toBeGreaterThan(30);
+    const onlyInTest = [...SYSTEM_SLOTS].filter((s) => !injected.has(s)).sort();
+    const onlyInSrc = [...injected].filter((s) => !SYSTEM_SLOTS.has(s)).sort();
+    expect(onlyInTest, `SYSTEM_SLOTS 里有、scene-forge 不注入：${onlyInTest.join(', ')}`).toEqual([]);
+    expect(onlyInSrc, `scene-forge 注入、SYSTEM_SLOTS 没登记：${onlyInSrc.join(', ')}`).toEqual([]);
   });
 
   it('契约里声明的每个参数都真的出现在模板里（防「声明了但模板不用」）', () => {
@@ -474,8 +544,8 @@ describe('⑨ 阶段0 接线：素材槽 ifMissing / 容量上限 / 变体', () 
   });
 
   it('素材槽 placeholder：填样例并带 data-film-sample 标记（契约注释里承诺过）', () => {
-    // 真实盘上 talking-head 的 presenter 是图片槽，无绑定文本参数（下一用例钉住），
-    // 所以 placeholder 分支必须用合成契约验证——分支本身要有证据，不能靠纸面承诺。
+    // talking-head 的 presenter 是**图片**槽，而 data-film-sample 标记只能挂在文本槽上
+    //（口径见下一用例），所以 placeholder 分支必须用合成契约验证——分支本身要有证据，不能靠纸面承诺。
     const contract = {
       id: 'synthetic', name: '合成', grammar: [], motifs: [], camera: [],
       params: [{ name: 'HERO_WORD', type: 'string' as const, context: 'text' as const }],
@@ -500,7 +570,14 @@ describe('⑨ 阶段0 接线：素材槽 ifMissing / 容量上限 / 变体', () 
     expect(slotParamNames(slot, th.params)).toEqual([]); // 但无文本参数可挂标记
     // 因此 data-film-sample 在真实盘面上不出现是**设计结果**，不是漏实现：
     // 要让主播头像真占位，需要素材层（image 槽）兑现，那属于阶段 1 的 assetNeed。
-    expect(th.params.length).toBe(0);
+    //
+    // 2026-11-29 口径修正：原来这里断言 `params.length === 0`，是把「当时 params 恰好为空」
+    // 当成了事实留档。本轮给 talking-head 补了 SUBJECT_WORD/SUBJECT_ON（圆里原来是恒为空的
+    // {{PROMPT}}），该断言随之失真。真正要守住的不变式只有一条：
+    // **image.presenter 槽不绑定任何文本参数**，所以样例标记依旧无处可挂。
+    expect(slotParamNames(slot, th.params)).toEqual([]);
+    expect(th.params.length).toBeGreaterThan(0);
+    expect(th.params.every((p) => p.context === 'text' || p.context === 'code')).toBe(true);
   });
 
   it('resolveVariant 无契约/无请求时不产出任何 issue（旧项目零回归）', () => {
@@ -518,6 +595,48 @@ describe('⑨ 阶段0 接线：素材槽 ifMissing / 容量上限 / 变体', () 
       }
     }
     expect(bad, `缺省调用不该报 error：${bad.join(' | ')}`).toEqual([]);
+  });
+});
+
+/**
+ * ⑧ 脚本依赖闭合：模板调了 MV.* 就必须真的把 motion-lib 引进来。
+ *
+ * 为什么单列一节：2026-11-29 实测发现 chart.html 只引了 gsap.min.js、
+ * 漏引 motion-lib.js —— 于是 `MV` 未定义，DOMContentLoaded 回调第一行就抛
+ * ReferenceError，整镜动画全灭（渲染帧三时刻 diff = 0%，画面是一张静止柱状图）。
+ *
+ * 这是**所有既有校验器都看不见**的缺陷：V-SCENE-003 只检查 `MV.x` 是不是白名单原语，
+ * 它不会问「这个文件到底有没有能力调用 MV」；模板契约测试只对占位符/语法/母题，
+ * 也不管 script 标签。单看每一处都是对的，只有「拿调用清单对脚本清单」才能抓。
+ */
+describe('⑧ 脚本依赖闭合（MV.* ↔ motion-lib.js）', () => {
+  it('模板里出现 MV.<原语> 调用，就必须引入 motion-lib.js', () => {
+    const bad: string[] = [];
+    for (const id of TEMPLATE_IDS) {
+      const html = read(`templates/scenes/${id}.html`);
+      const callsMv = /MV\.[a-zA-Z]/.test(html);
+      const hasLib = /<script[^>]+src=["'][^"']*motion-lib\.js/.test(html);
+      if (callsMv && !hasLib) bad.push(id);
+    }
+    expect(bad, `调用了 MV.* 却没引 motion-lib.js（渲染时 MV 未定义，整镜动画全灭）：${bad.join(', ')}`).toEqual([]);
+  });
+
+  it('引入 motion-lib.js 的模板，GSAP 必须排在它前面（时间线要在库初始化前存在）', () => {
+    // composer.ts 的契约注释：GSAP 必须先于 motion-lib 加载。顺序反了
+    // motion-lib 初始化时 hasGsap=false → 全库降级为静态终态，画面「一张不错但死的图」。
+    const bad: string[] = [];
+    for (const id of TEMPLATE_IDS) {
+      const html = read(`templates/scenes/${id}.html`);
+      const gsapAt = html.search(/<script[^>]+src=["'][^"']*gsap\.min\.js/);
+      const libAt = html.search(/<script[^>]+src=["'][^"']*motion-lib\.js/);
+      if (libAt >= 0 && gsapAt >= 0 && gsapAt > libAt) bad.push(id);
+    }
+    expect(bad, `GSAP 排在 motion-lib 之后（库初始化时无 GSAP → 降级静态）：${bad.join(', ')}`).toEqual([]);
+  });
+
+  it('每个模板都至少有一个入口脚本标签（否则动效脚本根本不存在）', () => {
+    const bad = TEMPLATE_IDS.filter((id) => !/<script[\s>]/.test(read(`templates/scenes/${id}.html`)));
+    expect(bad, `没有任何 <script> 的模板：${bad.join(', ')}`).toEqual([]);
   });
 });
 

@@ -51,7 +51,7 @@
 | 镜头长度 | 1800-4200ms |
 | 素材维度 | 2d |
 | 偏好场景 | deep-stage / kinetic-type / typography / comparison / flow |
-| 禁用场景 | iso-stage / css3d |
+| 禁用场景 | iso-stage |
 | 母题 | data-stream / grid-scan / ticker / evidence-card / presenter-card |
 | 纹理 | grain / vignette / scanline |
 | 转场 | dissolve / hard-cut |

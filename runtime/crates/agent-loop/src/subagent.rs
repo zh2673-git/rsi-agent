@@ -25,6 +25,33 @@ Returns only the final answer. Use for heavy research/exploration/summarization 
     }
 }
 
+/// I-3：子代理失败的两支（成功支见 `run_subagent`，返回结构不变）。
+///
+/// 为什么必须分开：模型拿到的若是 `failed`（答复回来了，内容是失败），重试是合理的；
+/// 若是 `unknown`（内核没交出答复：整体 deadline 到期被 K502 掐断、调度拒收、插件 panic
+/// 被隔离），子会话**可能仍在跑或已产出部分结果**——直接重跑会同时烧两份预算，并留下
+/// 两份互相矛盾的结果。故 `unknown` 的消息里点名子会话 id 并要求「先查 trace，不要直接重跑」。
+///
+/// 判据边界（诚实声明）：`e.code()` 来自外部 `agent_kernel_sdk`，不是仓库内文件，故
+/// `unknown` 的判据是「内核没交出答复」这一事实，而不是某个错误码清单。
+pub(super) fn subagent_failure(outcome: &str, emsg: &str, sub_session: &str) -> Value {
+    let message = if outcome == "unknown" {
+        format!(
+            "子代理结果未知（内核未返回答复）: 子会话 {sub_session} 可能仍在运行或已产出部分结果，\
+             重试前先查它的 trace（按 session_id 过滤），不要直接重跑。原始错误: {emsg}"
+        )
+    } else {
+        format!("子代理失败: {emsg}")
+    };
+    json!({
+        "ok": false,
+        "outcome": outcome,
+        "sub_session": sub_session,
+        "error": {"code": "SUBAGENT_FAILED", "message": message},
+    })
+}
+
+
 impl AgentLoopPlugin {
     /// 子代理（Phase 3-3）：新 session_id 复用 agent.chat 全链路（提示词组装/记忆/工具/事件日志）。
     /// 委派深度随链传播：`depth >= 1`（已在子代理内）→ 字段级拒绝再嵌套；
@@ -78,9 +105,14 @@ impl AgentLoopPlugin {
         self.mirrors.lock().unwrap().insert(sub_session.clone(), parent_session.to_string());
         let dispatched = host.call_plugin(env).await;
         self.mirrors.lock().unwrap().remove(&sub_session);
-        let resp = match dispatched {
-            Ok(v) => v,
-            Err(e) => json!({"ok": false, "error": {"code": e.code(), "message": e.to_string()}}),
+        // I-3：`kernel_error` 记住「答复从未到达」。下面这个 match 把内核 Err 压成同一个
+        // 失败对象，于是只看 `resp` 分不出「拿到一个失败答复」与「根本没拿到答复」。
+        let (resp, kernel_error) = match dispatched {
+            Ok(v) => (v, false),
+            Err(e) => (
+                json!({"ok": false, "error": {"code": e.code(), "message": e.to_string()}}),
+                true,
+            ),
         };
         if resp.get("ok") == Some(&json!(true)) {
             json!({
@@ -95,7 +127,8 @@ impl AgentLoopPlugin {
                 .and_then(|e| e.get("message"))
                 .and_then(Value::as_str)
                 .unwrap_or("未知错误");
-            json!({"ok": false, "error": {"code": "SUBAGENT_FAILED", "message": format!("子代理失败: {emsg}")}})
+            let outcome = if kernel_error { "unknown" } else { "failed" };
+            subagent_failure(outcome, emsg, &sub_session)
         }
     }
 }

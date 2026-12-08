@@ -1,6 +1,6 @@
 ---
 name: courseware-standard
-description: 按 U8 标杆水准新做一份英语课件（不是复制现成 pptx）：8 种固定页型 + 手写 OOXML 动效引擎 + 音视频通道 + 机检门。python-pptx 生成、秒级完成、可挂看板 cmd check。Invoke when 用户要「按同样标准做新课时课件」「新主题做成这个水准的课件」「做一份带动效/视频/配乐的英语课件」，或问课件为什么放映像静态 PDF、媒体点不出来、标签位置不统一。
+description: 按 U8 标杆新做英语课件：8 种固定页型 + 手写 OOXML 动效 + 音视频通道 + 机检门，python-pptx 秒级生成。触发：按同样标准做新课时课件、课件放映像静态 PDF。
 origin: candidate
 tools: tools.json
 ---
@@ -118,3 +118,10 @@ python tests/mutate_test.py --deck <标杆.pptx>          # exit 0 = 检查器�
 - **`tag-vocab` 只能是 WARN**：新课时会有新的教学动作（`Listen and imitate` 就差点被漏掉），
   语汇表是建议集不是法律。
 - **五项不可机检**（动效节奏/切字/字体可用性/音频编解码/教学正确性）见 `references/06`。
+
+## 触发范围（完整描述）
+
+> 目录页只保留一句摘要（单条 120 字符预算，见 `runtime/crates/agent-loop/src/skills.rs`
+> 的 `clamp_desc`）。以下是原先写在 frontmatter `description` 里的全文，逐字保留：
+
+按 U8 标杆水准新做一份英语课件（不是复制现成 pptx）：8 种固定页型 + 手写 OOXML 动效引擎 + 音视频通道 + 机检门。python-pptx 生成、秒级完成、可挂看板 cmd check。Invoke when 用户要「按同样标准做新课时课件」「新主题做成这个水准的课件」「做一份带动效/视频/配乐的英语课件」，或问课件为什么放映像静态 PDF、媒体点不出来、标签位置不统一。

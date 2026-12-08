@@ -26,11 +26,11 @@
     "colorArc": "晨光米白 → 草绿生机 → 暖金黄昏 → 雨夜深蓝 → 归家暖灯"
   },
   "type": {
-    "families": ["'Microsoft YaHei','PingFang SC',sans-serif"],
+    "families": ["Georgia,'Noto Serif SC',STSong,SimSun,'Microsoft YaHei',serif"],
     "scale": {"title": 0.08, "body": 0.036},
     "tracking": {"title": 0.02}
   },
-  "layout": {"density": 0.32, "maxElementsPerShot": 3, "whitespace": 0.5},
+  "layout": {"density": 0.32, "maxElementsPerShot": 3},
   "motion": {
     "easing": "sine.inOut",
     "intensity": 0.5,
@@ -52,6 +52,13 @@
   "antiPatterns": "ghibli-painterly.anti-patterns.md",
   "subtitlePolicy": "full",
   "visuals": {
+    "range": {
+      "grain": [0.045, 0.175],
+      "vignette": [0.072, 0.118],
+      "bloom": [0.066, 0.162],
+      "intensity": [0.41, 0.56],
+      "titleSize": [80, 92]
+    },
     "dimension": "2d",
     "motifs": ["watercolor-wash", "soft-sky", "hand-drawn-line", "cozy-interior"],
     "sceneBias": ["atmosphere", "process-track", "compare-stage"],

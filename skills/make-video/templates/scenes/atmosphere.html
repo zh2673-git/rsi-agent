@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <style>
+  :root { --pad: {{STAGE_PAD}}; }
   html, body { margin: 0; height: 100%; overflow: hidden; }
   body { font-family: {{FONT}}; background: linear-gradient(180deg, {{PRIMARY}} 0%, {{NEUTRAL_0}} 130%); }
   .stage { position: relative; width: 100%; height: 100%; overflow: hidden; }
@@ -12,8 +13,14 @@
   .c1 { width: 46%; height: 12%; left: -10%; top: 18%; }
   .c2 { width: 34%; height: 9%; right: -8%; top: 30%; }
   .c3 { width: 52%; height: 14%; left: 10%; top: 46%; opacity: 0.45; }
-  .subject { position: absolute; left: 50%; bottom: 12%; transform: translateX(-50%); color: #fff; font-size: {{TITLE_SIZE}}px; font-weight: 700; text-shadow: 0 2px 24px rgba(0,0,0,0.45); text-align: center; }
-  .hint { position: absolute; left: 50%; bottom: 6%; transform: translateX(-50%); color: {{NEUTRAL_4}}; font-size: {{BODY_SIZE}}px; opacity: 0.7; }
+  /* 地平线：空镜也需要一条结构线，否则整屏只有一块渐变——
+     观众读到的是「没画完的背景」，不是「天空」。 */
+  .horizon { position: absolute; left: 0; right: 0; top: 78%; height: 1px; background: linear-gradient(to right, transparent, {{NEUTRAL_3}}, transparent); opacity: 0.55; }
+  .subject { position: absolute; left: 50%; bottom: 18%; transform: translateX(-50%); color: #fff; font-size: {{TITLE_SIZE}}px; font-weight: 700; text-shadow: 0 2px 24px rgba(0,0,0,0.45); text-align: center; max-width: 78%; }
+  /* 空镜的「一句话」：氛围镜不是没有内容，而是内容**少而重**。
+     原来只有 TITLE + 一行 opacity 0.7 的小字，整屏没有一个可读的句子。 */
+  .caption { position: absolute; left: 50%; bottom: 11%; transform: translateX(-50%); color: {{NEUTRAL_4}}; font-size: {{BODY_SIZE}}px; opacity: 0.72; text-align: center; max-width: 62%; line-height: 1.6; }
+  .hint { position: absolute; left: 50%; bottom: 6%; transform: translateX(-50%); color: {{NEUTRAL_4}}; font-size: calc({{BODY_SIZE}}px * 0.85); opacity: 0.55; }
   .grain, .vignette, .letterbox { position: absolute; inset: 0; pointer-events: none; }
   .letterbox { display: {{LETTERBOX}}; background: linear-gradient(to bottom, #000 0 8%, transparent 8% 92%, #000 92% 100%); }
 </style>
@@ -25,7 +32,10 @@
     <div class="cloud c2"></div>
     <div class="cloud c3"></div>
     <div class="sun"></div>
+    <div class="horizon"></div>
     <div class="subject">{{TITLE}}</div>
+    <div class="caption">{{CAPTION}}</div>
+    <div class="hint">{{HINT}}</div>
   </div>
   <div class="letterbox"></div>
   <div class="grain" style="opacity:{{GRAIN}}"></div>
@@ -37,6 +47,10 @@
       MV.enter('.sun', { easing: '{{EASING}}', duration: 2000, from: { opacity: 0, scale: 0.6 } });
       MV.enter('.cloud', { easing: 'none', duration: 2000, stagger: 600, from: { xPercent: -20, opacity: 0 } });
       MV.idle('.sun', { delay: 2000 });
+      // 结构线先立，句子后落：地平线是一次横向展开，读起来像「镜头找到地平线」。
+      MV.maskReveal('.horizon', { dir: 'right', duration: 900, delay: 260 });
+      MV.enter('.caption', { easing: '{{EASING}}', duration: 900, delay: 700, from: { opacity: 0, y: 24 } });
+      MV.enter('.hint', { easing: '{{EASING}}', duration: 800, delay: 1100, from: { opacity: 0 } });
 
     // 云层持续横移（大气环境的主运动），太阳缓慢呼吸
     MV.motifLoop('.cloud', { kind: 'drift', amp: 0.7, duration: 1600, span: 18 });

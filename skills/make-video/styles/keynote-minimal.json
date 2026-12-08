@@ -43,7 +43,8 @@
   },
   "type": {
     "families": [
-      "'Microsoft YaHei','PingFang SC','SF Pro Display',sans-serif"
+      
+      "'Segoe UI','Noto Sans SC','Microsoft YaHei',sans-serif"
     ],
     "scale": {
       "title": 0.12,
@@ -55,8 +56,7 @@
   },
   "layout": {
     "density": 0.15,
-    "maxElementsPerShot": 2,
-    "whitespace": 0.5
+    "maxElementsPerShot": 2
   },
   "motion": {
     "easing": "power3.out",
@@ -100,6 +100,11 @@
   "references": "keynote-minimal.references.md",
   "antiPatterns": "keynote-minimal.anti-patterns.md",
   "visuals": {
+    "range": {
+      "vignette": [0.036, 0.059],
+      "intensity": [0.246, 0.336],
+      "titleSize": [121, 139]
+    },
     "dimension": "2d",
     "motifs": [
       "flat-typography",

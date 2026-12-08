@@ -6,7 +6,23 @@
   // 画幅自适应（v1.4 竖屏）：W/H 由 cinema.html 在加载本文件前注入（window.__canvasW/H），
   // 缺省回落 16:9。所有程序只用 W/H/CX/CY 相对量绘制，禁止再写死像素。
   var W = global.__canvasW || 1920, H = global.__canvasH || 1080, CX = W / 2, CY = H / 2;
-  var BG = '#04060f';
+  // 风格令牌（2026-11-29 新增）：cinema.html 在加载本文件前注入 window.__canvasPal，
+  // 取值来自风格包的 palette（scene-forge.ts 的 CANVAS_PAL 槽）。
+  // 此前本文件与 cinema.html 共 27 处硬编码色值、零引用 tokens.，
+  // 于是 19 个风格套在 canvas 镜上像素完全一致——这是「风格做出来都一个样」的结构性来源之一。
+  var PAL = global.__canvasPal || {};
+  // 兜底值是**原来的字面量**，不是自引用：`PAL.accent || GOLD` 会让 GOLD 为
+  // undefined（var 提升后右侧读到自己），canvas 里颜色一坏整帧变透明/黑。
+  var BG = PAL.bg || '#04060f';
+  var GOLD = PAL.accent || '#FFD75E';
+  var INK = PAL.ink || '#E8E8F0';
+  var COOL = PAL.cool || '#7C6CFF';
+  /** '#RRGGBB' + alpha → 'rgba(r,g,b,a)'；非 6 位十六进制原样返回 */
+  function rgba(hex, a) {
+    if (typeof hex !== 'string' || hex.charAt(0) !== '#' || hex.length !== 7) return hex;
+    var n = parseInt(hex.slice(1), 16);
+    return 'rgba(' + ((n >> 16) & 255) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',' + a + ')';
+  }
 
   function backdrop(ctx, stars, t, opts) {
     ctx.fillStyle = BG;
@@ -516,14 +532,14 @@
         var y = cy + Math.sin(a) * r * 0.62;
         var sz = 0.7 + rnd() * 1.9;
         ctx.globalAlpha = (0.28 + 0.62 * g) * (0.55 + 0.45 * Math.sin(t * 2 + i));
-        ctx.fillStyle = i % 7 === 0 ? '#FFD75E' : i % 3 === 0 ? '#BFB2FF' : '#E8E8F0';
+        ctx.fillStyle = i % 7 === 0 ? GOLD : i % 3 === 0 ? COOL : INK;
         ctx.beginPath();
         ctx.arc(x, y, sz, 0, 6.2832);
         ctx.fill();
       }
       // 汇聚核心：金光小太阳
       ctx.globalAlpha = g;
-      CV.glow(ctx, cx, cy, 26 + g * 60, 'rgba(255,215,94,0.55)', 'rgba(0,0,0,0)');
+      CV.glow(ctx, cx, cy, 26 + g * 60, rgba(GOLD,0.55), 'rgba(0,0,0,0)');
       ctx.globalAlpha = 1;
       CV.vignette(ctx, W, H, 0.45);
       CV.letterbox(ctx, W, H, 0.055);
@@ -547,9 +563,9 @@
       var topY = H * 0.16;
       var h = (baseY - topY) * gr;
       ctx.globalAlpha = 0.95;
-      ctx.strokeStyle = '#FFD75E';
+      ctx.strokeStyle = GOLD;
       ctx.lineWidth = 3.2;
-      ctx.shadowColor = 'rgba(255,215,94,0.7)';
+      ctx.shadowColor = rgba(GOLD,0.7);
       ctx.shadowBlur = 18;
       ctx.beginPath();
       ctx.moveTo(CX, baseY);
@@ -607,16 +623,16 @@
       var pulse = 0.5 + 0.5 * Math.sin(t * 1.4);
       var rad = Math.min(W, H) * (0.16 + r * 0.1) + pulse * 14;
       ctx.globalAlpha = 0.5 + 0.3 * r;
-      CV.glow(ctx, CX, CY, rad * 2.1, 'rgba(255,215,94,0.32)', 'rgba(0,0,0,0)');
+      CV.glow(ctx, CX, CY, rad * 2.1, rgba(GOLD,0.32), 'rgba(0,0,0,0)');
       ctx.globalAlpha = 0.75;
-      ctx.strokeStyle = 'rgba(255,215,94,0.8)';
+      ctx.strokeStyle = rgba(GOLD,0.8);
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.arc(CX, CY - H * 0.06, rad, 0, 6.2832);
       ctx.stroke();
       // 内环反向慢旋的细环（紫），与金环形成层次
       ctx.globalAlpha = 0.4;
-      ctx.strokeStyle = 'rgba(124,108,255,0.7)';
+      ctx.strokeStyle = rgba(COOL,0.7);
       ctx.lineWidth = 1.2;
       ctx.beginPath();
       ctx.arc(CX, CY - H * 0.06, rad * 1.28, t * 0.35, t * 0.35 + 4.4);
@@ -650,7 +666,7 @@
       function card(x, alpha, lift) {
         ctx.globalAlpha = alpha;
         ctx.fillStyle = 'rgba(16,16,26,0.85)';
-        ctx.strokeStyle = 'rgba(255,215,94,0.85)';
+        ctx.strokeStyle = rgba(GOLD,0.85);
         ctx.lineWidth = 2;
         var r = 14;
         ctx.beginPath();
@@ -670,7 +686,7 @@
       for (var i = 0; i < 5; i++) {
         var on = fl > (i + 1) / 6;
         ctx.globalAlpha = on ? 0.9 : 0.18;
-        ctx.fillStyle = on ? '#FFD75E' : '#5A5A72';
+        ctx.fillStyle = on ? GOLD : '#5A5A72';
         ctx.beginPath();
         ctx.arc(x1 + 24 + i * ((cw - 48) / 4), y + ch - 26, 3.4, 0, 6.2832);
         ctx.fill();

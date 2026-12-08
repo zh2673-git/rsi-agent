@@ -1,6 +1,6 @@
 ---
 name: content-publish
-description: 内容分发实操规范：把一份稿件分发到小红书/B站/抖音/视频号/公众号，含首次登录扫码怎么把二维码交到用户手里、干跑与真发的分界、凭证与登录态边界、失败逐平台归因。Invoke when 用户要把内容发到社交平台、问分发怎么配置、扫码/登录态失效、或 publish.py 报不可用。
+description: 内容分发实操：把稿件发到小红书/B站/抖音/视频号/公众号，含扫码登录、干跑与真发分界、凭证边界、逐平台失败归因。触发：要把内容发到社交平台、登录态失效。
 origin: user
 ---
 
@@ -88,9 +88,71 @@ sau xiaohongshu check --account creator     # 返回 ok / invalid
 
 `auto_publish=false` 是缺省——公众号发布**不可撤回**，草稿箱是安全落点，用户能在后台预览排版再点发布。要一步到位必须显式勾选。
 
-硬约束（官方规定，不是我们的选择）：`title` ≤32 字、`author` ≤16 字、`digest` ≤120 字、`content` <2 万字符且 <1MB、正文图片 URL 必须来自微信「图文消息内图片」接口、封面 `thumb_media_id` 必须是永久 MediaID。
+### 两条路，别走错
 
-**已知未实现**（会静默降级，别承诺）：正文本地图片、封面 MediaID、定时发布。
+| | `scripts/publish.py` 的 `WeChatAdapter` | `skills/essence-lens/scripts/wechat_draft.py` |
+|---|---|---|
+| 纯文字稿 | 可用 | 可用 |
+| 正文含本地图片 | **不可用**（无 `uploadimg`） | 可用 |
+| 有封面图 | **不可用**（无 `thumb_media_id`，`draft/add` 必失败） | 可用 |
+| 封面 1:1 裁切预览 | 无 | 有 |
+| 适用 | 纯文字、无图 | 带图带封面的正式发布件 |
+
+**判断规则：稿件里有 `![...](card:xxx)` 或任何本地图片，就走 `wechat_draft.py`，不要走 `publish.py`。**
+后者会静默丢掉图片，或因缺 `thumb_media_id` 被 `draft/add` 拒掉。
+
+另：`build_adapters()` 只在 `platforms.wechat.enabled` 为真时装配适配器；
+`wechat_draft.py` **不看**这个开关。只配了 `enabled:false` 而想走统一入口，会得到「平台未启用」。
+
+### 代码归属：平台契约层在 `scripts/wechat_api.py`
+
+公众号这一路的代码分两层，**别按技能目录切，按「认不认稿件」切**：
+
+| 层 | 文件 | 认什么 | 谁负责 |
+|---|---|---|---|
+| 平台契约 | `scripts/wechat_api.py` | 只认平台：凭证、token、`uploadimg` / `add_material` / `draft/add`、硬限常量、错误码分诊 | **本技能**（连接平台） |
+| 稿件成件 | `skills/essence-lens/scripts/wechat_draft.py` | 只认稿件：版式、卡片渲染、像素自检、三重校验 | 本质透镜 |
+
+为什么这么切：同一套 API 有两个调用方（`publish.py` 的 `WeChatAdapter` 和 `wechat_draft.py`）。
+各写一份的下场是平台规则一改就要改两处，而"改了一处忘了另一处"正是这类脚本最典型的坏法。
+`wechat_draft.py` 里的 `get_token` / `_http_post_*` / `_redact` / `LIM_*` **全部是 `wechat_api` 的别名**，不是副本。
+
+放在仓库根 `scripts/` 而不是 `skills/content-publish/scripts/`：本技能的可执行代码一直就在根 `scripts/`
+（本文通篇写的都是 `python scripts/publish.py`），`skills/content-publish/` 下只有这份 SKILL.md。
+新开一层目录只会让 import 路径多一跳、和 `publish.py` 分裂成两套。
+
+**改平台规则时改一处就够**：`scripts/wechat_api.py`。两个调用方同时生效。
+
+### 硬约束（官方规定，不是我们的选择）
+
+| 项 | 上限 | 备注 |
+|---|---|---|
+| `title` | 32 字 | |
+| `author` | 16 字 | |
+| `digest` | 120 字 | 2026-07-14 起；旧的 54 已废 |
+| `content` | <2 万字符且 <1MB | |
+| 正文图 `media/uploadimg` | <1MB，**仅 jpg/png** | 返回 mmbiz URL，非永久 |
+| 封面 `material/add_material?type=image` | <10MB | 返回永久 `thumb_media_id`；**必填**，缺了 `draft/add` 直接失败 |
+| 封面回退 `?type=thumb` | **≤64KB，仅 JPG** | 只在 image 接口失败时用；64KB 是这条路的硬墙 |
+
+### 40164 不是凭证问题（踩过一次，别再踩）
+
+```
+errcode 40164  invalid ip x.x.x.x, not in whitelist
+```
+
+- **Secret 一定是对的**：Secret 错会先报 `40125`，根本走不到 IP 校验。此时去重置 Secret 纯属白费功夫，还会把别处在用的凭证搞失效。
+- 加了白名单**不会立即生效**，实测要等几分钟，期间同一个 IP 一直报 40164。**别在等待期反复改配置。**
+- 白名单是「谁在调接口」，不是「用户从哪访问」；换网络/换机器出口 IP 会变。
+- 自检：正确 AppID + 假 Secret 应返回 `40125`；若返回 `40013`，说明 AppID 本身就是错的。
+- 报错里出现 `::ffff:x.x.x.x` 只是微信把 IPv4 映射成 v6 写法，不是 IPv6 问题。
+
+### 封面版式的两个像素坑
+
+- 封面 2.35:1 会被公众号按 **1:1 居中裁切**。装饰线、文字**不要贯穿全高**——裁切窗口之外的内容会被切掉，像素检查会报 `ink-at-edge`。
+- 像素检查判「墨」**不能用亮度阈值**：卡片底色 `#FAF8F5` 本身就亮，会把整张图判成墨迹。正确做法是四角取众数当背景色再比对。
+
+**已知未实现**：定时发布（`freepublish/submit` 的定时参数）。
 
 ## 5. 安装 / 排障 sau
 
@@ -139,3 +201,10 @@ host 的 `sau_on_path()` 还会探测 `tools/sau` 固定位置，装好不必重
 5. **零凭证落盘**：全程未读取/存储/打印 cookie，未索取平台密码或 AppSecret，未把任何密钥写入文件或提交信息。
 
 反例（一律判不合格）：自己拼 `sau` 命令绕过 `publish.py`；在对话里索要 AppSecret；公众号走浏览器自动化；把「超时」当失败直接重发导致重复发布。
+
+## 触发范围（完整描述）
+
+> 目录页只保留一句摘要（单条 120 字符预算，见 `runtime/crates/agent-loop/src/skills.rs`
+> 的 `clamp_desc`）。以下是原先写在 frontmatter `description` 里的全文，逐字保留：
+
+内容分发实操规范：把一份稿件分发到小红书/B站/抖音/视频号/公众号，含首次登录扫码怎么把二维码交到用户手里、干跑与真发的分界、凭证与登录态边界、失败逐平台归因。Invoke when 用户要把内容发到社交平台、问分发怎么配置、扫码/登录态失效、或 publish.py 报不可用。

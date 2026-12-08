@@ -85,27 +85,10 @@
     "rationale": "教程需要清晰的信息层级与进度指示，极简/图形排版最利落"
   },
   "pacing": {
-    "curve": "steady",
-    "shotLenMs": [
-      2000,
-      3500
-    ],
-    "breathEvery": 4,
-    "comedyBeat": false
+    "curve": "steady"
   },
   "density": "medium",
-  "subtitles": "步骤编号常驻",
-  "headTail": {
-    "head": "成果预览",
-    "tail": "成果展示尾"
-  },
-  "sound": {
-    "bgmArc": "平稳低音量",
-    "sfxSet": [
-      "tick",
-      "confirm"
-    ]
-  },
+
   "templates": [
     "typography",
     "flow",
@@ -117,19 +100,13 @@
   ],
   "durationTiers": {
     "0-5": {
-      "wordsPerMin": 130,
-      "structure": "目标-步骤-成果",
-      "chapters": 0
+      "wordsPerMin": 130
     },
     "5-10": {
-      "wordsPerMin": 150,
-      "structure": "带检查点的完整步骤",
-      "chapters": 2
+      "wordsPerMin": 150
     },
     "10+": {
-      "wordsPerMin": 160,
-      "structure": "多模块 + 常见错误附录",
-      "chapters": 4
+      "wordsPerMin": 160
     }
   }
 }

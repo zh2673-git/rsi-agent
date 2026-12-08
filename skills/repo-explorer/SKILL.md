@@ -1,6 +1,6 @@
 ---
 name: repo-explorer
-description: Codebase reverse-reading discipline, two depths - (a) quick map before code changes (structure, entry points, build/test commands via list_dir + manifests; never guess the layout); (b) full six-step reverse audit (essence + spacetime contract, layered audit, execution-flow type, module recursion, dependency audit, test/PQI audit). Triggers: 熟悉仓库/解读分析项目/架构审计. Orchestrated by project-dev (逆向阶段).
+description: 代码库逆向阅读：改代码前先出结构图（入口/构建/测试命令），深读走六步审计。触发：熟悉仓库、解读分析项目、架构审计。由 project-dev 逆向阶段编排。
 origin: preset
 ---
 
@@ -56,3 +56,10 @@ origin: preset
 - [ ] 报告里的每个结论都能定位到具体文件（必要时到行），没有「应该/大概」式断言；
 - [ ] 报告含可调用面结论：外部入口清单 + agent 能否非交互驱动核心用例 + 缺口补齐成本排序；
 - [ ] 快速建图不写文件；只有深读档允许产出报告。
+
+## 触发范围（完整描述）
+
+> 目录页只保留一句摘要（单条 120 字符预算，见 `runtime/crates/agent-loop/src/skills.rs`
+> 的 `clamp_desc`）。以下是原先写在 frontmatter `description` 里的全文，逐字保留：
+
+Codebase reverse-reading discipline, two depths - (a) quick map before code changes (structure, entry points, build/test commands via list_dir + manifests; never guess the layout); (b) full six-step reverse audit (essence + spacetime contract, layered audit, execution-flow type, module recursion, dependency audit, test/PQI audit). Triggers: 熟悉仓库/解读分析项目/架构审计. Orchestrated by project-dev (逆向阶段).

@@ -3,6 +3,8 @@
     python scripts/release.py --version 0.1.27
 
 Steps (each printed, fail-fast):
+  0. bump the version in runtime/Cargo.toml, desktop/Cargo.toml, desktop/tauri.conf.json and
+     both Cargo.lock files to --version, so the tag and the binaries never disagree
   1. git add + commit + tag v<version> (the bundle is built from `git ls-files`, so the
      sources must be committed first or they will not be in the zip)
   2. cargo build --release --manifest-path runtime/Cargo.toml -p react-agent-host
@@ -47,12 +49,14 @@ def run(cmd: list[str], **kw) -> subprocess.CompletedProcess:
     return r
 
 
-def exe_stale() -> bool:
+def exe_stale(bin_dir: Path) -> bool:
+    """Are the two binaries in `bin_dir` older than the sources they were built from?"""
     # both binaries ship in the zip, so a stale sandbox-run.exe is just as fatal
-    for exe in (EXE, SANDBOX):
+    exes = (bin_dir / EXE.name, bin_dir / SANDBOX.name)
+    for exe in exes:
         if not exe.is_file():
             return True
-    t = min(EXE.stat().st_mtime, SANDBOX.stat().st_mtime)
+    t = min(exe.stat().st_mtime for exe in exes)
     for sub in ("runtime/crates", "runtime/plugins", "runtime/kernel"):
         for p in (REPO / sub).rglob("*"):
             if p.is_file() and "target" not in p.parts and p.suffix in (".rs", ".py", ".toml", ".html", ".js", ".css", ".json", ".wasm"):
@@ -73,19 +77,129 @@ def running_host_pids() -> list[int]:
     return [int(x) for x in r.stdout.split() if x.strip().isdigit()]
 
 
-def build_host() -> Path:
-    """Build both binaries and return the release dir holding them.
+def pick_bin_dir() -> Path:
+    """Where the shipped exes must come from.
 
-    A live host locks its own image, so cargo cannot relink it (os error 5). In that case we
-    build into runtime/target/alt and package from there -- the user should not have to close
-    the app just to cut a release."""
-    pids = running_host_pids()
-    if not pids:
+    A live host locks its own image, so cargo cannot relink runtime/target/release (os error 5).
+    In that case the build goes to runtime/target/alt and the bundle is cut from there -- the
+    user should not have to close the app just to cut a release."""
+    return ALT_REL if running_host_pids() else REL
+
+
+def build_host() -> Path:
+    """Build both binaries if stale, and return the dir holding the ones that will ship.
+
+    Staleness is measured on the SAME dir we would package from. Measuring runtime/target/
+    release while the host is running (and packaging alt) shipped a months-old exe: a dry run
+    had just refreshed alt, so release/ looked fresh and nothing was rebuilt.
+    """
+    bin_dir = pick_bin_dir()
+    if not exe_stale(bin_dir):
+        print(f"[release] binaries up to date: {bin_dir}", flush=True)
+        return bin_dir
+    if bin_dir == REL:
         run(CARGO)
-        return REL
-    print(f"[release] host running (PID {', '.join(map(str, pids))}) -> building into {ALT_TARGET}", flush=True)
-    run([*CARGO, "--target-dir", str(ALT_TARGET)])
-    return ALT_REL
+    else:
+        print(f"[release] host running (PID {', '.join(map(str, running_host_pids()))}) -> building into {ALT_TARGET}", flush=True)
+        run([*CARGO, "--target-dir", str(ALT_TARGET)])
+    return bin_dir
+
+
+def bump(path: Path, pattern: str, ver: str, what: str) -> bool:
+    """Replace the first regex hit in `path` with `ver` substituted into group 1.
+
+    Decoded straight from bytes (no universal-newline translation) so a CRLF file keeps its
+    CRLF and a BOM keeps its BOM: this edit must not show up as a whole-file rewrite.
+    """
+    raw = path.read_bytes()
+    text = raw.decode("utf-8")
+    new, n = re.subn(pattern, lambda m: m.group(0).replace(m.group(1), ver), text, count=1, flags=re.M)
+    if not n:
+        raise SystemExit(f"[release] version anchor not found in {path}: {what}")
+    if new != text:
+        path.write_bytes(new.encode("utf-8"))
+        return True
+    return False
+
+
+def bump_lock(path: Path, names: tuple[str, ...], ver: str) -> list[str]:
+    """Set version = "<ver>" in the [[package]] blocks of `names` in a Cargo.lock."""
+    text = path.read_bytes().decode("utf-8")
+    lines = text.splitlines(keepends=True)
+    hit = []
+    for i, line in enumerate(lines):
+        m = re.match(r'name = "([^"]+)"', line)
+        if m and m.group(1) in names and i + 1 < len(lines) and re.match(r'^version = "', lines[i + 1]):
+            eol = '\r\n' if lines[i + 1].endswith('\r\n') else '\n'
+            if lines[i + 1] != f'version = "{ver}"{eol}':
+                lines[i + 1] = f'version = "{ver}"{eol}'
+                hit.append(m.group(1))
+    if hit:
+        path.write_bytes(''.join(lines).encode("utf-8"))
+    return hit
+
+
+def sync_versions(ver: str) -> None:
+    """Make every version field say `ver`.
+
+    Why this exists: the tag is `git describe`-driven but the binaries carry Cargo.toml's
+    version, and those two drifted twice (tag v0.1.43 shipped exes built from 0.1.42), which
+    makes an installed manifest.json unable to say which source cut it.
+    """
+    todo = [
+        (REPO / "runtime/Cargo.toml", r'^version = "([^"]+)"', "workspace.package"),
+        (REPO / "desktop/Cargo.toml", r'^version = "([^"]+)"', "package"),
+        (REPO / "desktop/tauri.conf.json", r'"version"\s*:\s*"([^"]+)"', "app version"),
+    ]
+    for path, pat, what in todo:
+        print(f"[release] version {'-> ' + ver if bump(path, pat, ver, what) else 'already ' + ver}  {path.relative_to(REPO)}")
+    for lock, names in ((REPO / "runtime/Cargo.lock", ("react-agent-agent-loop", "react-agent-host")),
+                        (REPO / "desktop/Cargo.lock", ("rsi-agent-desktop",))):
+        hit = bump_lock(lock, names, ver)
+        print(f"[release] lock {lock.relative_to(REPO)}: {', '.join(hit) or 'already ' + ver}")
+
+
+# Every tree that ships in the zip must be reachable from this list, otherwise its edits stay
+# out of the commit while release-bundle.py (which reads the WORKING TREE, using git ls-files
+# only as a name list) still ships them -- the tag then cannot reproduce its own zip.
+COMMIT_PATHS = [
+    "run.cmd", "release.cmd", "PLAN.md", "README.md", ".gitignore", "config.example.json",
+    "scripts", "tests", "skills",
+    "runtime/crates/agent-loop", "runtime/crates/host/src", "runtime/crates/host/web-dist",
+    "runtime/plugins/tools", "runtime/plugins/assets", "runtime/plugins/llm_adapter",
+    "runtime/Cargo.toml", "runtime/Cargo.lock",
+    # desktop shell sources (the built exe itself is never committed: 8.8 MB binary,
+    # and scripts/build-installer.py reads it straight from the working tree)
+    "desktop/src", "desktop/Cargo.toml", "desktop/Cargo.lock",
+    "desktop/tauri.conf.json", "desktop/build.rs",
+]
+# Per-skill working state and render output are machine-local, never release assets.
+# The `**` is load-bearing: `skills/*/outputs` does NOT match, because git's default pathspec
+# wildmatch lets `*` cross `/` here and then the trailing-dir rule stops applying (measured:
+# 138 output files still staged). `skills/**/outputs/**` matches nothing extra and works.
+COMMIT_EXCLUDE = [
+    ":(exclude)skills/**/outputs/**",
+    ":(exclude)skills/**/config/**",
+    ":(exclude)skills/make-video/gen-scenes/**",
+]
+
+
+def report_unstaged() -> None:
+    """Loudly list what the pathspec above still leaves uncommitted.
+
+    A silent omission is the failure mode that matters: the release succeeds, the zip is
+    correct, and the tag is missing half the sources. Never fatal -- a stray local file must
+    not block a release -- but it must be visible in the log.
+    """
+    out = run([*GIT, "status", "--porcelain", "--untracked-files=normal", "--",
+               *COMMIT_PATHS, *COMMIT_EXCLUDE]).stdout
+    left = [ln for ln in out.splitlines() if ln.strip()]
+    if left:
+        print(f"[release] WARNING {len(left)} path(s) under the release trees are NOT committed:", flush=True)
+        for ln in left[:30]:
+            print(f"[release]   {ln}", flush=True)
+        if len(left) > 30:
+            print(f"[release]   ... and {len(left) - 30} more (git status)", flush=True)
 
 
 def main() -> int:
@@ -105,29 +219,28 @@ def main() -> int:
     tag = f"v{ns.version}"
     title = ns.message or f"rsi-agent {tag}"
 
-    # 1. commit (explicit pathspec: never stage other sessions' stray files)
+    # 0a. version fields first: the exes are compiled from Cargo.toml, so bumping after the
+    # build would ship binaries whose manifest.json disagrees with the tag (v0.1.43 shipped
+    # 0.1.42 exes that way).
+    sync_versions(ns.version)
+
+    # 0b. preflight：技能目录静态校验。为什么必须在这里拦——技能描述会整段进系统提示词
+    # （agent-loop `skills_appendix`），一条 500 字的 description 就是每轮对话的固定税；
+    # 而 install 档只查结构、不查长度预算，故这里走 full 档。放在 commit 之前：坏技能
+    # 不该先被提交、打 tag，再在发版中途失败（那时 tag 已经动了）。
+    run([sys.executable, "scripts/skill_validate.py", "--all", "--mode", "full"])
+
+    # 1. commit (explicit pathspec: never stage another session's stray files)
     if not ns.no_commit:
-        paths = ["run.cmd", "release.cmd", "PLAN.md", "README.md", ".gitignore",
-                 "scripts/sync_runtime.py", "scripts/release-bundle.py",
-                 "scripts/release.py", "scripts/update_check.py", "scripts/patches",
-                 "scripts/fetch-runtime.py", "scripts/build-installer.py",
-                 "scripts/runtime-sitecustomize.py", "scripts/apply-env-update.ps1",
-                 "runtime/crates/host/src", "runtime/crates/host/web-dist",
-                 "config.example.json",
-                "runtime/crates/agent-loop",
-                 "runtime/plugins/llm_adapter", "runtime/Cargo.toml", "runtime/Cargo.lock",
-                 # desktop shell sources (the built exe itself is never committed: 8.8 MB binary,
-                 # and scripts/build-installer.py reads it straight from the working tree)
-                 "desktop/src", "desktop/Cargo.toml", "desktop/Cargo.lock",
-                 "desktop/tauri.conf.json", "desktop/build.rs"]
-        run([*GIT, "add", "--", *paths])
+        run([*GIT, "add", "--", *COMMIT_PATHS, *COMMIT_EXCLUDE])
         staged = run([*GIT, "diff", "--cached", "--name-only"]).stdout.split()
         if staged:
             run([*GIT, "commit", "-m", ns.message or f"feat(release): {tag} - zip 分发 + 更新自动提醒 + 一键更新"])
+        report_unstaged()
         run([*GIT, "tag", "-f", tag])
 
     # 2. build the host (the shipped exe must contain the self-update patches)
-    bin_dir = build_host() if exe_stale() else REL
+    bin_dir = build_host()
     for name in ("react-agent-host.exe", "sandbox-run.exe"):
         if not (bin_dir / name).is_file():
             raise SystemExit(f"binary missing after build: {bin_dir / name}")

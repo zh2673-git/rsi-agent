@@ -43,7 +43,8 @@
   },
   "type": {
     "families": [
-      "'Microsoft YaHei','PingFang SC',sans-serif"
+      
+      "Georgia,'Noto Serif SC',STSong,SimSun,'Microsoft YaHei',serif"
     ],
     "scale": {
       "title": 0.082,
@@ -55,8 +56,7 @@
   },
   "layout": {
     "density": 0.38,
-    "maxElementsPerShot": 3,
-    "whitespace": 0.42
+    "maxElementsPerShot": 3
   },
   "motion": {
     "easing": "sine.inOut",
@@ -107,6 +107,13 @@
   "references": "bright-paper.references.md",
   "antiPatterns": "bright-paper.anti-patterns.md",
   "visuals": {
+    "range": {
+      "grain": [0.032, 0.123],
+      "vignette": [0.086, 0.142],
+      "bloom": [0.033, 0.081],
+      "intensity": [0.328, 0.448],
+      "titleSize": [83, 95]
+    },
     "dimension": "2d",
     "motifs": [
       "paper-grain",

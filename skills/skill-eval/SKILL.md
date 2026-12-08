@@ -1,6 +1,6 @@
 ---
 name: skill-eval
-description: 技能评测规范：设计可复现案例（assert/judge/human/test）、写 rubric、建基线、跑 run_evals 并给出晋升建议；强调盲评、旧案例不退化、同模型自评不作数。Invoke when 要给技能写案例、评分、建基线或判断改动是否变好。
+description: 技能评测规范：设计可复现案例（assert/judge/human/test）、写 rubric、建基线、跑 run_evals 给晋升建议；盲评、旧案例不退化、同模型自评不作数。触发：给技能写案例、评分。
 origin: preset
 ---
 
@@ -81,3 +81,10 @@ python scripts/run_evals.py --skill skills/<name> --set-baseline
 | 只写 judge 不写 assert | 优先补确定性案例 |
 | 每版重写全部案例 | 保留旧案例，只增不减 |
 | 自评后直接晋升 | 找 E1/E2/E3 外部信号 |
+
+## 触发范围（完整描述）
+
+> 目录页只保留一句摘要（单条 120 字符预算，见 `runtime/crates/agent-loop/src/skills.rs`
+> 的 `clamp_desc`）。以下是原先写在 frontmatter `description` 里的全文，逐字保留：
+
+技能评测规范：设计可复现案例（assert/judge/human/test）、写 rubric、建基线、跑 run_evals 并给出晋升建议；强调盲评、旧案例不退化、同模型自评不作数。Invoke when 要给技能写案例、评分、建基线或判断改动是否变好。

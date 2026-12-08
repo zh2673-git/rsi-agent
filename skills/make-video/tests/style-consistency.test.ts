@@ -161,6 +161,37 @@ describe('② 风格档案：场景/转场/母题双向镜像', () => {
     }
     expect(bad, `场景约束不自洽：${bad.join(', ')}`).toEqual([]);
   });
+
+  /**
+   * 2026-11-29（第三轮）：`sceneBias` / `sceneDeny` 只与**模板名**比对
+   * （`src/domain/scene-semantics.ts:71-83` 的 applyStyleVisualPool），
+   * 写进去一个非模板 id 的条目永远不会命中——它不是「约束」，是死配置。
+   * 实例：`styles/neon-tech-cinematic.json` 的 sceneDeny 曾含 `"css3d"`
+   * （那是 `visuals.dimension` 的取值，不是模板名），已删；这条门禁防它再长回来。
+   */
+  it('sceneBias / sceneDeny 里的每个 id 都必须是真实存在的模板', () => {
+    const sceneIds = new Set(
+      readdirSync(path.join(ROOT, 'templates', 'scenes'))
+        .filter((f) => f.endsWith('.html'))
+        .map((f) => f.replace(/\.html$/, '')),
+    );
+    const canvasIds = new Set(
+      readdirSync(path.join(ROOT, 'templates', 'canvas'))
+        .filter((f) => f.endsWith('.html'))
+        .map((f) => f.replace(/\.html$/, '')),
+    );
+    const known = (id: string): boolean =>
+      sceneIds.has(id) || canvasIds.has(id) || id.startsWith('canvas:');
+    const bad: string[] = [];
+    for (const pack of STYLE_PACKS) {
+      for (const key of ['sceneBias', 'sceneDeny'] as const) {
+        for (const id of pack.visuals[key]) {
+          if (!known(id)) bad.push(`${pack.id}.${key}: ${id} 不是模板 id`);
+        }
+      }
+    }
+    expect(bad, `风格包里有指向非模板 id 的死条目：${bad.join(', ')}`).toEqual([]);
+  });
 });
 
 describe('③ 等级与母题：声明必须有边界和落点', () => {

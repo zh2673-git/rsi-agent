@@ -89,28 +89,10 @@
     "rationale": "故事需要情绪弧与氛围层；cinematic-dark 给深色空间与体积光，shinkai-atmosphere 给天光与青春凝视，wongkar-wai 给霓虹暧昧与抽帧，ghibli-painterly 给水彩绘本的温柔奇迹，classical-continuity 给透明轴线叙事，vibe-cosmos 给暖光粒子氛围；手绘/照片级工艺为 B/C 级天花板"
   },
   "pacing": {
-    "curve": "story-arc",
-    "shotLenMs": [
-      2500,
-      5000
-    ],
-    "breathEvery": 4,
-    "comedyBeat": false
+    "curve": "story-arc"
   },
   "density": "low",
-  "subtitles": "少而精（仅金句）",
-  "headTail": {
-    "head": "氛围定场",
-    "tail": "情绪收束"
-  },
-  "sound": {
-    "bgmArc": "起-承-转-合完整弧",
-    "sfxSet": [
-      "ambient",
-      "riser",
-      "impact"
-    ]
-  },
+
   "templates": [
     "atmosphere",
     "typography",
@@ -121,19 +103,13 @@
   ],
   "durationTiers": {
     "0-5": {
-      "wordsPerMin": 130,
-      "structure": "微型三幕（愿望-阻碍-解决）",
-      "chapters": 0
+      "wordsPerMin": 130
     },
     "5-10": {
-      "wordsPerMin": 150,
-      "structure": "完整三幕",
-      "chapters": 2
+      "wordsPerMin": 150
     },
     "10+": {
-      "wordsPerMin": 160,
-      "structure": "多线叙事 + 章节回顾",
-      "chapters": 4
+      "wordsPerMin": 160
     }
   }
 }

@@ -3,11 +3,22 @@
 <head>
 <meta charset="utf-8">
 <style>
+  :root { --pad: {{STAGE_PAD}}; }
   html, body { margin: 0; height: 100%; overflow: hidden; }
   body { font-family: {{FONT}}; background: {{NEUTRAL_4}}; }
   .stage { position: relative; width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: calc(var(--pad) * 1%); box-sizing: border-box; }
-  .frame { position: relative; width: 72%; aspect-ratio: 4/3; background: linear-gradient(160deg, {{PRIMARY}} 0%, {{NEUTRAL_0}} 120%); border-radius: 20px; overflow: hidden; box-shadow: 0 24px 80px rgba(0,0,0,0.35); display: flex; align-items: center; justify-content: center; }
+  .frame {position: relative; width: 72%; aspect-ratio: 4/3; background: linear-gradient(160deg, {{PRIMARY}} 0%, {{NEUTRAL_0}} 120%); border-radius: 20px; overflow: hidden; box-shadow: 0 24px 80px rgba(0,0,0,0.35); display: flex; align-items: center; justify-content: center; }
   .hero { font-size: {{TITLE_SIZE}}px; font-weight: 700; color: #fff; text-align: center; padding: 0 8%; line-height: 1.2; text-shadow: 0 4px 0 rgba(0,0,0,0.25); }
+  /* 气泡：漫画的信息层。原来画面只有「画框 + 三个符号 + 一行大字」——
+     符号是装饰，大字是标题，**没有任何一句内容**，所以整屏读起来是空的。
+     气泡是漫画语法的核心载体：画格里的人「说了什么」才是信息。 */
+  .bubble {
+    position: absolute; left: 6%; top: 8%; max-width: 46%;
+    padding: 3.2% 3.6%; border-radius: 18px 18px 18px 4px;
+    background: #fff; color: {{NEUTRAL_0}};
+    font-size: {{BODY_SIZE}}px; font-weight: 600; line-height: 1.45;
+    box-shadow: 0 10px 30px rgba(0,0,0,0.28);
+  }
   .symbol { position: absolute; font-weight: 700; color: {{ACCENT}}; }
   .sym-bang { top: 8%; right: 10%; font-size: {{TITLE_SIZE}}px; }
   .sym-sweat { bottom: 14%; left: 8%; font-size: {{BODY_SIZE}}px; color: #7ec8ff; }
@@ -20,11 +31,13 @@
 <body data-scene-id="{{SCENE_ID}}">
   <div class="stage">
     <div class="frame">
+      <div class="bubble">{{BUBBLE}}</div>
       <div class="hero">{{TITLE}}</div>
       <div class="symbol sym-bang">!</div>
       <div class="symbol sym-sweat">💧</div>
       <div class="symbol sym-q">?</div>
     </div>
+    <div class="sub">{{SUB_LINE}}</div>
   </div>
   <div class="letterbox"></div>
   <div class="grain" style="opacity:{{GRAIN}}"></div>
@@ -32,14 +45,25 @@
   <script src="../motion/motion-lib.js"></script>
   <script>
     document.addEventListener('DOMContentLoaded', function () {
-      MV.enter('.frame', { easing: '{{EASING}}', duration: {{DURATION}}, from: { opacity: 0, scale: 0.7, rotation: -3 } });
+      // 画框入场：原来 from scale 0.7 + rotation -3 让 72% 宽的画框从 50% 撑到 100%，
+      // 帧间变化 75%/87% —— 整帧都在翻动，观众读到的是「画面抖了一下」而不是「一个画格落位」。
+      // 收到 0.94 起步（可读的入场量），rotation 归零：漫画感来自符号，不来自画框歪。
+      MV.enter('.frame', { easing: '{{EASING}}', duration: {{DURATION}}, from: { opacity: 0, scale: 0.94 } });
       MV.performance('.hero', { stiffness: {{SPRING_STIFFNESS}}, damping: {{SPRING_DAMPING}} });
-      MV.enter('.symbol', { easing: '{{EASING}}', duration: 300, stagger: {{STAGGER}}, from: { opacity: 0, scale: 2.4 } });
-      MV.emphasis('.sym-bang', { duration: 1200 });
+      // 符号入场从 2.4 倍收到 1.35 倍：原来 2.4 倍时符号比画框还大，先盖满再缩回，像闪屏。
+      MV.enter('.symbol', { easing: '{{EASING}}', duration: 300, stagger: {{STAGGER}}, from: { opacity: 0, scale: 1.35 } });
+      // 重音只留一处：原来 emphasis('.sym-bang') 与 motifLoop('.symbol', pulse) 同时缩放同一批元素。
+      // 实测（关掉 emphasis 单独跑）d2 完全不变 → 它是纯重复，删掉零损失。
+      MV.motifLoop('.symbol', { kind: 'pulse', amp: 0.8, duration: 1200, span: 16 });
 
-    // 漫画符号本身就在动才是漫画：符号脉冲 + 画框轻微呼吸
-    MV.motifLoop('.symbol', { kind: 'pulse', amp: 0.8, duration: 1200, span: 16 });
-    MV.motifLoop('.frame', { kind: 'breathe', amp: 0.7, duration: 1800, span: 16 });
+      // 常驻律动挂 .bubble，**不挂 .frame**。
+      // 实测归因（逐条关掉一个动效源，vibe-cosmos）：全开 d2=53.63 → 只关 .frame breathe d2=4.11，
+      // 其余三项关掉 d2 一动不动。即「整帧在翻」100% 来自这一行，与 amp 无关：
+      // amp 0.7→0.15 后 d2 仍 44.6，因为 breathe 除了 scale 还固定把 opacity 从 0.55 拉到 1
+      // （motion-lib.js:791-793，opacity 通道不吃 amp）——72% 宽的亮色画框整块亮度被周期调制，
+      // 大面积像素一起跨过判据阈值。这正是「母题不挂整帧容器」那条纪律的反例。
+      // 移到气泡（小面积信息层）后实测 d2=10.2/10.8，落在全表中位 11.34 附近：画面活着，但不抖。
+      MV.motifLoop('.bubble', { kind: 'breathe', amp: 0.6, duration: 1800, span: 16 });
 
       MV.camera('.stage', { move: '{{CAMERA}}', zoom: 'CU', intensity: {{INTENSITY}} });
     });

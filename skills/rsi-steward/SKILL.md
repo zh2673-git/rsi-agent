@@ -1,6 +1,6 @@
 ---
 name: rsi-steward
-description: RSI 生产线编排器：判断该不该造技能，带技能走完 Intake→Recall→Decide→Author→Validate→Evaluate→Execute→Verify→Retro→Promote 十阶段，把证据写进账本。Invoke when 任务要新建/改造/评估/晋升/退役技能，或要把一次真实工作沉淀成可复用能力；一次性小任务不触发。
+description: RSI 生产线编排：判断该不该造技能，带技能走完 Intake→…→Promote 十阶段并把证据写进账本。触发：新建/改造/评估/晋升/退役技能，或把一次真实工作沉淀成能力。
 origin: preset
 ---
 
@@ -100,3 +100,10 @@ python scripts/dashboard.py
 | 还原专业、角色/工件转译 | load `creat-skill` |
 | 项目级方案与 P/Q/I | load `project-dev` |
 | 状态表与晋升规则细节 | `policies/lifecycle.md`、`policies/promotion.md` |
+
+## 触发范围（完整描述）
+
+> 目录页只保留一句摘要（单条 120 字符预算，见 `runtime/crates/agent-loop/src/skills.rs`
+> 的 `clamp_desc`）。以下是原先写在 frontmatter `description` 里的全文，逐字保留：
+
+RSI 生产线编排器：判断该不该造技能，带技能走完 Intake→Recall→Decide→Author→Validate→Evaluate→Execute→Verify→Retro→Promote 十阶段，把证据写进账本。Invoke when 任务要新建/改造/评估/晋升/退役技能，或要把一次真实工作沉淀成可复用能力；一次性小任务不触发。

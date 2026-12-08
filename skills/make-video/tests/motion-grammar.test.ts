@@ -8,6 +8,7 @@ import {
   auditOpening,
   defaultCameraFor,
   varyCameraFor,
+  SECONDARY_RECIPES,
   type MotionShotFact,
 } from '../src/domain/motion-grammar.js';
 
@@ -98,6 +99,46 @@ describe('动效语法层（P7 吸收阿杜 + 花叔）', () => {
     const g = getGrammar('y1_flat_explainer');
     const sheet = actionSheet({ id: 's02', narration: '尺度', camera: 'pull-out' }, g);
     expect(sheet.cameraPath).toBe('pull-out');
+  });
+
+  // S4（PLAN §17.4）：secondary / motif 从「每镜同一个值」改成「按镜头种子在值域内取」。
+  // 判据：secondary distinct ≥ 3、motif distinct ≥ 4。
+  describe('S4 动作谱值域（secondary / motif）', () => {
+    const IDS = Array.from({ length: 30 }, (_, i) => `s${String(i + 1).padStart(2, '0')}`);
+
+    it('secondary 值域 = 4 条且每条都守 V-MOT-004 的 ≤70% 上限', () => {
+      expect(SECONDARY_RECIPES.length).toBeGreaterThanOrEqual(3);
+      for (const r of SECONDARY_RECIPES) expect(r).toContain('70%');
+    });
+
+    it('30 镜 secondary distinct ≥ 3（此前恒为 1）', () => {
+      const g = getGrammar('y1_flat_explainer');
+      const seen = new Set(IDS.map((id) => actionSheet({ id, narration: '尺度' }, g).secondary));
+      expect(seen.size).toBeGreaterThanOrEqual(3);
+      // 取值必须落在声明的池里，不许长出池外的措辞
+      for (const s of seen) expect(SECONDARY_RECIPES).toContain(s);
+    });
+
+    it('motif 值域 = 该语法声明的全集（不再恒取 motifs[0]），30 镜 distinct ≥ 4', () => {
+      const g = getGrammar('b_roll'); // motifs: float/pulse/rotate/breathe
+      expect(g.motifs.length).toBeGreaterThanOrEqual(4);
+      const seen = new Set(IDS.map((id) => actionSheet({ id, narration: '氛围' }, g).motif));
+      expect(seen.size).toBeGreaterThanOrEqual(4);
+      // 语法表声明之外的值一个都不许出现（值域就是声明全集）
+      for (const m of seen) expect(g.motifs).toContain(m);
+    });
+
+    it('取不到声明（语法 motifs 为空）才落 float 兜底', () => {
+      const empty = { ...getGrammar('y1_flat_explainer'), motifs: [] };
+      expect(actionSheet({ id: 's01', narration: 'x' }, empty).motif).toBe('float');
+    });
+
+    it('同 seed 同结果（种子化不是随机数）：重跑逐字段相等', () => {
+      const g = getGrammar('y5_kinetic_type');
+      const a = actionSheet({ id: 's07', narration: '记住三点。' }, g);
+      const b = actionSheet({ id: 's07', narration: '记住三点。' }, g);
+      expect(a).toEqual(b);
+    });
   });
 
   describe('混剪审计 V-MOT-013~020', () => {
@@ -329,6 +370,109 @@ describe('动效语法层（P7 吸收阿杜 + 花叔）', () => {
       const noExempt = shots.map((s, i) => ({ ...s, continuity: false }));
       const issues2 = auditMotionMix(noExempt, 9000);
       expect(issues2.some((i) => i.rule === 'V-MOT-019' && i.message.includes('连续'))).toBe(true);
+    });
+  });
+
+  // S3：V-MOT-026 同片版式差异度。
+  // 背景：S2 把语法 distinct 从 3 拉到 7 之后，样片模板 distinct 仍是 4——
+  // 「动效换着花样演同一批画面」。V-MOT-019 数语法、V-MOT-020 数相邻构图，都看不见这件事。
+  describe('V-MOT-026 同片版式差异度（S3）', () => {
+    const GRAMMAR_CYCLE = ['y1_flat_explainer', 'y5_kinetic_type', 't3_finance', 'y2_collage'];
+
+    it('30 镜只有 4 种画面形态 → 覆盖度 warn（样片实测分布复刻）', () => {
+      // 样片实测：atmosphere 7 / kinetic-type 12 / deep-stage 10 / chart 1
+      const forms = [
+        ...Array<string>(7).fill('atmosphere'),
+        ...Array<string>(12).fill('kinetic-type'),
+        ...Array<string>(10).fill('deep-stage'),
+        ...Array<string>(1).fill('chart'),
+      ];
+      const shots = forms.map((template, i) =>
+        fact({
+          shotId: `s${String(i + 1).padStart(2, '0')}`,
+          template,
+          grammar: GRAMMAR_CYCLE[i % GRAMMAR_CYCLE.length],
+          compositionKey: `CU:${i % 5}`,
+        }),
+      );
+      expect(shots.length).toBe(30);
+      const issues = auditMotionMix(shots, 90000).filter((i) => i.rule === 'V-MOT-026');
+      const coverageIssue = issues.find((i) => i.message.includes('版式差异度不足'));
+      expect(coverageIssue).toBeDefined();
+      // 判据必须报可执行的数：带模板镜数 / distinct / 覆盖度
+      expect(coverageIssue!.message).toContain('30 镜只用了 4 种');
+      expect(coverageIssue!.message).toContain('覆盖度 13%');
+      // 头部 40% 恰好等于阈值 40%：不得写成「40% > 40%」（没成立的判据不能进正文）
+      expect(coverageIssue!.message).not.toContain('40% > 40%');
+      expect(coverageIssue!.message).not.toContain('kinetic-type」独占');
+      // 只 warn，绝不 error（创作质量域，不阻断出片）
+      expect(coverageIssue!.level).toBe('warn');
+    });
+
+    it('头部模板超占比、覆盖度正常 → 正文只报头部那条（不陪跑覆盖率）', () => {
+      // 8 镜 6 形态 = 75% 覆盖度（不触发），但 kinetic-type 独占 4/8 = 50% > 40%
+      const forms = ['kinetic-type', 'kinetic-type', 'kinetic-type', 'kinetic-type', 'chart', 'collage', 'atmosphere', 'paper-stage'];
+      const shots = forms.map((template, i) =>
+        fact({
+          shotId: `s0${i + 1}`,
+          template,
+          grammar: GRAMMAR_CYCLE[i % GRAMMAR_CYCLE.length],
+          compositionKey: `CU:${i % 4}`,
+        }),
+      );
+      const issues = auditMotionMix(shots, 24000).filter((i) => i.rule === 'V-MOT-026');
+      const coverageIssue = issues.find((i) => i.message.includes('版式差异度不足'));
+      expect(coverageIssue).toBeDefined();
+      expect(coverageIssue!.message).toContain('kinetic-type」独占 4 镜 = 50% > 40%');
+      expect(coverageIssue!.message).not.toContain('覆盖度');
+    });
+
+    it('8 镜 6 形态、相邻不撞 → 不误报（判据不无差别开火）', () => {
+      const forms = ['deep-stage', 'kinetic-type', 'paper-stage', 'chart', 'atmosphere', 'collage', 'kinetic-type', 'deep-stage'];
+      const shots = forms.map((template, i) =>
+        fact({
+          shotId: `s0${i + 1}`,
+          template,
+          grammar: GRAMMAR_CYCLE[i % GRAMMAR_CYCLE.length],
+          compositionKey: `CU:${i % 4}`,
+        }),
+      );
+      const issues = auditMotionMix(shots, 24000).filter((i) => i.rule === 'V-MOT-026');
+      expect(issues).toEqual([]);
+    });
+
+    it('fact 无 template 字段 → 整条跳过（老项目 / canvas 程序镜不得误报）', () => {
+      const shots = Array.from({ length: 30 }, (_, i) =>
+        fact({
+          shotId: `s${String(i + 1).padStart(2, '0')}`,
+          grammar: GRAMMAR_CYCLE[i % GRAMMAR_CYCLE.length],
+          compositionKey: `CU:${i % 5}`,
+        }),
+      );
+      expect(shots.every((s) => s.template === undefined)).toBe(true);
+      const issues = auditMotionMix(shots, 90000).filter((i) => i.rule === 'V-MOT-026');
+      expect(issues).toEqual([]);
+    });
+
+    it('相邻镜换语法却没换画面 → 单独一条 warn（覆盖度正常也照样报）', () => {
+      // 刻意让覆盖度/头部占比都在阈值内（6/8 形态、头部 25%），只留相邻判据开火
+      const forms = ['deep-stage', 'deep-stage', 'atmosphere', 'atmosphere', 'paper-stage', 'chart', 'collage', 'kinetic-type'];
+      const shots = forms.map((template, i) =>
+        fact({
+          shotId: `s0${i + 1}`,
+          template,
+          grammar: GRAMMAR_CYCLE[i % GRAMMAR_CYCLE.length],
+          compositionKey: `CU:${i % 4}`,
+        }),
+      );
+      const issues = auditMotionMix(shots, 24000).filter((i) => i.rule === 'V-MOT-026');
+      // 覆盖度这条不报：distinct 6/8 = 75%、头部 2/8 = 25%
+      expect(issues.some((i) => i.message.includes('版式差异度不足'))).toBe(false);
+      const adjIssue = issues.find((i) => i.message.includes('换了语法但画面形态没变'));
+      expect(adjIssue).toBeDefined();
+      // 2 处 > floor(7 × 25%) = 1
+      expect(adjIssue!.message).toContain('2/7 处');
+      expect(adjIssue!.level).toBe('warn');
     });
   });
 });

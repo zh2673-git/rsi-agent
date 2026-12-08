@@ -26,11 +26,11 @@
     "colorArc": "建立自然 → 对峙略冷 → 解决回稳 → 收束留白"
   },
   "type": {
-    "families": ["'Microsoft YaHei','PingFang SC',sans-serif"],
+    "families": ["Georgia,'Noto Serif SC',STSong,SimSun,'Microsoft YaHei',serif"],
     "scale": {"title": 0.075, "body": 0.035},
     "tracking": {"title": 0}
   },
-  "layout": {"density": 0.35, "maxElementsPerShot": 3, "whitespace": 0.35},
+  "layout": {"density": 0.35, "maxElementsPerShot": 3},
   "motion": {
     "easing": "power2.out",
     "intensity": 0.35,
@@ -52,6 +52,12 @@
   "antiPatterns": "classical-continuity.anti-patterns.md",
   "subtitlePolicy": "off",
   "visuals": {
+    "range": {
+      "grain": [0.027, 0.105],
+      "vignette": [0.086, 0.142],
+      "intensity": [0.287, 0.392],
+      "titleSize": [75, 87]
+    },
     "dimension": "2d",
     "motifs": ["shot-reverse-shot", "match-cut", "eyeline", "axis-180"],
     "sceneBias": ["compare-stage", "process-track"],

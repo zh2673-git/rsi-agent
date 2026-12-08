@@ -35,6 +35,11 @@ TRANSITIONS = {
     "retired": ("draft",),
 }
 DEFAULT_MAX_SKILL_LINES = 120
+# 目录里每条技能只留一句摘要：agent-loop 的 clamp_desc 按 120 字符硬截
+# （runtime/crates/agent-loop/src/skills.rs），这里必须同尺，否则校验放过的
+# description 到了系统提示里仍会被截，用户以为写全了、模型只看到前半句。
+# 2026-12-08 实测：安装副本 44 条技能合计 11,352 字符，占系统提示最大一块。
+DEFAULT_MAX_DESC_CHARS = 120
 
 
 def parse_frontmatter(text: str) -> dict | None:
@@ -192,8 +197,14 @@ def validate_skill(skill_dir: str | Path, mode: str = "full") -> dict:
     desc = meta.get("description", "").strip()
     if len(desc) < 8:
         warnings.append({"code": "W_DESCRIPTION_SHORT", "path": str(skill_md), "message": "description 过短，难以被正确触发"})
-    if len(desc) > 200:
-        warnings.append({"code": "W_DESCRIPTION_LONG", "path": str(skill_md), "message": "description 超过 200 字符，消耗发现预算"})
+    if len(desc) > DEFAULT_MAX_DESC_CHARS:
+        # install 模式只提示（存量技能不能被安装门卡死），full 模式是质量门，直接拦。
+        target = errors if mode == "full" else warnings
+        target.append({
+            "code": "E_DESCRIPTION_LONG" if mode == "full" else "W_DESCRIPTION_LONG",
+            "path": str(skill_md),
+            "message": f"description {len(desc)} 字符，超过预算 {DEFAULT_MAX_DESC_CHARS}（目录页只留一句摘要）",
+        })
 
     # 引用完整性：SKILL.md 提到的 references/* 必须存在；install 模式降为告警
     # （存量技能存在跨技能引用，安装门只拦「结构不可用」；full 模式才是质量门）。

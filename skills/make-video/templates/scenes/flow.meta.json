@@ -1,17 +1,57 @@
 {
   "id": "flow",
   "name": "流程展开",
-  "grammar": [],
+"grammar": ["y5_kinetic_type"],
   "motifs": [
     "scan",
-    "pulse"
+    "flow"
   ],
   "camera": [
     "push-in",
     "pull-out",
     "pan"
   ],
-  "params": [],
+  "params": [
+    {
+      "name": "STEP1",
+      "type": "string",
+      "context": "text",
+      "note": "第一步（旁白第一个分句，剥掉「首先/然后」类连词）"
+    },
+    {
+      "name": "STEP2",
+      "type": "string",
+      "context": "text",
+      "note": "第二步"
+    },
+    {
+      "name": "STEP3",
+      "type": "string",
+      "context": "text",
+      "note": "第三步（默认重音节点）"
+    },
+    {
+      "name": "STEP4",
+      "type": "string",
+      "context": "text",
+      "note": "第四步"
+    },
+    {
+      "name": "STEP5",
+      "type": "string",
+      "context": "text",
+      "note": "第五步（旁白切不出五步时留空，由 STEP_COUNT 收起）"
+    },
+    {
+      "name": "STEP_COUNT",
+      "type": "number",
+      "context": "code",
+      "default": 4,
+      "min": 1,
+      "max": 5,
+      "note": "实际摆几个节点（内容层数非空 STEP），不足的尾节点连同箭头一起收起"
+    }
+  ],
   "materials": [],
   "capacity": {
     "maxChars": 40,

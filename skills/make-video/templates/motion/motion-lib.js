@@ -686,7 +686,13 @@
   };
 
   /** 色带过渡：几条实色带扫过换场（花叔 y5 fillZoom / bands）。
-   *  比「淡到黑再亮起」有方向感，且不丢画面。 */
+   *  比「淡到黑再亮起」有方向感，且不丢画面。
+   *
+   *  **必须「扫过去」而不是「扫进来」**：原来只做 yPercent -100 → 0，
+   *  色带滑到满屏就停住——换场变成了「整屏被三块纯色永久盖住」。
+   *  实测（kinetic-type / kurzgesagt-explainer）：t=1200 时 meanVar 掉到 9、colors90=2，
+   *  画面只剩色带本身。真正的转场是**进 → 短暂遮住 → 继续出画**，
+   *  出口用同一个方向，出画后色带回到屏外，画面还原。 */
   MV.bands = function (sel, opts) {
     opts = opts || {};
     var nodes = $(sel);
@@ -700,12 +706,27 @@
     var step = num(opts.stagger, b.stagger * 1000) / 1000;
     var at = num(opts.delay, 0) / 1000;
     var down = opts.dir === 'down';
-    for (var i = 0; i < nodes.length; i += 1) {
+    var n = nodes.length;
+    // **整组穿屏**：所有带用**同一个 yPercent**，于是它们作为一整块色板
+    // （高度 = n × 带高 ≈ 屏高）从屏外推进、正中间那一刻恰好盖满全屏、再推出屏外。
+    // 这才是「擦除式换场」。
+    //
+    // 位移量必须是 **n×100%**（相对每条带自身高度）：一条带高 ≈ 屏高/n，
+    // 要让它从「屏上方之外」走到「屏下方之外」，得走完 n 个自身高度。
+    // 踩过的三个坑（都靠像素统计 + boundingBox 抓到）：
+    //  1) 只做 -100 → 0：带滑进槽位就停，三条 92% 不透明度的纯色带永久盖住画面。
+    //     kinetic-type / kurzgesagt-explainer 实测 t=1200 时 meanVar 9、colors90 2。
+    //  2) 按 i 给不同起点/终点：各带走相同距离、相对位置恒定 → 三条带**完全重叠**，
+    //     渲染成一条 327px 色条在滑动，永远盖不满屏（三条 .band 的 box 全在 top=-327）。
+    //  3) 整组用 -100 → +100（各自高度的 1 倍）：走完后只挪了一个带高，
+    //     色板仍占 1/3 屏（实测 t=1200 时 meanVar 5）。必须走 n 倍。
+    var travel = n * 100;
+    for (var i = 0; i < n; i += 1) {
       tl.fromTo(
         nodes[i],
-        { yPercent: down ? -100 : 100 },
-        { yPercent: 0, duration: dur, ease: 'power3.inOut' },
-        at + i * step,
+        { yPercent: down ? -travel : travel },
+        { yPercent: down ? travel : -travel, duration: dur * 0.75, ease: 'power2.inOut' },
+        at,
       );
     }
     return tl;
@@ -718,7 +739,8 @@
    *  铁律（阿杜「每幕 2 个母题循环」+ 花叔「画要一直是活的」）：
    *  画面里必须一直有事发生，但**不能抢主体的属性**——所以每种 kind 动的是不同 CSS 属性，
    *  且幅度必须看得见（位移 ≥ 元件自身尺寸的 2%，或透明度 ≥ 0.2 的变化）。
-   *  幅度定价都在一次「参数只动 0.3 时肉眼看不出来」的实测之后重定过。 */
+   *  幅度定价都在一次「参数只动 0.3 时肉眼看不出来」的实测之后重定过。
+   *  kind 清单：float|pulse|rotate|shimmer|scan|sweep|flow|drift|breathe|compress|settle|drain */
   var MOTIF_KINDS = {
     // 上下漂浮：位移是 amp*6(px)。amp 0.3 只有 ±1.8px —— 所以默认值提到 0.8（±4.8px）
     float: function (nodes, amp, dur, reps, at, tl) {
@@ -745,6 +767,20 @@
     // 光带横穿：单向匀速走完再从头（不 yoyo，像激光扫过去）
     sweep: function (nodes, amp, dur, reps, at, tl) {
       tl.fromTo(nodes, { xPercent: -amp * 60 }, { xPercent: amp * 180, duration: dur, ease: 'none', repeat: reps }, at);
+    },
+    // 单向流动（P13 阶段3 新增）：**非对称**周期——快速走完一个方向（power2.out，
+    // 起手快收尾慢，像被推着走），再用更慢的时长回到起点（power3.inOut）。
+    // 与 float/pulse/breathe 的对称往复不同：画面读起来有「方向」，不是原地呼吸。
+    // 为什么不直接 repeat 单向：单向循环回到起点是跳帧（观众看到闪一下），
+    // 而「快出慢回」的两段周期既保留方向感又没有跳帧。
+    // 用在语义本身有方向的场景：流程/传送/时间轴（flow、process-track）。
+    flow: function (nodes, amp, dur, reps, at, tl) {
+      for (var r = 0; r < reps; r += 1) {
+        var t0 = at + r * dur * 1.6;
+        tl.fromTo(nodes, { xPercent: -amp * 18 },
+          { xPercent: amp * 18, duration: dur, ease: 'power2.out' }, t0);
+        tl.to(nodes, { xPercent: -amp * 18, duration: dur * 0.6, ease: 'power3.inOut' }, t0 + dur);
+      }
     },
     // 缓漂：极慢的整体位移，氛围镜用；比 float 更慢更远
     drift: function (nodes, amp, dur, reps, at, tl) {

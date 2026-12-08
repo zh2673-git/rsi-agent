@@ -73,27 +73,10 @@
     "rationale": "观点需要立场感与金句定格，图形/暗调的强对比最有力"
   },
   "pacing": {
-    "curve": "argument",
-    "shotLenMs": [
-      2000,
-      3500
-    ],
-    "breathEvery": 4,
-    "comedyBeat": false
+    "curve": "argument"
   },
   "density": "low",
-  "subtitles": "大字金句卡",
-  "headTail": {
-    "head": "观点大字卡",
-    "tail": "互动提问尾"
-  },
-  "sound": {
-    "bgmArc": "克制→上扬→收束",
-    "sfxSet": [
-      "hit",
-      "riser"
-    ]
-  },
+
   "templates": [
     "typography",
     "comparison",
@@ -103,19 +86,13 @@
   ],
   "durationTiers": {
     "0-5": {
-      "wordsPerMin": 130,
-      "structure": "立论-论证-金句",
-      "chapters": 0
+      "wordsPerMin": 130
     },
     "5-10": {
-      "wordsPerMin": 150,
-      "structure": "完整论证链",
-      "chapters": 2
+      "wordsPerMin": 150
     },
     "10+": {
-      "wordsPerMin": 160,
-      "structure": "长篇论述 + 回应质疑",
-      "chapters": 3
+      "wordsPerMin": 160
     }
   }
 }

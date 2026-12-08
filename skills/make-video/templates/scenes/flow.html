@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <style>
+  :root { --pad: {{STAGE_PAD}}; }
   html, body { margin: 0; height: 100%; overflow: hidden; }
   body { font-family: {{FONT}}; background: {{NEUTRAL_4}}; }
   .stage { position: relative; width: 100%; height: 100%; display: flex; flex-direction: column; justify-content: center; padding: calc(var(--pad) * 1%) calc(var(--pad) * 1.1%); box-sizing: border-box; }
@@ -16,6 +17,22 @@
   .flow { display: flex; align-items: center; gap: 3%; }
   .node { flex: 1; background: {{NEUTRAL_3}}; border: 2px solid {{PRIMARY}}; border-radius: 12px; padding: 5% 3%; text-align: center; font-size: {{BODY_SIZE}}px; color: {{NEUTRAL_0}}; font-weight: 600; }
   .node.accent { background: {{PRIMARY}}; color: {{NEUTRAL_4}}; border-color: {{ACCENT}}; }
+  /* 节点 = 序号 + 步骤名。序号是排版件，步骤名才是内容；只摆序号不摆内容就是空壳。 */
+  .node .n { display: block; font-size: calc({{BODY_SIZE}}px * 0.78); color: {{ACCENT}}; opacity: 0.85; letter-spacing: 0.1em; margin-bottom: 0.5em; }
+  .node.accent .n { color: {{NEUTRAL_4}}; }
+  .node .t { display: block; line-height: 1.25; }
+  /* 步骤数决定摆几个节点：内容切出几步就摆几步，切不出来的尾巴整段收起（连同箭头）。
+     nth-child 只看位置不看可见性，所以是「隐藏一段连续后缀」，各档互不干扰。 */
+  .flow[data-steps="1"] > :nth-child(n+2),
+  .flow[data-steps="2"] > :nth-child(n+4),
+  .flow[data-steps="3"] > :nth-child(n+6),
+  .flow[data-steps="4"] > :nth-child(n+8) { display: none; }
+  /* 步骤不足三个时，原 accent 节点（第 3 个）已被收起，重音落到当前末位节点上，
+     否则整帧没有重音、也没有 slam 的落点。 */
+  .flow[data-steps="1"] > .node:nth-child(1),
+  .flow[data-steps="2"] > .node:nth-child(3) { background: {{PRIMARY}}; color: {{NEUTRAL_4}}; border-color: {{ACCENT}}; }
+  .flow[data-steps="1"] > .node:nth-child(1) .n,
+  .flow[data-steps="2"] > .node:nth-child(3) .n { color: {{NEUTRAL_4}}; }
   .arrow { color: {{ACCENT}}; font-size: {{TITLE_SIZE}}px; font-weight: 700; }
   .note { margin-top: 8%; font-size: {{BODY_SIZE}}px; color: {{NEUTRAL_2}}; }
   .grain, .vignette, .letterbox { position: absolute; inset: 0; pointer-events: none; }
@@ -29,14 +46,16 @@
     <div class="stage">
       <div class="flow-field" data-motif></div>
       <div class="title">{{TITLE}}</div>
-      <div class="flow">
-        <div class="node">01</div>
+      <div class="flow" data-steps="{{STEP_COUNT}}">
+        <div class="node"><span class="n">01</span><span class="t">{{STEP1}}</span></div>
         <div class="arrow">→</div>
-        <div class="node">02</div>
+        <div class="node"><span class="n">02</span><span class="t">{{STEP2}}</span></div>
         <div class="arrow">→</div>
-        <div class="node accent">03</div>
+        <div class="node accent"><span class="n">03</span><span class="t">{{STEP3}}</span></div>
         <div class="arrow">→</div>
-        <div class="node">04</div>
+        <div class="node"><span class="n">04</span><span class="t">{{STEP4}}</span></div>
+        <div class="arrow">→</div>
+        <div class="node"><span class="n">05</span><span class="t">{{STEP5}}</span></div>
       </div>
     </div>
     <div class="letterbox"></div>
@@ -55,6 +74,7 @@
         // ① 入场（主体动作）
         MV.enter('.title', { easing: '{{EASING}}', duration: {{DURATION}} });
         // 错峰入场：节点按行程顺序依次落位（y3 白板的「一句写一句」语汇）
+        // 被 data-steps 收起的节点由 CSS display:none 兜住，这里不必再筛，动画落在隐藏元素上无副作用。
         MV.staggeredIn('.node', { delay: 60, secondary: 150, tertiary: 300 });
         MV.enter('.arrow', { easing: '{{EASING}}', duration: 300, stagger: 80 });
 
@@ -64,16 +84,18 @@
         var accentEl = document.querySelector('[data-accent]');
         var accent = accentEl ? accentEl.getAttribute('data-accent') === '1' : false;
         if (accent) {
-          MV.slam('.node.accent', { delay: 900 });
+          MV.slam('.node.accent, .flow[data-steps="1"] > .node:nth-child(1), .flow[data-steps="2"] > .node:nth-child(3)', { delay: 900 });
         } else {
-          MV.idle('.node.accent', { delay: 1200 });
+          MV.idle('.node.accent, .flow[data-steps="1"] > .node:nth-child(1), .flow[data-steps="2"] > .node:nth-child(3)', { delay: 1200 });
         }
 
         // ③ 环境母题：入场落定后由它持续供给运动。
         // 之前这个模板一次 motifLoop 都没有，节点入场完就彻底静止 ——
         // 实测成片 88% 的帧是死帧，这正是「看着素」的直接来源。
         MV.motifLoop('.flow-field', { kind: 'scan', amp: 0.9, duration: 1800, span: 16 });
-        MV.motifLoop('.arrow', { kind: 'pulse', amp: 0.5, span: 14 });
+        // 箭头本身是方向符号，给它单向运动（flow）而不是原地脉冲（pulse）：
+        // 流程镜要读成「朝右推进」，对称呼吸读不出方向。
+        MV.motifLoop('.arrow', { kind: 'flow', amp: 0.8, duration: 1100, span: 14 });
 
         MV.camera('.stage', { move: '{{CAMERA}}', zoom: '{{ZOOM}}', intensity: {{INTENSITY}} });
       }

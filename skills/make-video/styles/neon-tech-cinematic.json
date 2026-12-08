@@ -53,8 +53,7 @@
   },
   "layout": {
     "density": 0.5,
-    "maxElementsPerShot": 4,
-    "whitespace": 0.35
+    "maxElementsPerShot": 4
   },
   "motion": {
     "easing": "sine.inOut",
@@ -98,6 +97,13 @@
   "references": "neon-tech-cinematic.references.md",
   "antiPatterns": "neon-tech-cinematic.anti-patterns.md",
   "visuals": {
+    "range": {
+      "grain": [0.045, 0.175],
+      "vignette": [0.396, 0.649],
+      "bloom": [0.176, 0.432],
+      "intensity": [0.451, 0.616],
+      "titleSize": [86, 98]
+    },
     "dimension": "2d",
     "motifs": [
       "data-stream",
@@ -114,8 +120,7 @@
       "flow"
     ],
     "sceneDeny": [
-      "iso-stage",
-      "css3d"
+      "iso-stage"
     ],
     "texture": [
       "grain",

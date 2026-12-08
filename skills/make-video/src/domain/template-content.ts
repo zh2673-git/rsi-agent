@@ -392,7 +392,86 @@ export function deriveContent(templateId: string, ctx: ContentContext): ContentV
     return safeLabel(fallback, narr, max);
   };
 
+  // canvas 镜走前置判断而不是 switch 分支：templateId 形如 `canvas:s01`，
+  // 不能写成 case 字面量；而改成 switch (true) 会让下面所有 case 'xxx' 全部失配。
+  if (templateId.startsWith('canvas:')) {
+    // canvas 镜（canvas:s01…s12）：整帧画面由 canvas 程序绘制，HTML 层只留
+    // 左下角一条 lower-third（kicker 小标题 + 副行）。
+    // 此前没有本分支 → 落到 default，读的是 ctx.params['KICKER']（**大写**），
+    // 而 canvas 参数按小写 `kicker` 传（scene-forge.ts:772），于是两行永远空白。
+    // 内容层与系统层同口径取小写键；副行优先用声明式重音词（V-SCENE-005 豁免）。
+    set('KICKER', label(ctx.params['kicker'] as string | undefined, emphFirst, 16));
+    set('SUB_LINE', emphLabel(ctx.params['subLine'] as string | undefined, '', 20));
+    return out;
+  }
+
   switch (templateId) {
+    case 'flow': {
+      // 流程镜（y3 白板 / 过程位）：一条 A→B→C→D 的行程。
+      // 原模板把节点写死成 `01 02 03 04` 四个空圆角框，meta.params 为空 ——
+      // 结构不随内容变，观众读到的是「四个编号」而不是「一条流程」。
+      // 步骤名从旁白的分句切：流程旁白天然是「先…然后…最后…」的串联，
+      // 分句就是步骤；切不出几步就摆几步（data-steps 收尾）。
+      // 箭头是排版件，不占步骤号。
+      const steps = strip(narr)
+        .split(/[，,；;。！!？?、]/)
+        .map((s) => s.trim())
+        .filter(Boolean)
+        // 连词/序号前缀剥掉：它们本身不是步骤内容（「首先，取指」→「取指」）。
+        .map((s) => s.replace(/^(首先|然后|接着|随后|最后|其次|第一步|第二步|第三步|第[一二三四五]步)[，,：:]?/, '').trim())
+        .filter(Boolean)
+        .slice(0, 5);
+      for (let i = 0; i < 5; i += 1) {
+        const explicit = ctx.params[`STEP${i + 1}`] as string | undefined;
+        set(`STEP${i + 1}`, label(explicit, steps[i] ?? '', 14));
+      }
+      // 只数非空步骤：占位符被清成空串的节点仍占 DOM，靠 data-steps 收起。
+      const filled = [1, 2, 3, 4, 5].filter((i) => String(out[`STEP${i}`] ?? '').trim() !== '').length;
+      set('STEP_COUNT', Math.max(1, filled));
+      break;
+    }
+    case 'talking-head': {
+      // 口播镜：一个「主体」圆 + 一句大字。
+      // 圆里原来放 {{PROMPT}}，而 PROMPT 在生产路径上恒被清成空串
+      // （scene-forge.ts:725 明令禁上屏），所以成片里永远是个空圆 ——
+      // 这是本模板「薄」的直接原因，不是尺寸或配色问题。
+      // 圆里改放**内容层能派生的主体词**：声明式重音词优先（V-SCENE-005 豁免），
+      // 派不出就把圆整个收起（data-subject=0），版面交给大字。
+      const subject = emphLabel(ctx.params['SUBJECT_WORD'] as string | undefined, '', 6);
+      set('SUBJECT_WORD', subject);
+      set('SUBJECT_ON', subject.trim() !== '' ? 1 : 0);
+      break;
+    }
+    case 'atmosphere': {
+      // 氛围空镜（b_roll / y1）：一屏一句重话。
+      // 原模板 params 为空，内容层只剩系统级的 {{TITLE}} + 一个没有占位符的 .hint，
+      // 于是整屏是一块渐变加一个词 —— 观众读到的不是「氛围」而是「没画完的背景」。
+      // 空镜的规则不是「什么都不放」，而是**少而重**：一条句子 + 一行脚下的说明。
+      // 这两处都在 .caption/.hint 里，属于字幕区（V-SCENE-005 会剥掉），
+      // 所以可以直接用旁白的句子，不会被判「看图说话」。
+      const parts = strip(narr).split(/[，,；;。！!？?]/).map((s) => s.trim()).filter(Boolean);
+      const sentence = parts.slice(0, 2).join('，');
+      set('CAPTION', label(ctx.params['CAPTION'] as string | undefined, sentence, 30));
+      set('HINT', label(ctx.params['HINT'] as string | undefined, parts[2] ?? '', 16));
+      break;
+    }
+    case 'typography': {
+      // 排版镜（t2_keynote / y1）：一句话 + 两条支撑点。
+      // 原来只有 HERO_WORD/KICKER/SUB_LINE —— 一行大字 + 一行小字，
+      // 观众读完只记得一个词，画面读起来是「标题页」而不是「陈述」。
+      // 支撑点从旁白的分句里取（跳过第一句，它就是标题的来源）。
+      const clauses = strip(narr).split(/[，,；;。！!？?]/).map((s) => s.trim()).filter(Boolean);
+      set('HERO_WORD', extractHeroWord(ctx));
+      set('KICKER', ctx.params['KICKER'] !== undefined ? String(ctx.params['KICKER']) : '');
+      set('POINT1', label(ctx.params['POINT1'] as string | undefined, clauses[1] ?? '', 22));
+      set('POINT2', label(ctx.params['POINT2'] as string | undefined, clauses[2] ?? '', 22));
+      // 2026-11-29：支撑点为空时序号 01/02 仍会留在 DOM 里，占着版心。
+      // 序号是排版件，没有对应内容就是「没写完的一行」，必须整行收起。
+      const filledPoints = ['POINT1', 'POINT2'].filter((k) => String(out[k] ?? '').trim() !== '').length;
+      set('POINT_COUNT', filledPoints);
+      set('SUB_LINE', label(ctx.params['SUB_LINE'] as string | undefined, emphFirst, 28));
+      break;
+    }
     case 'kinetic-type': {
       set('HERO_WORD', extractHeroWord(ctx));
       set('FIGURE', fig ? fig.display : '');
@@ -401,6 +480,37 @@ export function deriveContent(templateId: string, ctx: ContentContext): ContentV
       set('FIGURE_SUFFIX', fig ? fig.suffix : '');
       set('FIGURE_AT', 600);
       set('SUB_LINE', label(ctx.params['SUB_LINE'] as string | undefined, emphFirst, 28));
+      break;
+    }
+    case 'comic-symbol': {
+      // 漫画符号镜的信息层是**画格里的一句话**（气泡），不是标题。
+      // 原模板只有「画框 + !💧? + 一行大字」，没有一句内容 → 整屏读起来是空的。
+      // 气泡取旁白第一个分句（漫画台词本来就是短句）；**优先用编剧声明的重音词**，
+      // 因为它是声明式的、V-SCENE-005 对它豁免——直接引旁白原文会撞「看图说话」判据。
+      const clause = strip(narr).split(/[，,；;。！!？?]/).map((s) => s.trim()).filter(Boolean)[0] ?? '';
+      set('BUBBLE', emphLabel(ctx.params['BUBBLE'] as string | undefined, clause, 24));
+      set('SUB_LINE', label(ctx.params['SUB_LINE'] as string | undefined, emphFirst, 28));
+      break;
+    }
+    case 'comparison': {
+      // 并排对照（y4 故事位）：与 compare-stage 的差别是**不带数字**——
+      // 它承载「两个概念的差别」，没有量化证据可放，所以两侧是「名字 + 一句注解」。
+      // 两侧名字同样优先取声明式重音词（按对比词位置分到左右），否则退回术语抽取。
+      const [left, right] = splitContrast(narr);
+      const contrastAt = narr.search(/相比|相较|对比|不同于|反而|vs|VS|versus/);
+      const [leftEmph, rightEmph] =
+        contrastAt >= 0 ? splitEmphasisByPosition(narr, ctx.emphasis, contrastAt) : [[], []];
+      set('LEFT_TAG', label(ctx.params['LEFT_TAG'] as string | undefined, leftEmph[0] ?? extractTerm(left.replace(/^(相比|相较|对比|不同于|反而)/, '')), 10));
+      set('LEFT_NOTE', label(ctx.params['LEFT_NOTE'] as string | undefined, leftEmph[1] ?? extractTerm(left), 24));
+      const rightTag = label(ctx.params['RIGHT_TAG'] as string | undefined, rightEmph[0] ?? extractTerm(right), 10);
+      const rightNote = label(ctx.params['RIGHT_NOTE'] as string | undefined, rightEmph[1] ?? extractTerm(right), 24);
+      set('RIGHT_TAG', rightTag);
+      set('RIGHT_NOTE', rightNote);
+      set('SUB_LINE', label(ctx.params['SUB_LINE'] as string | undefined, emphFirst, 28));
+      // 2026-11-29：对照是否成立要由内容层判，而不是由模板硬摆两张卡。
+      // 判据：右方切出来有内容（名字或注解至少一个非空）。
+      // 切不出第二方时右卡必然空着——那不是「留白」，是伪对照。
+      set('SIDES', rightTag.trim() !== '' || rightNote.trim() !== '' ? 2 : 1);
       break;
     }
     case 'compare-stage': {
@@ -499,11 +609,11 @@ export function deriveContent(templateId: string, ctx: ContentContext): ContentV
       // 图表镜的数字**必须来自旁白**（V-CHT-002 禁编造数据）。
       // 旁白里的数字不足 4 个时，按相对比例补齐柱高（形状成立），
       // 但数值槽（VAL*）留空——宁可柱子没有数字，也不要编一个假数字。
-      const nums = extractNumbers(narr, 4);
+      const nums = extractNumbers(narr, 5);
       const maxVal = nums.length > 0 ? Math.max(...nums.map((v) => Math.abs(v))) : 0;
       const heights: number[] = [];
       const values: number[] = [];
-      for (let i = 0; i < 4; i += 1) {
+      for (let i = 0; i < 5; i += 1) {
         const v = nums[i];
         if (v === undefined) {
           heights.push(0);
@@ -514,12 +624,19 @@ export function deriveContent(templateId: string, ctx: ContentContext): ContentV
         // 相对高度：最大值占 88%，其余按比例（留出顶部标签位）
         heights.push(maxVal > 0 ? Math.round((Math.abs(v) / maxVal) * 88) : 0);
       }
-      for (let i = 0; i < 4; i += 1) {
+      for (let i = 0; i < 5; i += 1) {
         set(`BAR${i + 1}`, heights[i] ?? 0);
         set(`VAL${i + 1}`, values[i] ?? 0);
         // 横轴标签：优先用重音词，没有就留空（不编造年份/季度名）
         set(`LABEL${i + 1}`, '');
       }
+      // 2026-11-29：柱数随内容走，模板据此决定「柱状图」还是「数字板」。
+      // 判据不是「数字有几个」而是「能不能成立一组比较」：
+      // 单个数没有比较关系，画成柱子就是编造图形证据（V-CHT-002 只查数值不查形状）。
+      const comparable = nums.length >= 2;
+      set('BAR_COUNT', comparable ? nums.length : 0);
+      // 数字板形态的主数字：唯一那个数（没有就留空，模板里该行不显示）
+      set('HERO_NUM', nums.length > 0 ? (nums[0] !== undefined ? String(Math.abs(nums[0])) : '') : '');
       set('SUB_LINE', label(ctx.params['SUB_LINE'] as string | undefined, emphFirst, 28));
       break;
     }

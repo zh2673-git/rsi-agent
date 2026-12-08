@@ -18,6 +18,9 @@ config.magpie.local.json
 # 中间物（探针/一次性分析脚本）：只留痕不入库
 .scratch/
 
+# 技能工作区的一次性探针输出（同类本机产物，不是发行资产；已入库技能里出现过一份）
+**/probe_out.txt
+
 # 任务看板（本机状态，不是发行资产；由 scripts/board.py 与 /api/board 运行时生成）
 .rsi/
 

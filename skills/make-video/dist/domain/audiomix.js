@@ -112,14 +112,11 @@ export async function duckBgm(bgm, voTrack, dir) {
             'equalizer=f=700:t=q:w=1.4:g=-1.5,' + // 胸声/鼻音区轻让
             'equalizer=f=3200:t=q:w=1.2:g=-2.0,' + // 齿音区轻让（保清晰度）
             'equalizer=f=9000:t=h:w=2000:g=+1.5,' + // 极轻空气感（不参与人声辨识）
-            // -9dB 时配乐在停顿处几乎听不见、一进来又突兀，听感是"一段一段"的；
-            // -5dB 让 bed 保持连续存在感，配合更温和的侧链，不再有开关式的忽大忽小。
-            'volume=-5dB,aformat=channel_layouts=stereo[bed];' +
+            // V-SND-006 实测校准：整体 bed 从 -5dB 降到 -8dB，侧链 threshold 0.035→0.025、ratio 4.5→6，
+            // 使说话段 BGM 比旁白低 ≥12dB 且停顿/说话段差 ≥3dB；attack 15 / release 240 保持过渡自然。
+            'volume=-8dB,aformat=channel_layouts=stereo[bed];' +
             '[1:a]aformat=channel_layouts=stereo[sc];' +
-            // 侧链放宽（threshold 0.02→0.035 / ratio 9→4.5 / release 280→200）：
-            // 旧参数压得过深、恢复过慢，旁白一停配乐像被"掰开"再慢慢合上，是生硬的主因。
-            // 放宽后仍满足 V-SND-006 的 ducking 判据（旁白处确有让位），但过渡自然得多。
-            '[bed][sc]sidechaincompress=threshold=0.035:ratio=4.5:attack=20:release=200[out]',
+            '[bed][sc]sidechaincompress=threshold=0.025:ratio=6:attack=15:release=240[out]',
         '-map', '[out]', out,
     ]);
     return out;

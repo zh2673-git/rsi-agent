@@ -26,11 +26,11 @@
     "colorArc": "黑场蓄势 → 撞色爆发 → 频闪高潮 → 单色急停 → 光斑收尾"
   },
   "type": {
-    "families": ["'Microsoft YaHei','PingFang SC','Arial Black',sans-serif"],
+    "families": ["'Arial Black',SimHei,'Microsoft YaHei',sans-serif"],
     "scale": {"title": 0.14, "body": 0.04},
     "tracking": {"title": -0.02}
   },
-  "layout": {"density": 0.6, "maxElementsPerShot": 4, "whitespace": 0.2},
+  "layout": {"density": 0.6, "maxElementsPerShot": 4},
   "motion": {
     "easing": "power4.out",
     "intensity": 0.9,
@@ -52,6 +52,13 @@
   "antiPatterns": "mtv-beat.anti-patterns.md",
   "subtitlePolicy": "word",
   "visuals": {
+    "range": {
+      "grain": [0.054, 0.21],
+      "vignette": [0.144, 0.236],
+      "bloom": [0.22, 0.54],
+      "intensity": [0.738, 1],
+      "titleSize": [140, 162]
+    },
     "dimension": "2d",
     "motifs": ["beat-pulse", "strobe-flash", "split-screen", "speed-ramp"],
     "sceneBias": ["kinetic-type", "typography", "comparison"],

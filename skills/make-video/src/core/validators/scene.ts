@@ -456,3 +456,62 @@ export function validateNoLeftoverPlaceholder(html: string): Issue[] {
     ),
   ];
 }
+
+// V-SCENE-008 静默清空：模板里有该占位符，但渲染时**没有任何层给出值**。
+//
+// 与 V-SCENE-007 的分工（这是两条不同的缺陷，不可合并）：
+//   · 007 查「产物里还留着 {{X}}」——注入器没跑到，残留可见；
+//   · 008 查「注入器把 X 清成了空串」——产物里**毫无痕迹**，肉眼只看到 data-accent=""。
+// 2026-11-29 的 canvas 事故整片属于 008 类：7 个槽 + 12 个程序静默失效，
+// 而 007 全程绿（残留为空），既有校验器也全绿。所以必须补这条。
+//
+// 分级：warn 而非 err。理由——「模板声明了槽、本镜合法地没有内容」是真实存在的情形
+// （e.g. 无重音词的镜 subLine 为空是对的，编造内容比留空更坏）。
+// 把它定成 err 会逼着渲染层往空槽里编造，方向是错的。
+// 真正致命的是**结构性槽**（画幅/程序号/节拍数），那类由渲染层自己断言（见 scene-forge）。
+export function validateNoSilentEmpty(
+  unresolved: Iterable<string>,
+  opts: { templateId?: string; /** 结构性槽：清空即坏 */ structural?: ReadonlySet<string> } = {},
+): Issue[] {
+  const structural = opts.structural ?? STRUCTURAL_SLOTS;
+  const names = [...new Set(unresolved)].sort();
+  if (names.length === 0) return [];
+  const fatal = names.filter((n) => structural.has(n));
+  const rest = names.filter((n) => !structural.has(n));
+  const issues: Issue[] = [];
+  if (fatal.length > 0) {
+    issues.push(
+      err(
+        'V-SCENE-008',
+        `${opts.templateId ?? '场景'} 的结构性槽 ${fatal.map((n) => `{{${n}}}`).join(' ')} ` +
+          '没有拿到值，被注入器清成空串：这类槽清空必然产出坏画面（画幅错、程序号空、节拍恒 0），' +
+          '属于渲染层的接线缺陷，不是内容缺失',
+      ),
+    );
+  }
+  if (rest.length > 0) {
+    issues.push(
+      warn(
+        'V-SCENE-008',
+        `${opts.templateId ?? '场景'} 的槽 ${rest.map((n) => `{{${n}}}`).join(' ')} ` +
+          '在模板里出现但没有任何层给出值，被清成空串。若本镜确实没有该内容属正常，' +
+          '否则说明该槽没接线（canvas 事故即此类）',
+      ),
+    );
+  }
+  return issues;
+}
+
+/** 结构性槽：清空即坏画面。与 injectPlaceholders 的 unresolved 出参配合使用。 */
+export const STRUCTURAL_SLOTS: ReadonlySet<string> = new Set([
+  'CANVAS_W',
+  'CANVAS_H',
+  'SCENE_PROGRAM',
+  'BEATS',
+  'STAR_SEED',
+  'CANVAS_PAL',
+  'ACCENT_FLAG',
+  'PRIMARY',
+  'ACCENT',
+  'FONT',
+]);

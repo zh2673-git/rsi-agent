@@ -6,7 +6,8 @@
     "y1_flat_explainer"
   ],
   "motifs": [
-    "breathe"
+    "breathe",
+    "shimmer"
   ],
   "camera": [
     "static",
@@ -31,6 +32,27 @@
       "type": "string",
       "context": "text",
       "note": "辅助说明"
+    },
+    {
+      "name": "POINT1",
+      "type": "string",
+      "context": "text",
+      "note": "支撑点一（陈述的骨架：没有支撑点就只剩一个词）"
+    },
+    {
+      "name": "POINT2",
+      "type": "string",
+      "context": "text",
+      "note": "支撑点二"
+    },
+    {
+      "name": "POINT_COUNT",
+      "type": "number",
+      "context": "code",
+      "default": 2,
+      "min": 0,
+      "max": 2,
+      "note": "实际支撑点数（内容层数非空 POINT），为 0 时整个支撑区收起，为 1 时收起第二行的序号"
     }
   ],
   "materials": [],

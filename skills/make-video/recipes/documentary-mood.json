@@ -65,26 +65,10 @@
     "rationale": "纪录氛围依赖大气层调性与剪影光影 + 极慢 pacing：cinematic-dark 给深色空间与体积光，noir-contrast 给剪影与硬光，anderson-symmetry 给正面平面构图作温柔对照，tarkovsky-pacing 给极慢长镜与自然元素（C 级仅 pacing），wongkar-wai 给霓虹暧昧，classical-continuity 给透明轴线叙事"
   },
   "pacing": {
-    "curve": "tarkovsky",
-    "shotLenMs": [
-      4000,
-      7000
-    ],
-    "breathEvery": 2,
-    "comedyBeat": false
+    "curve": "tarkovsky"
   },
   "density": "low",
-  "subtitles": "极少",
-  "headTail": {
-    "head": "空镜定场",
-    "tail": "留白尾"
-  },
-  "sound": {
-    "bgmArc": "长音铺底",
-    "sfxSet": [
-      "ambient"
-    ]
-  },
+
   "templates": [
     "atmosphere",
     "typography",
@@ -93,19 +77,13 @@
   ],
   "durationTiers": {
     "0-5": {
-      "wordsPerMin": 100,
-      "structure": "单线氛围",
-      "chapters": 0
+      "wordsPerMin": 100
     },
     "5-10": {
-      "wordsPerMin": 120,
-      "structure": "双段式",
-      "chapters": 1
+      "wordsPerMin": 120
     },
     "10+": {
-      "wordsPerMin": 130,
-      "structure": "章节式长卷",
-      "chapters": 3
+      "wordsPerMin": 130
     }
   }
 }

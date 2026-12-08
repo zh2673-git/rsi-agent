@@ -574,6 +574,54 @@ mod tests {
 
     use crate::ENV_LOCK; // v12：跨模块共用一把锁，见 crate 根注释
 
+    // I-0：技能目录的单条 description 封顶——目录是每轮随 system prompt 重发的固定成本。
+    //
+    // 断言四层：① 含省略标记也不超预算；② 截断落在句读之后（不把触发词砍成半个词）；
+    // ③ 未超预算的原样返回（既有目录文本不变，`- demo: A demo skill.` 那条用例照旧）；
+    // ④ 无句读的长串退回硬切，仍带标记且恰好 120。
+    #[test]
+    fn skill_description_is_capped_in_catalog() {
+        let long = "很长的描述。".repeat(40); // 240 字符，全是句号
+        let cut = super::skills::clamp_desc(&long);
+        assert!(
+            cut.chars().count() <= 120,
+            "封顶后仍超预算：{}",
+            cut.chars().count()
+        );
+        assert!(cut.ends_with('…'), "截断必须带省略标记: {cut}");
+        assert!(
+            cut.trim_end_matches('…').ends_with('。'),
+            "截断应落在句读之后: {cut}"
+        );
+        assert_eq!(super::skills::clamp_desc("A demo skill."), "A demo skill.");
+        let exact = "字".repeat(120);
+        assert_eq!(super::skills::clamp_desc(&exact), exact, "120 字符本就在预算内");
+        let hard = super::skills::clamp_desc(&"x".repeat(300));
+        assert_eq!(hard.chars().count(), 120);
+        assert!(hard.ends_with('…'));
+    }
+
+    // I-3：子代理失败分两支——「答复是失败」与「答复没来」对模型是不同的动作指令。
+    #[test]
+    fn subagent_failure_distinguishes_failed_from_unknown() {
+        let failed = super::subagent::subagent_failure("failed", "工具调用超时", "S#sub-1");
+        assert_eq!(failed["outcome"], "failed");
+        assert_eq!(failed["error"]["code"], "SUBAGENT_FAILED");
+        assert!(failed["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("子代理失败"));
+
+        let unknown = super::subagent::subagent_failure("unknown", "K502", "S#sub-7");
+        assert_eq!(unknown["outcome"], "unknown");
+        assert_eq!(unknown["error"]["code"], "SUBAGENT_FAILED");
+        assert_eq!(unknown["sub_session"], "S#sub-7");
+        let msg = unknown["error"]["message"].as_str().unwrap();
+        assert!(msg.contains("S#sub-7"), "unknown 必须点名子会话: {msg}");
+        assert!(msg.contains("trace"), "unknown 必须给出「先查 trace」的动作: {msg}");
+        assert!(!msg.contains("子代理失败:"), "unknown 不得复用「失败」措辞: {msg}");
+    }
+
     // P1：取消联动只命中本父会话的在办子会话，不波及兄弟父会话的子会话。
     #[test]
     fn cancel_propagation_collects_only_own_children() {

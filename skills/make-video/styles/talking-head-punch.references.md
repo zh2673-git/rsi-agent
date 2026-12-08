@@ -9,7 +9,7 @@
 | 字段 | 值 |
 | --- | --- |
 | 转场 | hard-cut / smash-cut |
-| 偏好场景 | kinetic-type / typography |
+| 偏好场景 | kinetic-type / talking-head / typography |
 | 禁用场景 | deep-stage / atmosphere / paper-stage |
 | 母题 | punch-subtitle / word-pop / kinetic-word / emphasis-scale |
 

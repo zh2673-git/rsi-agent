@@ -1436,3 +1436,320 @@ WebGL 是 css3d/mixed 的可选渲染实现，与 canvas-lib 对等的 vendor �
 `template list` 实测列出 3 包。
 
 **I**：渲染模型未改；确认门统一到 materialize 一处，不再双门串行；模板包只填空缺、不覆盖人工精修。
+
+## 17. 表达层重构：从「选择」转向「构造」（2026-11-29 立项，T-20261129-05；2026-11-30 S1–S5 落地完成，T-20261129-12）
+
+**用户裁决（起点）**：按 Opus 路径全面优化/重构 make-video，调用项目开发 skill，形成生产级方案与文档。
+
+**方案文档**：本节即方案本体（project-dev §5：存量优化不新增 docs 编号文档）。
+上游证据与反事实表见 `outputs/为什么生硬-管线约束与模型自由度分析.md`（下称「审计报告」）。
+
+### 17.0 问题（用户反馈 → 可观测症状）
+
+| 用户感受 | 可观测症状（审计报告实测，30 镜样本） |
+|---|---|
+| 「没有 vibe 知识大赏的感觉」 | 同片 30 镜的 `style` 块仅 1 种；motif 仅 float×20 / shimmer×10 |
+| 「像流水线吐出来的」 | 语法序列 `y1 t2 y5`×10 是规则的数学必然：窗口 2 + 能量闸 + 场景池闸 + 风格加分 + 平局按声明序 |
+| 「每镜都像同一镜」 | 模板塌缩 kinetic-type×20 / atmosphere×6 / chart×4；`y5` 模板池 = 1 |
+| 「文字堆砌、不好看」 | 11 语法 → 模板池 → 28 离散原语 → 1853 字符共用 `style`；104 个检查点无一判「好看」 |
+
+### 17.1 取证结论（为什么「选择」的上限低于「构造」）
+
+**修正记录**：我曾把差距归因于「HTML 画布维度低」（介质密度假说），被用户以 Opus 反例证伪——
+Opus 同样用代码画，画面却成立。HTML/CSS 是图灵完备的，介质不是瓶颈，**入口形状**才是。
+
+**Opus 构造整页**：构图、留白、层级、面幅、缓动、字体配对、`cubic-bezier`/`blur`/`mix-blend-mode`/`clip-path`/`mask-image`
+这些**连续量**都在它手里，并有「渲染→看图→改」的多版抽卡与反馈回路，以人眼为判据。
+
+**管线只允许选择**：11 语法 → 模板池 → 28 离散原语 → 1853 字符共用的 1 份 `style` 值。离散动词表达「事件」
+（砸入、擦除），表达不了「气质」（留白多少、缓动软硬、对比强弱）。
+
+### 17.2 本质定义与时空契约
+
+**本质再定义**：make-video 仍是**视频编译器**（`docs/01` 定义不变），变更的是表达层口径——
+画面怎么画、怎么动应当允许**构造**而不只是**选择**：在不变量边界内，场景作者（agent）自由构造
+HTML/CSS/时序；风格包提供**先验（种子值）**而非恒定值；校验层守安全边界，并新增「同片版式差异度」作为创作质量门。
+
+**时空契约**（沿用 `program.md` 三条，仅补充表达层口径）：
+
+| 契约 | 既有口径（不变） | 本节补充 |
+|---|---|---|
+| 空间 | `project.json` + 项目目录资产由单个项目独占；风格/配方/模板库只读引用 | 逐镜偏离值落 `shots[].visual`（项目独占、人工可改），偏离必须带 `reason`；不回写共享库 |
+| 时间 | 状态机跳转；改稿/换风格触发局部重跑 | 版式差异度是**跨镜校验**（warn 不阻断）；单镜变更后重算同片差异度，不影响断点续跑 |
+| 规则 | TS 类型 → V-STYLE-* → V-* 强制阻断 | 安全边界不降级（音画同步/重叠/重音预算累积上限/词表/时长分辨率/AI 生图授权闸）；新门禁只加在创作质量域，不新增阻断项 |
+| **agent 调用面**（新增） | SKILL 铁律 8：逐镜手写 HTML | agent 入口从「填模板 + 选原语」改为「读种子 → 构造 → 说明偏离」；P-llm/P-forge 路径共享同一批种子 |
+
+### 17.3 四层落点
+
+| 层 | 现状（审计实测） | 目标态 | 落点 |
+|---|---|---|---|
+| L3 观感（风格包） | `style` 块 24 行里 20 行 30 镜全同；`grain`/`palette` 各 1 值 | 风格块降为**种子**：给范围不给定值，逐镜可偏离但须给理由 | `styles/*.json` visuals 增 `range`；`scene-forge.ts` 注入逻辑 |
+| L4 形态池（模板） | y5 池=1、y6 池=1（`motion-grammar.ts:131/:143`）；模板塌缩 kinetic-type 20/30 | y5 → 5 个承载形态（实测可达）；**y6 → 2 个**（能力边界，见 §17.4 S1 注） | `motion-grammar.ts` 的 `sceneForms` + `templates/scenes/*.meta.json` 的 `grammar` 字段 |
+| L2 骨架（语法选型） | 窗口 2 + 风格加分 +3~+5 + 平局按声明序 → `y1 t2 y5`×10 | 窗口 2→4；风格加分改为「多样性目标」；平局打破引入内容哈希 | `motion-grammar.ts:306-375`、`storyboard.ts:482` |
+| L5 预算（审计判据） | 104 检查点无一判好看；V-MOT-023 恒满足 | 新增「同片版式差异度」门；挑选判据加入人眼/差异度 | `auditMotionMix`、`adoptScene` 挑选逻辑 |
+
+### 17.4 分阶段计划（串行，每阶段独立可验收、带回退点）
+
+> 节奏沿用 project-dev：先规则层（S1）→ 再时间层（S2）→ 最后工程面（S3–S5）。
+
+**S1 · 种子化风格块 + 扩 y5/y6 模板池**（规则层，性价比最高）
+- 改动：`styles/*.json` 的 `visuals` 增 `range`（如 `padding` 给 `[24, 96]`），`scene-forge.ts` 注入时按镜取种子并在 `reason` 里记录；扩 y5 / y6 的 `sceneForms`。
+- **P**：现读 `scene-forge.ts` 注入逻辑与 `template-contract.ts`；`tests/template-contract.test.ts` 全绿基线。
+- **Q**：① 同一讲稿跑 30 镜，`style` 块 distinct ≥ 3、模板 distinct ≥ 5（当前 1 / 3）；② 既有 `style-consistency`/`template-contract` 测试不回归。
+- **I**：音画同步、重音预算、词表校验、时长/分辨率不变；接口向后兼容（无 `range` 的旧风格包按定值工作）。
+- **回退点**：`git revert` 本阶段提交；旧风格包无 `range` 字段时行为与改造前一致（可作为灰度开关）。
+- **执行期定案（y6 池 = 2，不是 4–5）**：15 个模板里只有 `deep-stage` / `paper-stage` 五项原语（maskReveal + staggeredIn|counter + highlight|emphasis + morphTo + motifLoop）齐全；把别的模板硬算进 y6 会让 `V-MOT-023` 立刻判 error（模板 HTML 里根本没有 `morphTo`），并撞破 `tests/template-contract.test.ts:316-333` 的 meta ↔ HTML 双向镜像门。**y6 目标从「4–5」改为「2」，理由是存量模板的能力边界，不是偷懒**。y5 达 5（kinetic-type / flow / compare-stage / hierarchy-stack / process-track，逐个实测三条动作要求都有消费）。
+- **Q 实测**（`.scratch/probe-s3.ts` 同源探针）：风格 `visuals.range` 覆盖 19/19 个包；模板 distinct 3 → 4（样片 B 分支）；`tsc --noEmit` CLEAN，7 个测试文件 137 tests 全绿。
+
+**S2 · 选型修正**（时间层）
+- 改动：`recent` 窗口 2→4；风格加分由「+3~+5 固定」改为「多样性目标」（同一 sceneForm 连续命中达上限后加分衰减）；平局按 `hash(shotId + narration)` 打破；`beat-grid` 改真能量曲线；`shotLenMs` 加校验（13 镜 >6.5s 而上限 5600 零 error 的漏洞）。
+- **P**：审计报告反事实表（win=4 → distinct 6/ties 2；win4+bias1 → 7/6/0）是本阶段的预期值来源。
+- **Q**：同一讲稿重跑，语法 distinct ≥ 6、adjRepeat = 0、ties ≤ 6；`y5` 占比 ≤ 30%。
+- **I**：去掉风格加分会 b_roll 刷屏（实测 4/0/10），所以只衰减不删除；`suppressBroll`/`suppressTextLed` 行为不变。
+- **回退点**：常量集中在 `pickGrammar` 顶部，单提交可整体 revert。
+- **执行期两处口径收窄**：① 「`shotLenMs` 加校验」不在本阶段做——它属于安全边界域（时长/分辨率），§17.4 的 I 已承诺「时长不变」，改它是另一件事；② 平局打破的哈希种子从 `hash(shotId + narration)` 改为 **`shot.id` 单独作种**（`GrammarContext.seed`），因为 `actionSheet` 的签名不能改（`storyboard.ts:506`、`composer.ts:622` 两处调用点只传 `shot` + `grammar`），把 `narration` 塞进种子会让这两个调用点无法复现同一结果。
+- **Q 实测**：同一份 30 镜讲稿重跑 —— 语法 distinct **7**（判据 ≥6）、`adjRepeat` **0**、`ties` **6**（判据 ≤6）、`y5` 占比 **17%**（判据 ≤30%）；复算与 `pickGrammar` 实选分叉 **0**。`tsc --noEmit` CLEAN；定向 7 文件 **175 passed**；全量 361 passed / 4 failed（4 条均 `bgm_synth.py` 缺 numpy，与基线同因）。
+
+**S3 · 差异度门禁 + 挑选判据**（工程面）
+- 改动：`auditMotionMix` 增「同片版式差异度」（模板/构图/主色位/字级层级四维，任两镜差异低于阈值计 1 次，全片超阈值 warn）；`adoptScene` 多版挑选加入差异度与人眼（A4 确认门出缩略图）。**实际只落了前一半**：`adoptScene` 挑选逻辑本轮**没动**（见 §17.7 仍未做清单）。
+- **Q**：`y1 t2 y5`×10 样本触发 warn；人工构造的多版样片不误报。
+- **I**：仅 warn，不新增阻断。
+- **回退点**：门禁阈值常量化，可调到「不触发」等价于关闭。
+- **执行期定案（只做「模板」一维，不做四维两两比较）**：原方案的「模板/构图/主色位/字级层级四维、任两镜两两比较」在 30 镜上是 435 对——报出来的数字没有可执行动作（观众看不到「第 7 镜与第 19 镜构图差 0.31」）。落地为 **V-MOT-026 两条可执行的判据**：
+  ① **覆盖度 / 头部占比**——`distinct(template)/带模板镜数 < 25%` 或 `头部模板占比 > 40%` 报警（30 镜里只有 4 种画面形态，或一种形态占 12 镜以上，都是「语法换花样演同一批图」）；
+  ② **相邻换语法未换形态**——相邻两镜 `grammar` 变了但 `template` 没变，占全部相邻对 `> 25%` 报警（动效不同、版式相同，观众感到的是「同一张图反复动」）。
+- **模板口径的选择**（容易写错的地方）：走 `composer.ts` 的 `toMotionFact` 读 `shot.visual.template`，**不用 `project.shots` 另算一遍**——理由是 `auditMotionMix` 的输入是 `MotionShotFact[]`，另算会得到两份可能分叉的分布；且 **`canvas:` 前缀的镜跳过**（canvas 程序镜的版式由程序决定，放进分布会把 distinct 虚高）。缺 `template` 字段的老项目整条跳过（不误报），`continuity` 镜豁免相邻判据。
+- **Q 实测**（`.scratch/probe-s3.ts`，直接调 `auditMotionMix`，不重写判据）：
+  - 样片 `project.json` **已落盘值**（S2 之前的旧选型）：模板 `kinetic-type 20 / atmosphere 6 / chart 4` → distinct 3、覆盖度 **10%**、头部 **67%** → **2 条 warn**（覆盖度 + 相邻 `10/29`）。
+  - **今天重跑**（S2 口径 + 模板对齐）：`kinetic-type 12 / deep-stage 10 / atmosphere 7 / chart 1` → distinct 4、覆盖度 **13%**、头部 **40%**（不 > 40%，故只报覆盖度）→ 覆盖度 + 相邻 `10/29` 两条 warn。
+  - 负向对照 1（8 镜 6 模板、相邻不撞）→ **0 条**；负向对照 2（30 镜无 `template` 字段）→ **0 条**（跳过而非误报）。全部 `level === 'warn'`。
+
+**S4 · 动作谱与母题值域**（工程面，低优先）
+- 改动：`actionSheet.secondary` 值域扩充（现 1 种/30 镜）；motif 从 2 种扩到语法表声明的全集并随机化；母题口径固定为：仅 `depth-layers`/`comic-symbol` 硬兑现，`silhouette` 仅 canvas:s08 局部，其余为 prompt 表达约束（不新增「声明未接线」的 schema 字段）。
+- **Q**：`secondary` distinct ≥ 3；motif distinct ≥ 4。
+- **执行期定案**：`SECONDARY_RECIPES`（`motion-grammar.ts:742-747`）4 条配方，每条都自带 `≤70%` 的配角透明度上限（V-MOT-004 与 `tests/motion-grammar.test.ts:93` 要求 `secondary` 含 `'70%'`，缺一条就会被撞红）；`pickBySeed`（`:755-758`）复用 `pickGrammar` 同一个 `tieBreak` FNV-1a，**种子 = `${shot.id}|secondary` / `${shot.id}|motif`**，不含时间戳与随机数——同镜重渲染结果逐字段相等（`p8-enrichment.test.ts:169-175` 判的就是 `actionSheet` 是纯函数）。
+- **为什么不改签名**：`storyboard.ts:506` 与 `composer.ts:622` 两处调用点只传 `shot` + `grammar`，`shot.id` 已够作种子；为「多带一个 seed 参数」去改两处调用点与类型，收益为零。
+- **Q 实测**（`.scratch/probe-s3.ts` C 段，直接调 `actionSheet`，输入是样片 B 分支的 30 镜真实语法序列）：
+  - `secondary` distinct = **4**（8 / 8 / 8 / 6 四路均分，判据 ≥3）；全部落在 `SECONDARY_RECIPES` 声明池内。
+  - `motif` distinct = **7**（float 9 / pulse 6 / rotate 5 / shimmer 5 / scan 2 / breathe 2 / sweep 1，判据 ≥4）；每镜的 motif 都落在该镜语法的 `motifs` 声明内。
+  - 同输入重跑逐字段相等 = **true**（种子化 ≠ 随机数）。
+  - 修复前对照：`secondary` distinct = **1**、`motif` distinct = **2**（恒取 `motifs[0]`）。
+  - `npx tsc --noEmit` CLEAN；`tests/motion-grammar.test.ts` **41 → 46** 个用例；定向 4 文件 **84 passed**；全量 **371 passed / 4 failed**（4 条均 `bgm_synth.py` 缺 numpy，与基线同因）。
+
+**S5 · 文档同步与收口**
+- `docs/01` 同步本质定义与契约；`docs/13` 修正 P-agent 口径与收益矩阵；`docs/12` 登记新门禁；README 的「19 个 registered 风格 / 50+ V-*」与实测核对后修正。
+- **核对结论（机检，2026-11-30）**：`styles/*.json` **19 个文件、`status` 全为 `registered`**（`Counter({'registered': 19})`）——README「19 个 registered 风格」**是对的**，原方案里「实测 `styles=10`」是**旧口径误记**（10 是 2026-11 早期的包数，之后涨到 19），此处更正。
+- **`50+ 条 V-*` 也是低报，不是高报**：`src/**/*.ts`（50 个文件）出现 **430 次 / 106 个不同编号**；`docs/10` 出现 **167 次 / 139 个不同编号**，其中**表格行首的权威定义行 141 行 / 139 个 distinct**（`V-CON-003`、`V-CON-004` 各登记两次）；两者并集 **150 个编号**。所以 README 写「50+」在事实上成立但严重低报，真实量级是 **139 条权威定义 / 150 个在用编号**。`docs/12` 登记簿出现 24 次 / 19 个编号。
+- **不改 README 的原因**：`tests/doc-drift.test.ts:47-58` 只守 README 的「N 个 registered 风格」（19 ↔ 磁盘 19，已对），**没有任何测试守「50+」这个数字**；而把它改成 139 会立刻与「条数随时间增长」形成新的手写漂移点。低报一个下限值（50+）比钉死一个会过期的精确值更安全——这是**有意的保守表述**，不是未核实的漂移。`src` 里 11 个只在代码出现、`docs/10` 无权威行的编号（`V-AI-001`/`V-AST-006`/`V-CAP-001,002,004`/`V-MAN-001,002`/`V-MOT-024`/`V-TPL-001,002,003`）是**注释内引用**，不触发 doc-drift（`docs/12` 的双向检查只覆盖登记簿 → docs/10 方向）。**特别记一笔：`V-MOT-024` 只在 `src/domain/storyboard.ts:511/515` 的注释里被引用，`docs/10`/`docs/12` 都没有它——不要顺手补，它不是本轮产物。**
+
+### 17.5 已评估不做
+
+| 选项 | 不做的原因 |
+|---|---|
+| 换成生视频模型栈（Veo/Runway 式纯提示词） | 失去确定性与可审计性；模型会下架（Veo 3.1 Preview 已于 2026-10-22 关停）；纯提示词实际是「隐式帧条件 + 重抽 + 人挑」，一致性靠像素不靠文字 |
+| 删除全部校验 | 去风格加分实测即退化为 b_roll 刷屏（4/0/10）；变量是基底先验，不是约束数量 |
+| 只扩模板池、不开构造入口 | 最窄交叉会转移：y5 变宽后，下一个池=1 的语法成为新收敛点 |
+| 只做后段（差异度门）不做前段 | 用户已否决路线 C；门禁只能报警，不能产生差异 |
+| 降级安全边界（同步/重叠/重音预算/词表/时长） | 这些是「不出错」的底线，与「好不好看」正交；Opus 的上限不依赖放弃底线 |
+| 新增 docs 编号文档 | project-dev §5：存量优化审计结论沉淀进 PLAN.md |
+
+### 17.6 大范围改动合理性说明（project-dev §7）
+
+改动面涉及 `motion-grammar.ts`、`storyboard.ts`、`scene-forge.ts`、`styles/*.json`、`templates/scenes/*`，>50 行且跨 3 个层。
+不拆成独立小任务的原因：三层互相咬合——扩池不改选型则 y5 仍独占；种子化不扩池则 30 镜仍落同一模板；
+门禁不提前两步则无差异可判。按 S1→S2→S3 串行、每阶段独立 P/Q/I 与回退点，等价于「可分段回退的一次重构」。
+
+### 17.7 诚实边界
+
+- Opus 片通常镜头少、时长短，证明的是「上限高」，不证明「可直接替代」本管线（本管线承担采购/配音/断点续跑等 Opus 不承担的部分）。
+- 本节只谈可观测的约束-产出关系，不对模型内部能力做断言。
+- 本节**已进入落地期**：S1–S4 的代码与测试已写入并通过机检（S1/S2/S3/S4 各自的 Q 实测见 §17.4），S5 只做文档收口。**仍未做的**：`adoptScene` 多版挑选里的「人眼 + 差异度」判据（S3 只落了 `auditMotionMix` 侧的差异度门，挑选逻辑没动）；「`shotLenMs` 加校验」被归回安全边界域，不在本节范围。
+
+### 17.8 执行记录
+
+| 日期 | 状态 | 记录 |
+|---|---|---|
+| 2026-11-29 | 方案落板 | §17 写入 PLAN.md；`docs/01`/`docs/13` 同步；未动代码，等用户确认 |
+| 2026-11-30 | S1 完成 | `StyleVisualSchema` 加 `visuals.range`（默认 `{}`）；`scene-forge.ts:46-120` `tokensFromPack(pack, seed)` 按 `hashSeed` 区间取样（无 `range` 的旧包逐字段不变 = 灰度开关），LLM payload 9→15 键；`motion-grammar.ts` y5 `sceneForms` 1→5、y6 1→2；5 个 `templates/scenes/*.meta.json` 双向镜像回写；19 个 `styles/*.json` 加 `visuals.range`。**Q**：tsc CLEAN，7 文件 137 tests 全绿 |
+| 2026-11-30 | S2 完成 | `GrammarContext` 加 `seed`/`formRecent`；`tieBreak`（FNV-1a）+ `FORM_REPEAT_CAP=2` + `diversityFactor`（取最热形态次数，只衰减不删除）；`score()` 风格加分乘 `diversityFactor`；新增比较器 `order`（分数降序 → 同分按 `tieBreak`）；`storyboard.ts:463-467` 维护 `formRecent`、`:478` declared 短路 push、`:526-528` 在模板对齐**之后** push；`composer.ts:598-621` 老项目补算 `slice(-2)→(-4)` + `seed` + `formRecent`；`continuity.ts:230-240` `beat-grid` 改真八拍 `[0.82,0.48,0.8,0.46,0.84,0.5,0.8,0.46]`；`validators/composer.ts:209-270` `validateDensity` 三层（系统性偏档一条结论式 warn / 极端离群逐镜点名 / 其余原口径）、`:487` relaxed 轮加 `lastId` 硬排除。**Q**：win=4 时语法 distinct=7、adjRepeat=0、ties=6、y5=17%、复算分叉=0；tsc CLEAN，定向 175 passed，全量 361/4（4 条 numpy 同基线） |
+| 2026-11-30 | S3 完成 | `MotionShotFact` 加 `template?: string`；`motion-grammar.ts:971-973` 三常量 `MOT_FORM_MIN_COVERAGE=0.25` / `MOT_FORM_MAX_TOP_SHARE=0.4` / `MOT_ADJ_SAME_FORM_SHARE=0.25`；`auditMotionMix` 尾部（`:1157-1215`）新增 **V-MOT-026**（覆盖度/头部占比 + 相邻「换语法未换形态」，`continuity` 豁免、缺 `template` 跳过）；`composer.ts:125-131` `toMotionFact` 补 `template`（`canvas:` 前缀跳过）；`docs/10:162` 权威行、`docs/12:54` 映射表 + `:58` 归层说明。**本轮由测试抓出并修掉两个真 bug**：告警正文把未成立的判据写进去（头部占比恰 40% 仍输出「40% > 40%」→ 改 `reasons[]` 只收真正触发的条件）、`${withForm}` 插值成 `[object Object]`（数组 → 改 `withForm.length`）。**Q**：落盘值 10%/67% → 2 条 warn；重跑值 13%/40% → 1+1 条 warn；负向对照 0/0；全部 warn。tsc CLEAN，定向 132 passed，全量 366/4 |
+| 2026-11-30 | S4 完成 | `motion-grammar.ts:742-747` 新增 `SECONDARY_RECIPES`（4 条，每条自带 `≤70%` 以满足 V-MOT-004 与 `tests/motion-grammar.test.ts:93`）、`:755-758` 新增 `pickBySeed`（复用同一 `tieBreak` FNV-1a）；`actionSheet` 的 `secondary` / `motif` 从常数改为 `${shot.id}` 种子取样（值域 = 语法表声明全集，空 `motifs` 落 `float` 兜底）；**签名不变**（`storyboard.ts:506`、`composer.ts:622` 两处调用点不动）。**Q**：`secondary` distinct 1→**4**（判据 ≥3）、`motif` distinct 2→**7**（判据 ≥4）、同输入重跑逐字段相等=true；tsc CLEAN，`motion-grammar.test.ts` 41→46，定向 4 文件 84 passed，全量 371/4 |
+| 2026-11-30 | S5 收口 | 本节 §17.3 L4 行 y6 目标 4–5 → **2**（能力边界）；§17.4 S1/S2/S3/S4 各补「执行期定案 + Q 实测」；§17.7 从「方案期未动代码」改为落地期实况并列出**仍未做**的两项；`docs/13:30-34` 与 `:56` 同步三处口径差异；README 的「19 registered / 50+ V-*」核实结论见 §17.4 S5（19 正确、50+ 是低报）。**未新增 docs 编号文档**（沉淀进本节） |
+
+### 17.9 实战验收：1A / 1B 两条成片（2026-11-30）
+
+> 本节是 6 条实拍任务（看板 `T-20261130-01`）前两条的交付说明。方案表见 `outputs/plan-6videos.md`。
+> 下列数字全部来自落盘工件，未取整、未挑好看的写。
+
+**成片**
+
+| # | 文件 | 字节 | 时长 | 规格 | 风格 |
+|---|---|---|---|---|---|
+| 1A | `outputs/01A-手指泡水为什么会皱-机制.mp4` | 13,458,103 | 66.666667 s | 1920×1080 @30/1，video+audio | `kurzgesagt-explainer` |
+| 1B | `outputs/01B-手指泡水为什么会皱-临床诊断.mp4` | 22,260,103 | 53.466667 s | 1920×1080 @30/1，video+audio | `bright-paper` |
+
+**校验工件（1B，`projects/手指泡水为什么会皱-临床诊断-mx25dtgt/logs/`）**
+
+- `validation.log`：**0 error / 2 warn**——`V-RHY-003` s08 时长 4.8 s 偏离档位 `[1500,3200]`；`V-RHY-005` 12 镜需检查呼吸镜间隔 ≤7。
+- `motion-audit.json` 的 `issues`：**`[]`（0 条）**。1A 同文件是 2 条（`V-MOT-018` s01 标题卡、`V-MOT-026` 12 镜 6 种形态 / chart 占 5 镜 42%）。
+- `cut-audit.json`：**11 条切点记录的数组**（不是 `{issues}`）。`transition` = hard-cut 7 / dissolve 2 / smash-cut 2；`motivation` = match-cut 6 / emotion 2 / beat 2 / zoom-jump 1；`audioShiftMs ∈ {0, −90}`；`microCuts` 合计 0。
+- `continuity-audit.json`：11 个切点 4 `ok` / 7 `skipped`（skipped 的理由都是「存在静止/漂移镜，方向重置合法」）；`softTransitionRuns: []`、`intentBreaks: []`、`warns: []`、`intentCoverage 12/12`。
+- `emphasis-points.json`：**2 字节 `[]`**，与 1A 同形。**这不是「没做重音」**：`composer.ts:908-911` 在场景 HTML 已含 `MV.emphasis` 时把 `stressPoints` 置空（两道一起上会把 scale 乘成 1.30）。1B 的 12 个 `Scene_sXX.html` 每个都含 1 处 `MV.emphasis`（逐文件计数 = 1），所以这份审计为空是设计行为。
+
+**必须如实说明的四件事**
+
+1. **`render` 的 CLI 返回 `ERR_RENDER_OUTPUT`「渲染未产出文件」，但文件确实产出了。**
+   render 的 CLI 输出原文为 `{"error":"ERR_RENDER_OUTPUT","message":"渲染未产出文件: 01B-手指泡水为什么会皱-临床诊断.mp4"}`
+   （该探针日志已随清理删除；结论由同项目 `logs/render.log` 末尾的 `artifact validated` 与 ffprobe 复核）；
+   触发点是 `src/infrastructure/hyperframes-renderer.ts:90-91` 的 `exists(outFile)` 判空后抛错。渲染本身走完了全链——
+   `logs/render.log` 记 `totalFrames:1604 / framesCompleted:1604`（capture end 103,462 ms → encode end 53,379 ms → assemble end 1,697 ms）、
+   末尾 `phase:pipeline status:checkpoint message:"artifact validated" totalElapsedMs:198133`，`.render.lock` 已删除，
+   ffprobe 得 53.466667 s / 22,260,103 B / 双流。**不要重跑 render**：重跑只会再烧约 3.3 分钟并同样报这个错。
+2. **hyperframes 报 `Lint: 25 error(s), 35 warning(s)`，紧接一行 `Continuing render despite lint issues`**（未加 `--strict`）。
+   这是上游 lint 噪音，不是本项目场景校验失败；本项目自己的门禁结论见上面 `validation.log` / `motion-audit.json`。
+   （1A 同位置是 `24 error(s), 41 warning(s)`。）
+3. **静帧不「偏平」**。从成片实测抽 11 帧（2/7/…/52 s，`ffmpeg -ss` 逐帧解码）：
+   `mean` **230–234**、`std` **21.6–33.2**。均值高是 `bright-paper` 米白底 `#f4efe4` 的必然结果，不是画面空——
+   用与阈值无关的面积代理 `(p50 − mean) / (p50 − p5)`（纸色中位 / 墨色 5 分位）得内容占比 **16.2%–41.1%**（最低 f06 16.2%、最高 f03 41.1%）。
+   若改用「与 `#f4efe4` 的逐通道差 > N 的像素占比」，同一个帧会因为 N 取 12 / 18 / 30 而得到 12.7% / 3.8% / 2.1% 三个不同答案——
+   **口径必须连阈值一起写，否则这个百分比不可比**。1A 对照组（深底 `kurzgesagt-explainer`）同法实测 `mean` 32–226、`std` 21.5–60.2，
+   其中 t=47 s 一帧 `mean=226` 是全片唯一的亮帧（s12 收尾），其余 10 帧 `mean` 32–69。
+4. **`outputs/plan-6videos.md` 与实际产出有两处不符（另加一处口径不成立）**，本节如实登记，不改方案表：
+   - `:140` 把 1B 风格写成 `vox-explainer`（pacing 2000–3500、sceneDeny 剔 paper-stage），**实际用的是 `bright-paper`**（pacing 1500–3200）。
+     改风格的原因是规则性的：`vox-explainer` 在本讲稿上必然触发 `V-RHY-012`（`.scratch/probe-forms.mts` 反事实重放），
+     `vibe-cosmos` / `classical-continuity` / `ghibli-painterly` 亦 FAIL（`.scratch/probe-styles.mts`）。
+   - `:37-48` 的 1A 12 镜表与实际讲稿**完全不符**（表里是「泡澡十分钟/海绵吸水/烧杯盐度/弹珠抓握/角质层厚度」，实际口径是
+     沟壑→泡胀→方向性→指神经→放电→血管收紧→体积变小→挤成褶→主动收缩→切神经不起皱→轮胎花纹→进化防滑纹）；
+     `:50-65` 的 1B 12 镜表与最终讲稿也**错位**（表 s04「皱=通路通」实际在 s03；表 s04/s05 的「三级节点 / 断在哪级」在实际里互换）。
+   - **`audioPlan` 也不在方案表上**（第 5 条），且 `:161`「六条 `progression` 全不同」**不成立**：1B 实际 `warm-jazzy`，而 3A 预定也是 `warm-jazzy`。
+     后续文案禁止写「六条织体/音效全不同」。
+
+**另外两处口径偏差（一并登记）**
+
+- **1B 的 `audioPlan` 与方案表不一致**：实际 `mood=warm-curious / bpm=84 / progression=warm-jazzy / texture=pluck-pad / brightness=0.58 / sfxPalette=woody`，
+  rationale 写「纸杯温水泡手三十分钟…稀疏拨弦与暖 pad…」。这是 `src/domain/storyboard.ts:324-326` 在 `project.audioPlan` 为空时自动生成的，
+  方案表给的是 `minimal-drone / drone-pulse / 84 / mysterious / 0.38`（只有 bpm 84 巧合相同）。要按方案表走必须在 compose 前直接编辑 `project.json` 的 `audioPlan`，本轮没做。
+- **`s07–s12` 的 `kicker` 为空**：讲稿 beat 用了 `evidence/conclusion/close`，而 recipe 只有 `hook/concept/mechanism/case/summary`，
+  `storyboard.ts:375` 查不到就填空。低成本修补会触发模板/语法重选，本轮**有意不动**。
+
+**BGM 互异（任务验收项之一，当前 2/6）**：`audio/mix/bgm.wav` md5 —— 1A `37bf1b7890e79892d761f491dd083cea`、1B `cb624c1d86f20e3cc2dd837b546172f2`，互异成立。
+
+**1B 交付后仍未做的（不得报完成）**：2A/2B/3A/3B 四条未开工；6 条机检（时长/hasAudio/BGM md5 互异）只覆盖 2 条。
+
+---
+
+## 18. 按视频本身重构：从「部门流水线」转向「时间轴 + 全局预算」（2026-12-04 立项，T-20261204-14；方案期，未动代码）
+
+**用户裁决（起点）**：「需要根据视频本身，然后重构 make-video。调用项目开发 skill，形成方案。」
+上游诊断见 `outputs/make-video-架构体检-部门划分与规则冲突.md`（下称「体检报告」），由用户追问「部门太多、各管一段校验、拼起来不是系统、规则本身不合理」引出。
+
+**方案文档**：本节即方案本体（沿用 §17 的 project-dev §5 口径：存量优化不新增 docs 编号文档）。
+
+### 18.0 问题（用户感受 → 可观测症状）
+
+| 用户感受 | 可观测症状（体检报告实测） |
+|---|---|
+| 「部门太多、各管一段」 | CLI 30+ 子命令；`src/domain/` 20 文件；`validators/` 28 个校验函数，全部按「部件」切（一镜 / 一刀 / 一个混音 / 一个风格决定），**无一以整片为输入** |
+| 「拼起来不是系统」 | 「这一镜长什么样」一个决定被 **7 道关卡**分头拍板：`TEMPLATE_CUES` 打分（`scene-semantics.ts:85-110`）→ `GRAMMARS.cues` 打分（`motion-grammar.ts` `pickGrammar`）→ `sceneForms` 手写映射 → `styleBias` 加分 → `energy` 硬排除（0.7/0.4）→ `recent` 排除 → `V-MOT-013` 重音预算。无总负责人，任一道可否决另一道的产出 |
+| 「规则本身不合理」 | **§17 S3 亲手加的 V-MOT-026 三阈值在 n<9 镜时数学无解**（见 §18.1）；且 3 个校验器（`validateCounterpointDiversity` / `validateStyleDecision` / `validateStyleGate`）在生产代码 0 调用，只在测试里被点名 |
+| 「应从视频本身出发」 | 时间轴是**事后加总**：`composer.ts:210` 逐镜读 `shot.voice?.durationMs ?? 0` 再 `:255` 累加；编剧层无秒数字段（`plannedSecs|audioDur|estimateMs` 在 `src/` 0 命中）。配音合成之前，「观众第几秒看到什么」在系统里不存在 |
+
+### 18.1 取证结论
+
+**1. 三条形态规则不是「互锁死结」，是「对短片永远响的警报」——必须说准。**
+`V-MOT-026` 三条判据全部 `level: 'warn'`（`motion-grammar.ts:1186,1208`），**不阻断渲染**。所以它不是流水线的阻塞点。它造成的问题是另一种：令 n=镜数，覆盖度 ≥ 25% 要求 distinct ≥ ceil(0.25n)，头名 ≤ 40% 要求每种最多 floor(0.4n) 镜，两者叠加最多容纳 ceil(0.25n)×floor(0.4n) 镜——**n=3..8 时小于 n，任何排法都至少触发一条 warn**（n=5：2×2=4；n=8：2×3=6）。27 个存量工程实测 **9 个落在此区间**（hj-sample3-v3、hj-sample6×3、webgl-demo、反馈回路×4、损失厌恶）。n=9 与 n=12 为「零余量可行」（必须精确 3 种×3 镜 / 3 种×4 镜）。
+**这组规则的真实危害**：它训练作者去追一个无解的目标（改一次响一次，永远清不掉），并且让「warn」这个信号在短片上失去意义——真问题与不可解的噪音混在同一个列表里。
+
+**2. 这组规则是 §17.3「L5 预算层」的产物，但当时落的是「事后统计」而不是「事前分配」。**
+§17.3 写的是「新增同片版式差异度门」，S3 执行期定案为「V-MOT-026 两条可执行判据」并在 `auditMotionMix` 尾部实现——即**选完之后再数**。§17.4 S3 自己记录了「门禁只能报警，不能产生差异」（列入已评估不做的正是「只做后段不做前段」）。本节就是把那一步补上：**从「事后数」改成「事前分」**。
+
+**3. 「部门」是为稀缺人类排班的产物，不是视频的结构。**
+`state-engine.ts:116-262` 的阶段序（script → storyboard → materialize 确认门 → sourcing → voice → compose → render）对应真人影视公司的分工。它存在的理由是「一个人同一时间只能干一件事」。对 AI 不成立——没有排班约束，却被同一套边界切成了 7 个各自局部最优的决策点。视频本身只有四条轴：**时间（第几秒）、信息（这几秒要记住的那一个主张）、连续（上一镜到这一镜能否解释）、注意力（紧/松/停的曲线）**。按「谁来做」切的每一段都能自证清白，但没有任何一段对「整片像不像一个东西」负责。
+
+### 18.2 本质定义与时空契约
+
+**本质再定义**：make-video 仍是**视频编译器**（`docs/01` 定义不变），§17 的「构造」口径不变。本节变更的是**决策的组织方式**：
+- **全片级属性（形态分布 / 能量弧 / 静止预算 / 信息密度 / 重音配额）由一个有全片视野的角色一次解出，产出一张「预算表」**；
+- 逐镜环节从预算表**领取**配额，而不是各自竞标后由审计事后否决；
+- 校验分两层：**安全边界**（阻断，不变）与**创作质量**（warn，且必须**可满足**——任何 warn 在给定 n 时至少存在一组排法能清零，否则是规则错误而非作品错误）。
+
+**时空契约**（沿用三条 + agent 调用面，仅补充本节口径）：
+
+| 契约 | 既有口径（不变） | 本节补充 |
+|---|---|---|
+| 空间 | `project.json` + 项目目录资产单项目独占；共享库只读 | 新增 `project.plan`（全片预算表，项目独占、人工可改）；不回写共享库 |
+| 时间 | 状态机跳转；改稿/换风格触发局部重跑 | `plan` 在 storyboard **之前**生成；改稿（`revise`）触发 `plan` 重算，再局部重跑受影响镜；断点续跑不变 |
+| 规则 | TS 类型 → V-STYLE-* → V-* 强制阻断 | 安全边界不降级；**全局创作规则只允许出现在 `plan` 的求解器里**，局部校验器不得再持有「全片比例」类阈值 |
+| agent 调用面 | §17：读种子 → 构造 → 说明偏离 | 入口再加一步：**读预算 → 构造**；P-llm / P-forge / P-agent 共用同一张 `plan` |
+
+### 18.3 分层落点
+
+| 层 | 现状（实测） | 目标态 | 落点 |
+|---|---|---|---|
+| **T0 时间轴** | 时长 = TTS 实测事后加总；编剧无秒数 | storyboard 产出**预估时间轴**（字数 × 语速 → 每镜预估秒 + 累计秒），voice 后用实测校正；任何跨镜规则都读这条轴 | `scriptwriter.ts`（`ScriptSegment` 加 `estSecs`）、`storyboard.ts`、`composer.ts:204-259 computeTimeline` |
+| **T1 全片预算** | 无此层；全局意图散落在 7 道关卡与 V-MOT-026 | 新增 `plan`：形态分配表 + 能量弧 + 重音配额 + 静止预算，**一次求解、保证有解** | 新文件 `src/domain/film-plan.ts`（纯函数 `solveFilmPlan(shots[], constraints) → FilmPlan`）；`state-engine.ts:128-152` storyboard 分支内调用 |
+| **T2 领取** | `pickGrammar` / `bestTemplate` 各自打分 | 两者改为「在 plan 允许的集合内打分」——分数只决定**同类内选哪个**，不再决定**配额** | `motion-grammar.ts pickGrammar`（候选先经 `plan.forms[shotId]` 过滤）、`scene-semantics.ts:85-110 bestTemplate`、`storyboard.ts:341,364,463-528` |
+| **T3 审计** | V-MOT-026 事后数比例；28 个局部校验器 | `auditMotionMix` 改为「**实际 vs 预算**」偏差（领了没用 / 用了没领）；新增唯一的全片校验器 `validateWholeFilm(project, plan)`；28 个局部校验器降为其子查询，其中 3 个孤儿**接上或删除**（二选一，不留悬空） | `motion-grammar.ts:1157-1215`、`validators/index.ts` |
+| **T4 调用面** | 30+ 子命令、6 audit 命令各自一摊 | 不删命令；新增 `plan`（show/apply）作为**唯一的全片视图入口**，audit 命令的输出统一引用 `plan` 的偏差口径 | `src/interfaces/cli.ts` |
+
+### 18.4 分阶段计划（串行，每阶段独立可验收、带回退点）
+
+> 节奏沿用 §17：先规则层（F1）→ 再时间层（F2）→ 再工程面（F3–F4）→ 收口（F5）。**F1 不动渲染、不动安全边界、不动 V-MOT-021。**
+
+**F1 · 先让规则可满足：短片阈值按 n 分档**（规则层，最小改动、最高确定性）
+- 改动：`motion-grammar.ts:955-973` 三常量改为 `formTargets(n)` 函数——n<4：V-MOT-026 整条跳过（与 `withForm.length >= 4` 门一致）；4≤n<9：覆盖度/头名阈值取「该 n 下的可行最大值」（由 `ceil(0.25n)×floor(0.4n) ≥ n` 反推：n=5 → distinct≥2 且头名≤40% 不可同时满足，改为 distinct≥2 **或** 头名≤60% 二选一满足即过）；n≥9：维持 0.25 / 0.4 / 0.25。告警正文打印该 n 下的**可行区间**，作者知道目标是什么。
+- **P**：现读 `:1157-1215`；基线 `tests/motion-grammar.test.ts` 46 用例全绿。
+- **Q**：① 9 个死区工程重跑 `auditMotionMix`，V-MOT-026 条数 → **0**（当前合计 ≥ 9）；② 原两条负向对照（8 镜 6 模板 → 0；30 镜 10%/67% → 2 warn）不变；③ 新增用例：对 n=3..30 逐个构造「刚好可行」的排法，断言 0 warn——**这条测试就是「规则可满足」的机检证明**，以后谁再加全局阈值必须过它。
+- **I**：安全边界全部不变；仅 warn 级；n≥9 的判定与改造前逐字节相同。
+- **回退点**：`formTargets` 单函数，revert 一个提交；或常量 `MV_FORM_TARGETS_LEGACY=1` 回到旧阈值。
+
+**F2 · 预估时间轴**（时间层）
+- 改动：`ScriptSegment` 加 `estSecs`（字数 ÷ 风格包 `pacing` 语速，取 `recipes[].pacing` 中值）；`storyboard` 产出 `project.plan.timeline[]`（每镜 `estStartMs/estMs`）；`computeTimeline` 在 `voice.durationMs` 存在时用实测、缺失时用预估（**不再 `?? 0`**——`composer.ts:210` 的 0 回退会让未配音镜在时间轴上消失）；beat-grid / 呼吸 / 密度三类跨镜规则改读预估轴。
+- **Q**：① 同一讲稿 storyboard 后 `plan.timeline` 总长与 voice 后实测总长偏差 ≤ 15%（12 镜样片）；② 未配音项目的 `computeTimeline` 不再产出 durationMs=0 的镜；③ `V-RHY-003/005` 在 storyboard 阶段即可预判（提前到 voice 之前）。
+- **I**：voice 后时间轴仍以实测为准；成片时长与改造前逐帧相同（预估只影响决策，不影响渲染）。
+- **回退点**：`estSecs` 可选字段，缺省时行为同旧。
+
+**F3 · 全片预算求解器 + 领取式选型**（规则层核心）
+- 改动：新增 `src/domain/film-plan.ts`：输入 n、各语法 `sceneForms`、风格 `sceneBias/sceneDeny`、能量弧；输出 `forms: Record<shotId, template>` 与 `grammars: Record<shotId, grammarId>`，满足 F1 的分档目标 + `grammarFitsScenePool` 硬约束 + 相邻不同形态。求解用**贪心 + 回溯**（n≤60，无需 ILP）。`pickGrammar` / `bestTemplate` 改为在 plan 指定集合内打分。7 道关卡中 `recent`、`diversityFactor`、`formRecent` 三个**局部多样性补丁**退役（它们的职责被 plan 吸收）；`energy` 硬排除、`styleBias` 加分、`V-MOT-013` 预算保留但改读 plan。
+- **Q**：① 30 镜样片重跑：模板 distinct ≥ 0.25n、头名 ≤ 0.4n、相邻同形态 ≤ 25% **三者同时成立**（当前 13%/40%/34%）；② 9 个死区工程按分档目标全部清零；③ 线索词命中仍生效——`kinetic-type` 线索词镜被分到 kinetic-type 的比例 ≥ 70%（证明「预算没有杀死语义」）；④ `tests/motion-grammar.test.ts` 中 `pickGrammar` 纯函数断言仍成立。
+- **I**：`actionSheet` 签名不变（§17.4 S2 的理由仍成立）；P-llm payload 多一个 `plan` 键，缺省兼容。
+- **回退点**：`project.plan` 缺省 → 走旧路径（`MV_FILM_PLAN=0` 灰度开关）。
+
+**F4 · 全片校验器 + 孤儿处置**（工程面）
+- 改动：新增 `validateWholeFilm(project, plan)`，`validators/index.ts` 导出；`auditMotionMix` 的 V-MOT-026 改报「实际 vs 预算」偏差；3 个孤儿校验器：`validateCounterpointDiversity` 接入 storyboard（它本来就是全片属性，归 `validateWholeFilm` 子查询）、`validateStyleDecision`/`validateStyleGate` 若与 V-STYLE-003 重复则删除并登记；CLI 加 `plan show|apply`。
+- **Q**：① `grep -c validateCounterpointDiversity src/`（排除 validators 目录）≥ 1；② `plan show` 输出与 `project.plan` 一致；③ 全量测试 ≥ 基线（371 passed / 4 numpy 同因）。
+- **回退点**：新文件 + 导出，单提交可逆。
+
+**F5 · 文档同步与收口**
+- `docs/01` 补「预算表」口径；`docs/10` 登记 `formTargets` 与 `validateWholeFilm`；`docs/12` 映射表更新；`docs/13` 把「7 道关卡」改为「预算 + 关卡」；SKILL.md 的 agent 入口加「读预算」一步。**不新增 docs 编号文档。**
+
+### 18.5 已评估不做
+
+| 选项 | 不做的原因 |
+|---|---|
+| 推翻状态机、按时间轴重写全部阶段 | 阶段序承担采购/配音/断点续跑/确认门，这些是工程契约不是「部门」；且 27 个存量工程的 `project.json` 依赖它。本节只改**决策在哪一步做**，不改**工作在哪一步做** |
+| 删掉全部 audit / 校验 | §17.5 已证：去先验实测退化为 b_roll 刷屏。要删的是「不可满足的阈值」与「悬空的校验器」，不是校验本身 |
+| 把 7 道关卡合成 1 个大函数 | 关卡各自的局部逻辑（线索词、能量、风格偏好）是对的，错的是各自持有配额。合成一个函数只会把 7 处局部最优变成 1 处不可读 |
+| 动 V-MOT-021（持续运动） | 保险性已证（68→26、2.00s→0.30s）；motifLoop 100% 的正解是补第二种持续运动写法，不是删规则（另立任务） |
+| 直接上 ILP / 约束求解库 | n≤60，贪心 + 回溯毫秒级；引入依赖换不来可感知质量差 |
+| F1 直接改成 n≥9 才生效（一刀切跳过） | 4–8 镜的片子仍应有多样性目标，只是目标要可行；整条跳过等于放弃这类短片 |
+| 新增 docs 编号文档 | 沿用 §17 与 project-dev §5 |
+
+### 18.6 大范围改动合理性说明（project-dev §7）
+
+F1–F4 触及 `motion-grammar.ts`、`storyboard.ts`、`composer.ts`、`scene-semantics.ts`、`state-engine.ts`、`cli.ts` 与新文件 `film-plan.ts`，>50 行、跨 4 层。
+不拆成独立任务的原因：F3 的求解器以 F1 的分档目标为目标函数——F1 不先立，F3 没有可满足的定义域；F2 的预估轴是 F3 能量弧的输入；F4 的「实际 vs 预算」审计以 F3 的 `plan` 为参照。按 F1→F5 串行、每阶段独立 P/Q/I 与回退点，等价于「可分段回退的一次重构」。**F1 可单独先做并独立交付**（它是纯规则修正，不依赖后续任何阶段）。
+
+### 18.7 诚实边界
+
+- 本节只谈「决策组织方式」与「规则可满足性」，**不对画面好不好看做断言**——好看仍由人眼判（§17.7 同口径）。预算保证的是「不塌缩、不机械」，不是「美」。
+- 「7 道关卡」是按代码路径数出来的**决策点**，不是组织架构图意义上的部门；`src/domain/` 20 个文件里有 `camera`/`audiomix`/`scene-forge` 等是库函数而非阶段，体检报告已订正「顶层 6 阶段 + 6 audit」。
+- 规则码数量口径不一：全仓 `V-[A-Z]+-\d+` 去重 106（含注释引用），权威定义 139（`docs/10`），二者并集 150（§17.4 S5 已登记）；本节不重新定义口径，只引用「V-MOT-026 三阈值」这一条具体规则。
+- 27 个工程是**存量样本**，不是随机抽样；「9 个落死区」是样本内计数。
+- 本节**未动代码**。F1–F5 待用户确认后逐阶段开工；F1 可立即独立开工。
+
+### 18.8 执行记录
+
+| 日期 | 状态 | 记录 |
+|---|---|---|
+| 2026-12-04 | 方案落板 | §18 写入 PLAN.md；未动代码，等用户确认。F1 可独立先行 |

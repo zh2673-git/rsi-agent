@@ -12,6 +12,8 @@ export {
   validateSceneFile,
   validateChartScene,
   validateNoLeftoverPlaceholder,
+  validateNoSilentEmpty,
+  STRUCTURAL_SLOTS,
   extractKeywords,
   uses3d,
   MOTION_WHITELIST,

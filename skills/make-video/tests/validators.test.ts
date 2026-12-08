@@ -163,7 +163,7 @@ describe('风格校验器', () => {
     },
     palette: { primary: '#111111', accent: '#222222', neutral: ['#1','#2','#3','#4','#5'], colorArc: 'x' },
     type: { families: ['sans'], scale: { title: 0.1, body: 0.03 }, tracking: {} },
-    layout: { density: 0.3, maxElementsPerShot: 3, whitespace: 0.4 },
+    layout: { density: 0.3, maxElementsPerShot: 3 },
     motion: { easing: 'e', intensity: 0.5, staggerMs: 80, spring: { stiffness: 180, damping: 20 } },
     pacing: { curve: 'c', shotLenMs: [1500, 3000] as [number, number], breathEvery: 5 },
     effects: {},
@@ -322,7 +322,7 @@ describe('编剧校验器', () => {
   // 旧口径把 2.5 分钟档目标定成 325 字，正常中文讲稿（~680 字）全被判「偏离」——警告变噪音。
   it('V-SCP-005 中文正常字数不告警（按字/durationTier 推导，不按 wordsPerMin）', () => {
     const recipe = {
-      durationTiers: { '0-5': { wordsPerMin: 130, structure: 'x', chapters: 2 } },
+      durationTiers: { '0-5': { wordsPerMin: 130 } },
     } as never;
     // 2.5min × 60000ms / 220ms ≈ 682 字，取 660 字（-3%）应落在 ±20% 内
     const text = '流'.repeat(22);

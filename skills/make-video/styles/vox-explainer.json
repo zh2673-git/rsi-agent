@@ -30,7 +30,7 @@
     "scale": {"title": 0.085, "body": 0.036},
     "tracking": {"title": -0.01}
   },
-  "layout": {"density": 0.55, "maxElementsPerShot": 4, "whitespace": 0.28},
+  "layout": {"density": 0.55, "maxElementsPerShot": 4},
   "motion": {
     "easing": "power2.out",
     "intensity": 0.4,
@@ -52,6 +52,10 @@
   "antiPatterns": "vox-explainer.anti-patterns.md",
   "subtitlePolicy": "keyword",
   "visuals": {
+    "range": {
+      "intensity": [0.328, 0.448],
+      "titleSize": [86, 98]
+    },
     "dimension": "2d",
     "motifs": ["flat-icon", "color-code", "zoom-hierarchy", "step-reveal"],
     "sceneBias": ["chart", "hierarchy-stack", "flow", "process-track"],

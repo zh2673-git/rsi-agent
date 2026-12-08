@@ -1,7 +1,7 @@
 {
   "id": "deep-stage",
   "name": "纵深舞台",
-  "grammar": ["t1_3b1b"],
+  "grammar": ["t1_3b1b", "y6_mechanism"],
   "motifs": [
     "shimmer",
     "rotate"

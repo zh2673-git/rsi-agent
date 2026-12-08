@@ -28,13 +28,26 @@
       linear-gradient(168deg, {{NEUTRAL_4}} 0%, {{NEUTRAL_3}} 100%);
   }
 
-  /* 环境层：底色网格在极慢呼吸（花叔「画要一直是活的」） */
+  /* 环境层：底色网格给「材质」，大光斑给「光」。
+     只留网格时任何运动都不改变亮度（1px 线在 8×8 梯度里几乎不产生方差），
+     母题就成了看不见的动。光斑必须**独立成层**，因为它要的是大尺度缩放/位移，
+     而网格那层跟着缩放会整片糊掉。 */
   .grain-field {
     position: absolute; inset: -6%;
     background-image:
       repeating-linear-gradient(0deg, {{NEUTRAL_2}}14 0 1px, transparent 1px 4.2vmin),
       repeating-linear-gradient(90deg, {{NEUTRAL_2}}14 0 1px, transparent 1px 4.2vmin);
     opacity: 0.5; pointer-events: none;
+  }
+  /* 常驻光斑：**这是本镜唯一稳定在屏上的大面运动载体**。
+     转场色带会穿屏出画（见 motion-lib MV.bands），不能当母题载体——
+     色带一走，画面就死了。光斑在 inset:-20% 的盒子里，缩放 ±20% 也不会露边。 */
+  .glow {
+    position: absolute; inset: -20%; pointer-events: none;
+    background-image:
+      radial-gradient(ellipse 40% 32% at 74% 22%, {{ACCENT}}59 0%, transparent 60%),
+      radial-gradient(ellipse 28% 24% at 20% 76%, {{PRIMARY}}40 0%, transparent 64%);
+    transform-origin: 74% 22%;
   }
 
   /* 色带（MV.bands 的通道）：换场用，扫过去不丢画面 */
@@ -51,9 +64,13 @@
   /* 主语：一句话里最该被记住的那个词，全屏最大 */
   .subject {
     position: relative; z-index: 3;
-    font-size: {{TITLE_SIZE}}px; font-weight: 800; line-height: 1.06;
+    /* 动效语法 y5 的前提是「字就是演员，主词大到一眼读完」。
+       原来这里用的是标准 TITLE_SIZE（1080p 下约 108px），一个两字词只占屏 2.8%，
+       读起来和普通标题页没区别——y5 的语法就等于没落地。
+       放大到 2.1 倍后两字词约占 6.3%，长词自动换行（kinetic type 本来就允许多行）。 */
+    font-size: calc({{TITLE_SIZE}}px * 2.1); font-weight: 800; line-height: 1.04;
     letter-spacing: -0.03em; color: {{NEUTRAL_0}};
-    max-width: 92%;
+    max-width: 92%; word-break: break-word;
   }
   .subject em {
     font-style: normal; color: {{PRIMARY}};
@@ -108,6 +125,7 @@
 <div data-scene-id="{{SCENE_ID}}" data-beats="5" data-accent="{{ACCENT_FLAG}}">
   <div class="stage">
     <div class="grain-field" data-motif></div>
+    <div class="glow"></div>
     <div class="rule-line" data-rule></div>
     <div class="kicker" data-rank="tertiary">{{KICKER}}</div>
     <div class="subject" data-rank="primary"><em>{{HERO_WORD}}<span class="hl"></span></em></div>
@@ -154,10 +172,14 @@
     MV.maskReveal('.rule-line', { dir: 'down', duration: 500, delay: 180 });
 
     // ⑥ 环境层母题循环：与主体分离，画面一直在动但不抢戏。
-    // 载体选 band.b2（33% 屏高的色带）而不是 grain-field（1px/16% 的细网格）——
-    // 细网格上做任何运动都不改变亮度，实测成片帧间变化像素只有 4%。
-    MV.motifLoop('.band.b2', { kind: 'drain', amp: 1.0, duration: 1600, span: 16 });
-    MV.motifLoop('.figure', { kind: 'pulse', amp: 0.7, duration: 1400, span: 16 });
+    // **载体必须常驻**。原来挂在 .band.b2（转场色带）上：色带穿屏出画后
+    // 它已经不在画面里，母题等于空转——实测 t=1200→3000 帧间变化 0.14%，
+    // 后两秒完全静止。常驻载体是 .glow（大光斑），它撑得住缩放级的运动。
+    MV.motifLoop('.glow', { kind: 'breathe', amp: 0.8, duration: 2400, span: 16 });
+    MV.motifLoop('.grain-field', { kind: 'drift', amp: 0.7, duration: 2600, span: 16 });
+    MV.motifLoop('.rule-line', { kind: 'shimmer', amp: 0.6, duration: 2000, span: 16 });
+    // 数字是本镜第二主体，给极轻的 pulse（幅度刻意小于 0.8，避免与大字抢）
+    MV.motifLoop('.figure', { kind: 'pulse', amp: 0.5, duration: 1400, span: 16 });
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
   else boot();

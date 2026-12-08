@@ -10,6 +10,34 @@
 use super::config::AgentLoopConfig;
 use super::*;
 
+/// 技能目录的单条 description 预算（I-0）。
+///
+/// 为什么要有这个数：本附录每轮随 system prompt 重发，`description` 之和是**每轮都付**
+/// 的固定成本（实测 44 条合计 11,352 字符）。封顶后单条最贵 120 字符，目录总量只随技能
+/// 条数增长，不再是「描述写多长」的函数。
+///
+/// 为什么在句读处断而不是硬切：`description` 尾部通常写着触发词（"Invoke when ..."），
+/// 硬切会把触发词砍成半个词，反而降低发现率。故截断优先落在预算内最后一个句读之后；
+/// 句读落在前半段（这句子极长）或压根没有句读时，退回硬切。
+const DESC_MAX_CHARS: usize = 120;
+const DESC_ELLIPSIS: char = '…';
+
+pub(super) fn clamp_desc(desc: &str) -> String {
+    if desc.chars().count() <= DESC_MAX_CHARS {
+        return desc.to_string();
+    }
+    // 预留一个字符给省略号，保证「含标记」也不超预算。
+    let head: String = desc.chars().take(DESC_MAX_CHARS - 1).collect();
+    let cut = head
+        .char_indices()
+        .filter(|(_, c)| matches!(c, '。' | '；' | '，' | '.' | ';' | ',' | '!'))
+        .map(|(i, c)| i + c.len_utf8())
+        .next_back()
+        .unwrap_or(0);
+    let body = if cut * 2 >= head.len() { &head[..cut] } else { head.as_str() };
+    format!("{}{}", body.trim_end(), DESC_ELLIPSIS)
+}
+
 impl AgentLoopPlugin {
     /// 提示词组装链（07 §2.1）：cfg 覆盖（env 单点解析，E3）> WORKSPACE_ROOT/SYSTEM.md > PROMPT 具名模板（assets）> 内置缺省。
     pub(super) async fn resolve_system_prompt(&self, src: &Envelope, cfg: &AgentLoopConfig) -> String {
@@ -105,7 +133,8 @@ impl AgentLoopPlugin {
                 let name = s.get("name").and_then(Value::as_str).unwrap_or("");
                 let desc = s.get("description").and_then(Value::as_str).unwrap_or("");
                 if !name.is_empty() {
-                    lines.push(format!("- {name}: {desc}"));
+                    // I-0：单条封顶，见 `clamp_desc`（句读处断，带省略标记）。
+                    lines.push(format!("- {name}: {}", clamp_desc(desc)));
                 }
             }
         }

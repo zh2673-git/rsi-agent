@@ -86,27 +86,10 @@
     "rationale": "产品片以一屏一事、留白和唯一强调色建立高级感；霓虹科技承接数据与真实界面证据，明亮纸感承接发布会中的清爽结构"
   },
   "pacing": {
-    "curve": "beat-pause",
-    "shotLenMs": [
-      2000,
-      4000
-    ],
-    "breathEvery": 3,
-    "comedyBeat": false
+    "curve": "beat-pause"
   },
   "density": "medium",
-  "subtitles": "特性卡",
-  "headTail": {
-    "head": "痛点场景",
-    "tail": "强 CTA 尾"
-  },
-  "sound": {
-    "bgmArc": "沉稳→揭幕→上扬",
-    "sfxSet": [
-      "reveal",
-      "whoosh"
-    ]
-  },
+
   "templates": [
     "typography",
     "comparison",
@@ -119,19 +102,13 @@
   ],
   "durationTiers": {
     "0-5": {
-      "wordsPerMin": 120,
-      "structure": "痛点-方案-CTA 三段",
-      "chapters": 0
+      "wordsPerMin": 120
     },
     "5-10": {
-      "wordsPerMin": 140,
-      "structure": "完整特性序列",
-      "chapters": 2
+      "wordsPerMin": 140
     },
     "10+": {
-      "wordsPerMin": 150,
-      "structure": "故事化长版（痛点-旅程-方案）",
-      "chapters": 3
+      "wordsPerMin": 150
     }
   }
 }

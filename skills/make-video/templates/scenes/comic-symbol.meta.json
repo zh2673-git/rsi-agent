@@ -13,11 +13,24 @@
     "punch-in",
     "tilt-up"
   ],
-  "params": [],
+  "params": [
+    {
+      "name": "BUBBLE",
+      "type": "string",
+      "context": "text",
+      "note": "画格气泡里的一句台词（优先取编剧声明的重音词，空则不显示气泡）"
+    },
+    {
+      "name": "SUB_LINE",
+      "type": "string",
+      "context": "text",
+      "note": "画框下方的一句说明"
+    }
+  ],
   "materials": [],
   "capacity": {
-    "maxChars": 40,
-    "maxElements": 3
+    "maxChars": 64,
+    "maxElements": 5
   },
   "variants": []
 }

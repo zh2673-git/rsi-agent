@@ -4,5 +4,5 @@
   "file": "runtime/plugins/tools/PLAN.md",
   "create": true,
   "content_file": "blocks/p6-tools-plan.md",
-  "create_marker": "P6 Tools/bash"
+  "create_marker": "P6-1 `_scan_zone` 改 `os.scandir`"
 }

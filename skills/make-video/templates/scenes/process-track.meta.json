@@ -2,7 +2,8 @@
   "id": "process-track",
   "name": "流程轨道",
   "grammar": [
-    "y3_whiteboard"
+    "y3_whiteboard",
+    "y5_kinetic_type"
   ],
   "motifs": [
     "breathe",

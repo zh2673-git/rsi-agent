@@ -1,6 +1,6 @@
 ---
 name: media-gen
-description: Media generation discipline - generate images (image_gen) and videos (video_submit + video_poll two-step) via OpenAI-compatible / media endpoints configured in the settings panel (config.json media section). Use when the user asks to create/draw/generate an image or video. Returns artifact paths that MUST be referenced in the final answer. Triggers: 生图/画图/生成图片/画一张/生视频/生成视频/做视频/文生图/文生视频. Orchestrated by project-dev when the task involves media production.
+description: 生图/生视频：image_gen 与 video_submit+video_poll，端点取设置面板 config.json media 段。触发：画图、生图、文生图、生成视频、做视频；产物路径必须写进答复。
 tools: tools.json
 origin: preset
 ---
@@ -58,7 +58,16 @@ origin: preset
 - 未配置（`MEDIA_NOT_CONFIGURED`）→ 停止调用，引导用户配置；配置错误（HTTP 4xx/密钥无效）
   → 把可读错误转述给用户，不要盲改参数重试超过一次。
 
-## 5. 已知站点配置参考（实测沉淀，协助用户配置时参考）
+## 5. 验收（交付前逐条自问，缺一条就是没做完）
+
+| 判据 | 怎么算过 |
+|---|---|
+| 产物路径进了答复 | 最终回答里有 `outputs/...` 相对路径，产物卡能点开；`paths` 里 n>1 时逐一列出 |
+| 没有夹带内容 | 答复里没有 base64、没有文件正文、没有把产物写进仓库根或技能目录 |
+| 失败是如实转述 | 未配置 → 引导去设置面板；4xx/密钥错 → 原样转述可读错误；盲改参数重试不超过一次 |
+| 等待有交代 | 视频仍在生成时给出 `task_id` 与稍后查询方式，而不是静默超时 |
+
+## 6. 已知站点配置参考（实测沉淀，协助用户配置时参考）
 
 | 站点 / 模型 | 协议形态（差异归工具还是 extra） | extra 范例 |
 |---|---|---|
@@ -68,3 +77,10 @@ origin: preset
 
 判断口径：先读官方文档分清「协议差异」（异步/响应形状——应由工具适配或明确告知用户暂不支持）
 与「参数个性」（必填/固定值/查询参数——整理进 extra）。新站点实测跑通后回填本表。
+
+## 触发范围（完整描述）
+
+> 目录页只保留一句摘要（单条 120 字符预算，见 `runtime/crates/agent-loop/src/skills.rs`
+> 的 `clamp_desc`）。以下是原先写在 frontmatter `description` 里的全文，逐字保留：
+
+Media generation discipline - generate images (image_gen) and videos (video_submit + video_poll two-step) via OpenAI-compatible / media endpoints configured in the settings panel (config.json media section). Use when the user asks to create/draw/generate an image or video. Returns artifact paths that MUST be referenced in the final answer. Triggers: 生图/画图/生成图片/画一张/生视频/生成视频/做视频/文生图/文生视频. Orchestrated by project-dev when the task involves media production.

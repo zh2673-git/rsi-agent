@@ -15,6 +15,14 @@
   .xlabels { display: flex; gap: 6%; margin-top: 2%; }
   .xlabels span { flex: 1; text-align: center; font-size: {{BODY_SIZE}}px; color: {{NEUTRAL_2}}; }
   .note { margin-top: 5%; font-size: {{BODY_SIZE}}px; color: {{NEUTRAL_2}}; }
+  /* 旁白里的数字不足两根时，柱状图就是编造的图形证据——
+     这类镜必须退化成「一个数 + 一句话」的数字板（is-figure），
+     而不是画四根等高的柱子假装有数据。判据由内容层给（BAR_COUNT）。 */
+  .chart[data-bars="0"], .chart[data-bars="1"] { display: none; }
+  .figure { display: none; align-items: baseline; gap: 0.25em; margin: 4% 0 2%; }
+  .chart[data-bars="0"] ~ .figure, .chart[data-bars="1"] ~ .figure { display: flex; }
+  .figure .num { font-size: calc({{TITLE_SIZE}}px * 1.6); font-weight: 800; color: {{ACCENT}}; line-height: 1; letter-spacing: -0.02em; }
+  .figure .cap { font-size: {{BODY_SIZE}}px; color: {{NEUTRAL_1}}; }
   .grain, .vignette, .letterbox { position: absolute; inset: 0; pointer-events: none; }
   .letterbox { display: {{LETTERBOX}}; background: linear-gradient(to bottom, #000 0 8%, transparent 8% 92%, #000 92% 100%); }
 </style>
@@ -22,14 +30,16 @@
 <body data-scene-id="{{SCENE_ID}}">
   <div class="stage">
     <div class="title">{{TITLE}}</div>
-    <div class="chart">
+    <div class="chart" data-bars="{{BAR_COUNT}}">
       <div class="bar" style="height:{{BAR1}}%"><span class="val">{{VAL1}}</span></div>
       <div class="bar" style="height:{{BAR2}}%"><span class="val">{{VAL2}}</span></div>
       <div class="bar accent" style="height:{{BAR3}}%"><span class="val">{{VAL3}}</span></div>
       <div class="bar" style="height:{{BAR4}}%"><span class="val">{{VAL4}}</span></div>
+      <div class="bar" style="height:{{BAR5}}%"><span class="val">{{VAL5}}</span></div>
     </div>
+    <div class="figure"><span class="num">{{HERO_NUM}}</span><span class="cap">{{SUB_LINE}}</span></div>
     <div class="xlabels">
-      <span>{{LABEL1}}</span><span>{{LABEL2}}</span><span>{{LABEL3}}</span><span>{{LABEL4}}</span>
+      <span>{{LABEL1}}</span><span>{{LABEL2}}</span><span>{{LABEL3}}</span><span>{{LABEL4}}</span><span>{{LABEL5}}</span>
     </div>
     <div class="note">{{SUB_LINE}}</div>
   </div>
@@ -37,6 +47,7 @@
   <div class="grain" style="opacity:{{GRAIN}}"></div>
   <div class="vignette" style="opacity:{{VIGNETTE}};background:radial-gradient(ellipse at center, transparent 55%, #000 130%)"></div>
   <script src="../motion/gsap.min.js"></script>
+  <script src="../motion/motion-lib.js"></script>
   <script>
     document.addEventListener('DOMContentLoaded', function () {
       MV.enter('.title', { easing: '{{EASING}}', duration: {{DURATION}} });
@@ -48,13 +59,13 @@
       // 这是 t3_finance 的「数据自己长出来」——不是装饰动画，是数据出现的方式。
       MV.counter('.bar .val', { delay: 420, stagger: 140, from: 0, to: [{{VAL1}},{{VAL2}},{{VAL3}},{{VAL4}}], decimals: 0 });
 
-      // 强调柱高亮扫过（t3 的「只标一件事」）
-      MV.emphasis('.bar.accent', { duration: 1400 });
-      MV.idle('.chart', { delay: 1200 });
+      // 强调柱高亮扫过（t3 的「只标一件事」）——数字板形态下没有柱子，靠 .figure 顶替
+      MV.emphasis('.bar.accent, .figure .num', { duration: 1400 });
+      MV.idle('.chart, .figure', { delay: 1200 });
 
       // 柱状图呼吸 + 整图缓慢漂移：数据镜最容易「画完就死」
-      MV.motifLoop('.chart', { kind: 'drift', amp: 0.6, duration: 1600, span: 16 });
-      MV.motifLoop('.bar.accent', { kind: 'pulse', amp: 0.7, duration: 1400, span: 16 });
+      MV.motifLoop('.chart, .figure', { kind: 'drift', amp: 0.6, duration: 1600, span: 16 });
+      MV.motifLoop('.bar.accent, .figure .num', { kind: 'pulse', amp: 0.7, duration: 1400, span: 16 });
 
       MV.camera('.stage', { move: '{{CAMERA}}', zoom: '{{ZOOM}}', intensity: {{INTENSITY}} });
     });
