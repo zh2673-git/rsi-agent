@@ -5,6 +5,9 @@
 Steps (each printed, fail-fast):
   0. bump the version in runtime/Cargo.toml, desktop/Cargo.toml, desktop/tauri.conf.json and
      both Cargo.lock files to --version, so the tag and the binaries never disagree
+  0b. rebuild desktop/rsi-agent-desktop.exe when desktop/ sources (or the just-bumped
+     desktop/Cargo.toml) are newer than the copy that ships -- it embeds FileVersion and goes
+     into setup.exe only
   1. git add + commit + tag v<version> (the bundle is built from `git ls-files`, so the
      sources must be committed first or they will not be in the zip)
   2. cargo build --release --manifest-path runtime/Cargo.toml -p react-agent-host
@@ -21,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -33,6 +37,10 @@ SANDBOX = REL / "sandbox-run.exe"
 # builds into a sibling target dir instead of asking the user to close the window first
 ALT_TARGET = REPO / "runtime/target/alt"
 ALT_REL = ALT_TARGET / "release"
+# the desktop shell ships inside setup.exe only, and it is the prebuilt copy (never committed):
+# build-installer.py appends desktop/rsi-agent-desktop.exe straight from the working tree
+DESKTOP = REPO / "desktop/rsi-agent-desktop.exe"
+DESKTOP_BUILT = REPO / "desktop/target/release/rsi-agent-desktop.exe"
 GIT = ["git", "-c", "core.quotepath=false"]
 # run.cmd starts from the repo root, so cargo needs an explicit manifest
 CARGO = ["cargo", "build", "--release", "--manifest-path", "runtime/Cargo.toml", "-p", "react-agent-host"]
@@ -103,6 +111,42 @@ def build_host() -> Path:
         print(f"[release] host running (PID {', '.join(map(str, running_host_pids()))}) -> building into {ALT_TARGET}", flush=True)
         run([*CARGO, "--target-dir", str(ALT_TARGET)])
     return bin_dir
+
+
+def desktop_stale() -> bool:
+    """Is the shell copy that ships older than the sources it is built from?
+
+    sync_versions() bumps desktop/Cargo.toml on every release, so a version bump alone makes this
+    true -- which is the point: the shell embeds FileVersion, and nothing else rebuilt it. v0.1.45
+    shipped a setup.exe whose installed shell still said 0.1.44 while manifest.json said 0.1.45.
+    """
+    if not DESKTOP.is_file():
+        return True
+    t = DESKTOP.stat().st_mtime
+    for p in (REPO / "desktop").rglob("*"):
+        if "target" in p.parts or not p.is_file():
+            continue
+        if p.suffix in (".rs", ".toml", ".json", ".ico", ".rc", ".build") and p.stat().st_mtime > t:
+            return True
+    return False
+
+
+def build_desktop() -> None:
+    """Rebuild desktop/rsi-agent-desktop.exe when stale, so its FileVersion tracks the tag."""
+    if not desktop_stale():
+        print(f"[release] desktop shell up to date: {DESKTOP.relative_to(REPO)}", flush=True)
+        return
+    run(["cargo", "build", "--release", "--manifest-path", "desktop/Cargo.toml"])
+    if not DESKTOP_BUILT.is_file():
+        raise SystemExit(f"desktop shell missing after build: {DESKTOP_BUILT}")
+    try:
+        shutil.copyfile(DESKTOP_BUILT, DESKTOP)
+    except PermissionError:
+        # a running shell locks the copy it was launched from; ask for the one thing only the
+        # user can do instead of silently packaging the previous build
+        raise SystemExit(f"[release] {DESKTOP.relative_to(REPO)} is locked by a running shell -- "
+                         "close rsi-agent and re-run")
+    print(f"[release] desktop shell -> {DESKTOP.relative_to(REPO)}  ({DESKTOP.stat().st_size:,} B)", flush=True)
 
 
 def bump(path: Path, pattern: str, ver: str, what: str) -> bool:
@@ -223,6 +267,11 @@ def main() -> int:
     # build would ship binaries whose manifest.json disagrees with the tag (v0.1.43 shipped
     # 0.1.42 exes that way).
     sync_versions(ns.version)
+
+    # 0a-2. rebuild the shell: it embeds FileVersion and ships inside setup.exe only. Must come
+    # after sync_versions (which touches desktop/Cargo.toml, making the old shell stale) and
+    # before the commit/build/bundle steps.
+    build_desktop()
 
     # 0b. preflight：技能目录静态校验。为什么必须在这里拦——技能描述会整段进系统提示词
     # （agent-loop `skills_appendix`），一条 500 字的 description 就是每轮对话的固定税；

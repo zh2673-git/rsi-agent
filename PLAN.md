@@ -231,3 +231,5 @@
 桌面壳：`cargo build --release --manifest-path desktop/Cargo.toml` 15.35 s，`desktop/rsi-agent-desktop.exe`（8,959,488 B，未跟踪，由 `release-bundle.py:151` 显式追加进 setup.exe）`FileVersion` 随版本号顺延。
 
 回退：`git revert 190e021 8ef4213 2d7989e`（发版三连提交），或单点 `git checkout -- scripts/release.py .gitignore skills/make-video/src/core/validators/scene.ts && node node_modules/typescript/bin/tsc -p tsconfig.json`（在 `skills/make-video` 下）。
+
+**补记（0.1.45 发布后自检发现）**：`sync_versions()` 改了 `desktop/Cargo.toml`，但发版链路里**没有任何一步重新编译桌面壳**，于是 0.1.45 的 setup.exe 装出来的壳 `FileVersion` 仍是 0.1.44，而 `manifest.json` 写的是 0.1.45——同一个「tag 与二进制对不上」的毛病换了个位置复发。已补 `build_desktop()`（`scripts/release.py`，在 `sync_versions()` 之后、commit 之前调用）：`desktop_stale()` 比 `desktop/` 下 `.rs/.toml/.json/.ico` 与 `desktop/rsi-agent-desktop.exe` 的 mtime（跳过 `target/`），陈旧就 `cargo build --release --manifest-path desktop/Cargo.toml` 再把 `desktop/target/release/rsi-agent-desktop.exe` 复制过去；被运行中的壳锁住时给出明确退出语（只提示关壳，绝不静默打包上一版）。0.1.46 用它重出包。
