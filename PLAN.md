@@ -212,3 +212,22 @@
 顺带查实（不改代码，仅记录结论）：更新提示是客户端网页顶部固定蓝条（`vendor/app-update.js`，`position:fixed;top:0`），触发条件是 `/vendor/manifest.json` 的版本低于 GitHub latest release 且该 release 带 `.zip` 资产；点击走 `POST /api/self/update` → 202 → 后台下载校验、在隔离目录孵化新进程、排空旧进程退出、页面自动重连，任一步失败都保留旧进程继续服务。浏览器那次 GitHub 调用是**未认证**的（60 次/时/IP），断网或代理环境下静默不弹。内置 `magpie.exe` 是二进制原样入包，账号数据在 `%USERPROFILE%\.config\magpie\`，从不入包。
 
 回退：`git checkout -- desktop/src/main.rs runtime/plugins/llm_adapter/llm_plugin.py runtime/crates/host/web-dist/vendor/app-settings.js runtime/crates/host/src/config.rs scripts/release.py scripts/release-bundle.py runtime/Cargo.toml desktop/Cargo.toml desktop/tauri.conf.json && cargo build --release --manifest-path desktop/Cargo.toml`。
+
+### 2026-12-08 步 3e：发版链路的静默漏提交 + 版本号对不上 + 场景校验误杀（0.1.44 / 0.1.45，T-20261208-07）
+
+一次发版暴露出四件事：`release.py` 的提交白名单只认脚本名、版本号靠人手对、陈旧判定量错了目录、场景校验把合法画面判成复述旁白。前三条让「tag 复现不出自己的 zip」，第四条让 make-video 的断点续跑永远走不到 render。
+
+| 件 | 根因 | 改动 | 验证 |
+|---|---|---|---|
+| `scripts/release.py` | 提交白名单是 15 个**文件名**（`scripts/sync_runtime.py` 等），`skills`/`tests`/`runtime/plugins/tools`/`assets` 全不在内；而 `release-bundle.py` 按**工作树**打包、只拿 `git ls-files` 当名单，于是 zip 里有、tag 里没有，tag 复现不出自己的发行包 | 换成 22 条**树级** `COMMIT_PATHS` + 3 条 `COMMIT_EXCLUDE`（`:(exclude)skills/**/outputs/**`、`config/**`、`make-video/gen-scenes/**`）；新增 `report_unstaged()` 把仍漏在发行树外的路径逐条打进日志（不致命，但必须可见） | 干跑清单含全部改动；`git show --name-only 190e021` 185 个文件，含 `scripts/board.py`、`runtime/plugins/tools/tools/bash.py`、各 `SKILL.md` |
+| `scripts/release.py` | 版本号分散在 5 个文件，靠人手改；tag 由 `git describe` 驱动而 exe 版本来自 `Cargo.toml`，两者漂移过两次（tag v0.1.43 发的是 0.1.42 编的 exe），装机后的 `manifest.json` 说不清自己是哪份源码切的 | 新增 `sync_versions()`（`bump()` 按字节读写保 CRLF/BOM，`bump_lock()` 只改 `[[package]]` 块的 version），在 **commit 之前**跑（`# 0a.`）；同时把 `skill_validate --all --mode full` 提到 commit 之前（`# 0b.`）——坏技能不该先被提交打 tag 再中途失败 | 5 个文件同时 0.1.44 → 再跑一次幂等（打印 `already`） |
+| `scripts/release.py` | `exe_stale()` 量的是 `runtime/target/release`，打包却从 `runtime/target/alt`——活宿主锁着自己的镜像，cargo 只能写 alt；干跑刚刷新过 alt，`release/` 反而「看着新」，于是一个几个月前的 exe 被装进 zip | `exe_stale(bin_dir)` 参数化 + `pick_bin_dir()`，陈旧判定与打包目录**同源** | 干跑日志 `binaries up to date: runtime\target\alt\release`；真跑包内 exe mtime 为本次 |
+| `.gitignore` | 技能工作区的一次性探针输出 `probe_out.txt` 曾被当资产入库 | 加 `**/probe_out.txt` | `git status` 不再出现 |
+| `skills/make-video/src/core/validators/scene.ts:387` | `findSharedRuns` 把旁白里被豁免的词**挖成空格**（`:380` `' '.repeat(t.length)`），4 字窗口滑过洞口时切出 `"   一"`、`"   读"` 这类只剩一个真字符的片段，`html.includes(run)` 在 HTML 的缩进/换行里原样命中 → 合法场景被判 `V-SCENE-005 画面元素复述旁白原文` → 该 shot `failed` → `runBatch` 退回 `sourcing`（`state-runtime/state-engine.ts:280-288`），**二次 run 永远到不了 render** | 窗口含空白即跳过（`if (/\s/.test(run)) continue;`）——`cleaned` 已剥掉旁白自身空白，`carved` 里的空格只可能来自挖洞，判据唯一 | `tests/pipeline.test.ts` 3/3（断点续跑那条从 `sourcing` 回到 `render`）；全量 `375 passed (375)`，基线 374/375 |
+| `skills/make-video/dist/*.js`（12 个） | dist 落后于 src：`HEAD` 的 `scene.ts` 有 `validateNoSilentEmpty`，`dist/scene.js` 没有 | `node node_modules/typescript/bin/tsc -p tsconfig.json` 重生成 | `git status` 干净；上面那条测试用的就是 dist |
+
+顺带查实（不改代码，仅记录）：`npx vitest` 在本机会因 npx 缓存里的 reporter 加载失败（`loadCustomReporterModule`）而空跑并返回 0 字节日志，必须用 `skills/make-video/node_modules/.bin/vitest.cmd`；打包用的 python 没有 numpy（`runtime-env/python/python.exe -c "import numpy"` → ModuleNotFoundError），跑 make-video 测试要 `MV_PYTHON=D:\anaconda3\python.exe`（numpy 2.2.6），否则 4 条音频测试死在 `bgm_synth.py`。首次干跑失败是 rustc 自身崩了（`exit code: 0xc0000005, STATUS_ACCESS_VIOLATION`），原命令重跑 13.21 s 通过，与本轮改动无关。
+
+桌面壳：`cargo build --release --manifest-path desktop/Cargo.toml` 15.35 s，`desktop/rsi-agent-desktop.exe`（8,959,488 B，未跟踪，由 `release-bundle.py:151` 显式追加进 setup.exe）`FileVersion` 随版本号顺延。
+
+回退：`git revert 190e021 8ef4213 2d7989e`（发版三连提交），或单点 `git checkout -- scripts/release.py .gitignore skills/make-video/src/core/validators/scene.ts && node node_modules/typescript/bin/tsc -p tsconfig.json`（在 `skills/make-video` 下）。
