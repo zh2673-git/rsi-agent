@@ -384,6 +384,11 @@ export function findSharedRuns(
   if (CJK.test(carved)) {
     for (let i = 0; i + minLen <= carved.length; i += 1) {
       const run = carved.slice(i, i + minLen);
+      // 挖洞留下的是空格：窗口跨过洞时切出的「   一」这类片段只含一个真字符，
+      // 却能在 HTML 的缩进/换行里原样命中，把合法场景判成「复述旁白原文」，
+      // 该 shot 随即 failed、整批退回 sourcing，断点续跑永远走不到 render。
+      // 判据：窗口里不含空白——cleaned 已剥掉旁白自身的空白，carved 里的空格只可能来自挖洞。
+      if (/\s/.test(run)) continue;
       if (CJK.test(run) && html.includes(run)) runs.add(run);
     }
   }
