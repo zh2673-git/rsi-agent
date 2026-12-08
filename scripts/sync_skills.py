@@ -31,11 +31,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from rsi_common import SKILLS_DIR, TOOL_ROOT, emit  # noqa: E402
 
-# 源仓库在兄弟目录；键=技能名，值=源仓库内的技能根（相对 TOOL_ROOT）
+# 源仓库在兄弟目录；键=技能名，值=源仓库内的技能根（相对 TOOL_ROOT）。
+#
+# 只登记**本仓仍保留部署副本**的技能。deepseek-paper / law-application / classical-lens
+# 已并入技能总仓库 zh2673-git/skills（唯一内容事实源），本仓不再保留副本，故从本表移除；
+# 它们的内容在那里维护，不在这里比对。
 SOURCE_MAP = {
-    "deepseek-paper": "deepseek-paper",
-    "law-application": "law-application",
-    "classical-lens": "classical-lens-repo",
     # 一个源仓库装三门协作技能（编排层 + 逆向阅读 + 验证执行器）：
     # project-dev-skill/skills/{project-dev,repo-explorer,tdd}
     "project-dev": "project-dev-skill/skills/project-dev",
@@ -160,6 +161,13 @@ def main() -> int:
     for name in names:
         src_root = (TOOL_ROOT / SOURCE_MAP[name]).resolve()
         dst_root = (SKILLS_DIR / name).resolve()
+        # 单仓克隆没有兄弟源仓库：显式标 SKIPPED 而不是判红。与 test_skill_sync.py 的
+        # LiveRepoTest 口径一致（那里也是「源不存在就跳过而非失败」）。
+        if not src_root.is_dir():
+            results.append({"skill": name, "ok": True, "code": "SKIPPED",
+                            "reason": "源仓库未 checkout（单仓克隆）",
+                            "source": str(src_root), "dest": str(dst_root)})
+            continue
         r = diff_skill(name, src_root, dst_root)
         if args.sync:
             if not r.get("ok") and r.get("code") == "E_DRIFT":

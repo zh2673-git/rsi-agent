@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import os
 import unittest
 from pathlib import Path
 
@@ -16,6 +17,26 @@ QDIR = ROOT / "scripts" / "patches" / "q-round"
 
 def read(rel: str) -> str:
     return (ROOT / rel).read_text(encoding="utf-8")
+
+
+def _skill_dir(name):
+    """技能根：本仓 skills/ 优先，其次技能总仓库（$SKILLS_HUB 或兄弟目录 hub/）。
+
+    用户技能已收敛到技能总仓库 zh2673-git/skills（唯一内容事实源），本仓只保留
+    origin=preset 的内置技能，故这里按候选列表解析；全都找不到时调用方 skip 而不是
+    fail —— 单仓克隆（没有兄弟 hub 目录）是正常形态，不是回归。
+    """
+    cands = [ROOT / "skills" / name]
+    env = os.environ.get("SKILLS_HUB")
+    if env:
+        cands.append(Path(env) / name)
+    # <root>/skills/hub：仓库在 <root>/skills/tool/rsi-agent，故上两级
+    cands += [ROOT.parent.parent / "hub" / name, ROOT.parent / "hub" / name]
+    for c in cands:
+        if c.is_dir():
+            return c
+    return None
+
 
 
 class QRoundContractTest(unittest.TestCase):
@@ -83,7 +104,12 @@ class QRoundContractTest(unittest.TestCase):
         self.assertIn("404,", web)  # 未知路由仍 404（e2e 契约）
 
     def test_recall_skill_hard_budget(self):
-        s = read("skills/memory-recall/SKILL.md")
+        # memory-recall 已收敛到技能总仓库 zh2673-git/skills；本仓没有时退到总仓库，
+        # 都没有就 skip——这条守的是技能正文的预算口径，内容在总仓库里仍然生效。
+        d = _skill_dir("memory-recall")
+        if d is None or not (d / "SKILL.md").is_file():
+            self.skipTest("memory-recall 不在本仓也不在技能总仓库")
+        s = (d / "SKILL.md").read_text(encoding="utf-8")
         self.assertIn("origin: user", s)
         self.assertIn("≤5 条", s)
         self.assertIn("≤25KB", s)

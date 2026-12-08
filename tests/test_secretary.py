@@ -149,11 +149,18 @@ class SecretaryCriteriaTest(unittest.TestCase):
         一条 join 错判的代价是用户去造一个已经存在的技能，所以必须钉住。
         """
         cat = self.mod.skill_catalog()
-        self.assertIn("rsi-board", cat,
+        # 样本必须是**没有 skill.json** 的 origin=preset 常驻技能。两个条件都必要：
+        #   - 没有 skill.json：被守的 bug 正是「只扫 skills/*/skill.json 会漏掉这类技能」，
+        #     换成带 skill.json 的技能（repo-explorer / tdd）断言会恒真而失效；
+        #   - preset：用户技能已收敛进总仓库 zh2673-git/skills，本仓不再有它们的副本
+        #     （原样本 rsi-board 就是这么走的）。
+        self.assertFalse((ROOT / "skills" / "media-gen" / "skill.json").is_file(),
+                         "本样本必须没有 skill.json，否则这条断言失去意义")
+        self.assertIn("media-gen", cat,
                       "只有 SKILL.md 的技能也必须在册（否则派活会误报缺技能）")
         self.assertIn("tdd", cat)
         # frontmatter 的 description 要能读到，否则「谁能干什么」只剩名字
-        self.assertTrue(cat["rsi-board"]["description"],
+        self.assertTrue(cat["media-gen"]["description"],
                         "从 SKILL.md frontmatter 必须取到 description")
 
     def test_unassigned_and_missing_distinguish_absent_skill(self) -> None:

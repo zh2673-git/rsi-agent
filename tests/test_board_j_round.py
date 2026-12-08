@@ -23,6 +23,7 @@
 """
 from __future__ import annotations
 
+import os
 import re
 import unittest
 from pathlib import Path
@@ -39,6 +40,38 @@ GONE_CMDS = ("insp-add", "insp-set", "insp-adopt", "insp-edit", "insp-rm")
 
 def read(rel: str) -> str:
     return (ROOT / rel).read_text(encoding="utf-8")
+
+
+def _skill_dir(name):
+    """技能根：本仓 skills/ 优先，其次技能总仓库（$SKILLS_HUB 或兄弟目录 hub/）。
+
+    用户技能已收敛到技能总仓库 zh2673-git/skills（唯一内容事实源），本仓只保留
+    origin=preset 的内置技能，故这里按候选列表解析；全都找不到时调用方 skip 而不是
+    fail —— 单仓克隆（没有兄弟 hub 目录）是正常形态，不是回归。
+    """
+    cands = [ROOT / "skills" / name]
+    env = os.environ.get("SKILLS_HUB")
+    if env:
+        cands.append(Path(env) / name)
+    # <root>/skills/hub：仓库在 <root>/skills/tool/rsi-agent，故上两级
+    cands += [ROOT.parent.parent / "hub" / name, ROOT.parent / "hub" / name]
+    for c in cands:
+        if c.is_dir():
+            return c
+    return None
+
+
+
+def read_skill_md() -> str:
+    """rsi-board 的正文已收敛到技能总仓库 zh2673-git/skills；本仓没有时退到兄弟 hub。
+
+    这条断言守的是「文档不许教 agent 跑已删除的命令」，判据在技能正文里，
+    跟着内容走而不是跟着目录走——所以换事实源之后仍要能读到它。
+    """
+    d = _skill_dir("rsi-board")
+    if d is None or not (d / "SKILL.md").is_file():
+        raise unittest.SkipTest("rsi-board 不在本仓也不在技能总仓库")
+    return (d / "SKILL.md").read_text(encoding="utf-8")
 
 
 class InspDerivedStateTest(unittest.TestCase):
@@ -105,7 +138,7 @@ class NoDeadCommandGuidanceTest(unittest.TestCase):
     """文档不能再教 agent 跑已删除的命令——这类死路没有编译器能发现。"""
 
     def test_skill_md_has_no_removed_insp_commands(self):
-        md = read(SKILL_MD)
+        md = read_skill_md()
         for cmd in GONE_CMDS:
             # 允许出现在「明确指出它已删除」的否定语境里，禁止出现在命令清单中。
             for m in re.finditer(re.escape(cmd), md):

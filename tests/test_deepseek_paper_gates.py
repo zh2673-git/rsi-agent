@@ -18,6 +18,7 @@ Nature 依据（2026-11 抓取官方作者指南）：
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -25,7 +26,31 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-LINT = ROOT / "skills" / "deepseek-paper" / "tools" / "paper_lint.py"
+
+
+def _skill_dir(name):
+    """技能根：本仓 skills/ 优先，其次技能总仓库（$SKILLS_HUB 或兄弟目录 hub/）。
+
+    用户技能已收敛到技能总仓库 zh2673-git/skills（唯一内容事实源），本仓只保留
+    origin=preset 的内置技能，故这里按候选列表解析；全都找不到时调用方 skip 而不是
+    fail —— 单仓克隆（没有兄弟 hub 目录）是正常形态，不是回归。
+    """
+    cands = [ROOT / "skills" / name]
+    env = os.environ.get("SKILLS_HUB")
+    if env:
+        cands.append(Path(env) / name)
+    # <root>/skills/hub：仓库在 <root>/skills/tool/rsi-agent，故上两级
+    cands += [ROOT.parent.parent / "hub" / name, ROOT.parent / "hub" / name]
+    for c in cands:
+        if c.is_dir():
+            return c
+    return None
+
+
+_ds = _skill_dir("deepseek-paper")
+LINT = (_ds / "tools" / "paper_lint.py") if _ds else Path("/nonexistent")
+if not LINT.is_file():
+    raise unittest.SkipTest("deepseek-paper 不在本仓也不在技能总仓库（已收敛）")
 
 
 def gates_for(text: str) -> dict:
