@@ -163,6 +163,8 @@ function openWsFile(path) {
 // ── 产物文件卡片：agent 产出的成品文件（artifact trace 事件）→ 可点击查看/下载 ──
 // 点击分流：文本类内嵌预览（md 走富渲染）；html/图片/pdf 浏览器原生渲染新标签打开；
 // office/zip 等二进制走 /files?download=1 下载。来源（相对路径+工具）展示在卡片上。
+// 视频（mp4/webm）当前无内联通道：host 的 mime_for 不给它 video/* ，新标签打开只会触发下载，
+// 故按「下载」呈现——文案与行为必须一致，不做只改字面的假预览。
 const PREVIEW_TEXT_EXTS = ["md", "markdown", "txt", "log", "json", "csv", "js", "ts", "py", "rs", "css", "xml", "yml", "yaml"];
 const PREVIEW_NATIVE_EXTS = ["html", "htm", "svg", "png", "jpg", "jpeg", "gif", "webp", "pdf"];
 function filesUrl(p, download) {
@@ -176,7 +178,7 @@ function renderArtifactCard(ev) {
   turnArtifactPaths.add(key);
   const name = ev.path.split(/[\\/]/).pop();
   const ext = (name.includes(".") ? name.split(".").pop() : "").toLowerCase();
-  const card = el(`<div class="artcard"><span class="ico">${ICO.fileText}</span><span class="nm">${esc(name)}</span><span class="src" title="${esc(ev.path)}">${esc(ev.path)}${ev.tool ? " · " + esc(ev.tool) : ""}</span><span class="open">${PREVIEW_TEXT_EXTS.includes(ext) || PREVIEW_NATIVE_EXTS.includes(ext) || PREVIEW_VIDEO_EXTS.includes(ext) ? "查看" : "下载"}</span></div>`);
+  const card = el(`<div class="artcard"><span class="ico">${ICO.fileText}</span><span class="nm">${esc(name)}</span><span class="src" title="${esc(ev.path)}">${esc(ev.path)}${ev.tool ? " · " + esc(ev.tool) : ""}</span><span class="open">${PREVIEW_TEXT_EXTS.includes(ext) || PREVIEW_NATIVE_EXTS.includes(ext) ? "查看" : "下载"}</span></div>`);
   card._artpath = key; // R12：最终答案「提及过滤」按此键匹配（文件名命中或全路径命中）
   card.querySelector(".open").onclick = () => openWsFile(ev.path); // W14：与文件树共用一条预览链
   ensureTurnTail().appendChild(card);
