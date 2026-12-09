@@ -1,0 +1,6 @@
+      <div class="row" style="gap:8px;display:flex;align-items:center;margin-top:10px">
+        <button id="pub-save" class="primary">保存分发配置</button>
+        <span id="pub-flash" class="flash"></span>
+      </div>
+    </div>
+    <div id="tab-agent" hidden>

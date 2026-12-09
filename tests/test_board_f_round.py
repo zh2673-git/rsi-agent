@@ -103,8 +103,13 @@ class MemoryPageContractTest(unittest.TestCase):
         """
         start = self.html.index('id="tab-memory"')
         panel = self.html[start:]
-        nxt = panel.index('id="tab-agent"', 1)
-        panel = panel[:nxt]
+        # 边界取「下一个 tab-* 容器」而不是写死 tab-agent（H2 轮实测：把 tab-agent
+        # 写死时，只要页签顺序变成 memory → im → publish → agent，切片就跨过 im 面板，
+        # 把 im 自己的 <textarea id="channels-json"> 算进来 → 假红。判据是「记忆页
+        # 没有可写输入区」，与页签顺序无关，边界也必须与顺序无关。）
+        nxt = re.search(r'id="tab-(?!memory")', panel[1:])
+        self.assertIsNotNone(nxt, "记忆页之后找不到下一个页签容器（结构被破坏）")
+        panel = panel[:nxt.start() + 1]
         self.assertNotIn("<textarea", panel, "记忆页不该有可写输入区（新增走观察）")
         self.assertNotIn("＋", panel, "记忆页不该有『＋新增』按钮")
 

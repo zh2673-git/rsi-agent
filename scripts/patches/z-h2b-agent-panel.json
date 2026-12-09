@@ -1,0 +1,7 @@
+{
+ "id": "Z-H2B-AGENT-PANEL",
+ "description": "index.html：#tab-publish 一直开到 L357（L319 的 </div> 关的是内部 .row，不是面板），导致其后的记忆面板与 agent 的 14 个输入框全被嵌进 hidden 的 publish 里；且全文档没有 #tab-agent 容器（agent 页签点了没内容）。在 publish 的 .row 收尾后补 </div> 收口 + 开 <div id=\"tab-agent\" hidden>，原来的 L357 </div> 正好成为 tab-agent 的收尾——只插入 2 行，不动任何输入框。",
+ "file": "runtime/crates/host/web-dist/index.html",
+ "anchor_file": "blocks/z-h2b-agent-anchor.txt",
+ "patch_file": "blocks/z-h2b-agent.txt"
+}

@@ -1,0 +1,9 @@
+{
+ "id": "Z-H2A-DUP-MEMORY",
+ "order": -10,
+ "description": "index.html：删除重复的第二份 #tab-memory（F3-MEM-TAB 把整块面板复制了一份而不是插到正确位置，于是 mem-stat/mem-refresh/mem-reveal/mem-body 各两份；且第二份嵌在默认 hidden 的 #tab-publish 里，永远不显示）。repair 型：锚点（第二份整块）不存在 = 已修好——删除型修复用 anchor/patch 判据天然不可表达。保留第一份（L267 起，与 tab-skills 同级）。",
+ "file": "runtime/crates/host/web-dist/index.html",
+ "repair": true,
+ "anchor_file": "blocks/z-h2a-dup-memory-anchor.txt",
+ "patch": ""
+}

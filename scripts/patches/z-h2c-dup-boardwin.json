@@ -1,0 +1,8 @@
+{
+ "id": "Z-H2C-DUP-BOARDWIN",
+ "description": "index.html：#board-win 整块重复两份（board-win / bw-tabs / bw-close / bw-root / board-win-foot 各 2 个 id），第二份的关闭按钮是纯文本 ✕ 而非 svg。删掉第二份（含其重复注释），保留带 svg 的第一份。repair 型：锚点不存在 = 已修好。",
+ "file": "runtime/crates/host/web-dist/index.html",
+ "repair": true,
+ "anchor_file": "blocks/z-h2c-dup-boardwin-anchor.txt",
+ "patch": ""
+}
