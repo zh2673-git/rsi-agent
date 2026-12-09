@@ -81,51 +81,57 @@
 </div>
 
 <aside id="drawer">
-  <div class="dhead"><span>设置</span><button class="close" id="dclose" title="关闭"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
-  <div class="tabs">
-    <!-- L 轮 L3：7 个页签挤在 419px 里，每格 60px 只剩文字。加图标不是装饰：60px 的格子
-         里「通道」「分发」这种两字标签原本要靠底边血线才认得出是一组，图标给的是形状记忆。
-         图标沿用 .ico（16 网格 / stroke 由 CSS 给），与全站同一套 lucide 线条，不引图标字体。 -->
-    <button data-tab="llm" class="on"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/></svg><span>LLM</span></button>
-    <button data-tab="tools"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.8-3.8a6 6 0 0 1-7.9 7.9l-6.9 6.9a2.1 2.1 0 0 1-3-3l6.9-6.9a6 6 0 0 1 7.9-7.9z"/></svg><span>工具</span></button>
-    <button data-tab="skills"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/></svg><span>技能</span></button>
-    <button data-tab="memory" title="画像与记忆：agent 对「你是谁」「这个域怎么做事」的结论"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1z"/></svg><span>记忆</span></button>
-    <button data-tab="agent"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="8" width="16" height="12" rx="2"/><path d="M12 4v4"/><circle cx="9" cy="14" r="1"/><circle cx="15" cy="14" r="1"/></svg><span>Agent</span></button>
-    <button data-tab="im" title="手机 IM 远程控制（钉钉 / QQ）与通用外部通道配置，同属 external_channels"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/></svg><span>通道</span></button>
-    <button data-tab="publish" title="内容分发：一份稿件发到小红书 / B站 / 视频号 / 公众号"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4z"/></svg><span>分发</span></button>
-  </div>
-  <div class="body">
+  <!-- P2：设置是全屏工作面，不是右滑小抽屉。
+       旧形态（420px 右滑）的问题不是窄，是**它只有一列**：7 个页签平铺成一条 60px
+       的血线导航，加第 8 个就挤不下，也没地方放「分组」。全屏后左列 200px 竖排导航
+       + 右列正文，两列各管各的滚动——这是 Cherry Studio 那个设置窗的形状。
+       外层 #drawer 仍是右滑进场（.open 仍是 right:0），只是滑进来的宽度变成整屏，
+       所以 .open 语义、过渡与 11 条 #drawer .tabs button 样式全部继续有效。 -->
+  <div class="dmain" role="dialog" aria-label="设置">
+    <div class="dhead"><span>设置</span><button class="dsearch-open" id="set-search-open" title="搜索设置（/）"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4.2-4.2"/></svg></button><button class="close" id="dclose" title="关闭"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+    <!-- P1：搜索条平时收起。图标先占位、点开才展开成一条占满宽度的输入框——
+         常驻搜索框会让「设置」这个标题退位给一个 90% 时间不用的控件。
+         结果不弹浮层，就地在 #set-hits 里铺开（浮层会盖住它自己）。 -->
+    <div class="dsearch" id="set-search" hidden>
+      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4.2-4.2"/></svg>
+      <input id="set-q" autocomplete="off" spellcheck="false" placeholder="搜设置：模型 / 密钥 / 压缩 / mx（拼音首字母也行）">
+      <button class="dsearch-x" id="set-q-clear" title="退出搜索（Esc）">×</button>
+    </div>
+    <div class="dsearch-hits" id="set-hits" hidden></div>
+    <div class="dcols">
+      <!-- P2：左列导航。仍叫 .tabs——既有 JS 与 11 条 CSS 都在按 #drawer .tabs button
+           取它，改名只会留下一堆死代码。分组标题（模型 / 能力 / 运行 / 记忆 / 对外）
+           由 app-settings-shell.js 按 manifest 的 group 相邻比较插入，
+           所以这里没有一行分组名硬编码：加页签只动 manifest。 -->
+      <div class="tabs drail" id="set-rail">
+        <button data-tab="llm" class="on"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/></svg><span>LLM</span></button>
+        <button data-tab="tools"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.8-3.8a6 6 0 0 1-7.9 7.9l-6.9 6.9a2.1 2.1 0 0 1-3-3l6.9-6.9a6 6 0 0 1 7.9-7.9z"/></svg><span>工具</span></button>
+        <button data-tab="skills"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/></svg><span>技能</span></button>
+        <button data-tab="agent"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="8" width="16" height="12" rx="2"/><path d="M12 4v4"/><circle cx="9" cy="14" r="1"/><circle cx="15" cy="14" r="1"/></svg><span>Agent</span></button>
+        <button data-tab="memory" title="画像与记忆：agent 对「你是谁」「这个域怎么做事」的结论"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1z"/></svg><span>记忆</span></button>
+        <button data-tab="im" title="手机 IM 远程控制（钉钉 / QQ）与通用外部通道配置，同属 external_channels"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/></svg><span>通道</span></button>
+        <button data-tab="publish" title="内容分发：一份稿件发到小红书 / B站 / 视频号 / 公众号"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4z"/></svg><span>分发</span></button>
+      </div>
+      <div class="body">
     <!-- F3：能力总览（设置抽屉的「目录页」）─────────────────────────────────────
-         用户原话：「技能、工具、记忆、agent 与用户这种画像在 UI 上如何设计得更科学合理」。
+         用户原话：「技能、工具、记忆、agent 与用户这种画像在 UI 上怎么设计得更科学合理」。
          病灶不是「页签太多」，而是**没有一条主线**：五个页签平铺，用户看不出
          「哪些是我做的决定、哪些是系统现在的状态、哪些是它记住了关于我的事」。
-         主线按「谁做的决定」分三类——这一分类同时是它们在上下文里的注入方式的差异：
-           · 你决定（LLM / 工具白名单 / Agent 参数）——每轮按你的配置执行
-           · 它带的牌（技能 / 技能工具 / MCP）——决定它能做什么，装载 ≠ 启用
-           · 它记得的事（画像 / 域 / 观察）——每轮进上下文，影响它怎么理解你
-         总览是只读的目录，点一行跳到对应页签；不给它加配置项——目录就做目录的事。 -->
+         主线 = 左栏导航的分组（模型 / 能力 / 运行 / 记忆 / 进出），它同时是这些配置
+         在上下文里注入方式的差异：模型与工具每轮按你的配置执行，技能决定它能做什么
+         （装载 ≠ 启用），记忆每轮进上下文影响它怎么理解你，进出是它与外部的边界。
+         总览是只读的目录，点一行跳到对应字段；不给它加配置项——目录就做目录的事。
+         列与行**不在本文件**：见下方 P2-5 注释。 -->
     <div class="ov" id="cap-overview">
       <div class="ov-title">能力总览</div>
-      <div class="ov-cols">
-        <div class="ov-col">
-          <div class="ov-h">你决定的</div>
-          <button class="ov-row" data-goto="llm"><span class="ov-k">模型</span><span class="ov-v" id="ov-llm">—</span></button>
-          <button class="ov-row" data-goto="tools"><span class="ov-k">工具白名单</span><span class="ov-v" id="ov-tools">—</span></button>
-          <button class="ov-row" data-goto="agent"><span class="ov-k">运行参数</span><span class="ov-v" id="ov-agent">—</span></button>
-        </div>
-        <div class="ov-col">
-          <div class="ov-h">它带的牌</div>
-          <button class="ov-row" data-goto="skills"><span class="ov-k">技能</span><span class="ov-v" id="ov-skills">—</span></button>
-          <button class="ov-row" data-goto="tools"><span class="ov-k">技能工具 / MCP</span><span class="ov-v" id="ov-pool">—</span></button>
-        </div>
-        <div class="ov-col">
-          <div class="ov-h">它记得的事</div>
-          <button class="ov-row" data-goto="memory"><span class="ov-k">画像</span><span class="ov-v" id="ov-mem">—</span></button>
-          <button class="ov-row" data-goto="memory"><span class="ov-k">当前域</span><span class="ov-v" id="ov-dom">—</span></button>
-        </div>
-      </div>
-      <p class="ov-note">左列是你能定死的；中列决定它能干什么；右列决定它怎么理解你——
-        写错右列比不写更糟（每轮都生效），所以那页只给看不给写。</p>
+      <!-- P2-5：这里只剩一个空壳。列与行由 app-settings-shell.js 的 shellRenderOverview()
+           按 manifest 派生（列 = RSI_SETTINGS_GROUPS 声明序，行 = 各 tab 的 summary 顺序），
+           值仍由 app-settings.js 的 renderOverview() 按 ov-* id 填。
+           加一个页签只动 app-settings-manifest.js，导航、概览、搜索会自己长出来——
+           这就是「一处定义、处处派生」在这份静态 HTML 上的落法。 -->
+      <div class="ov-cols" id="ov-cols"></div>
+      <p class="ov-note">每一列对应左栏导航的一个分组：你能定死的、它带的牌、它怎么跑、它记得的事、它跟外面怎么通。
+        「记忆」那页只给看不给写——写错一条比不写更糟（每轮都生效）。</p>
     </div>
     <div id="tab-llm">
       <!-- 三区独立折叠：文本/生图/生视频各自填写、各自保存（样式与工具池分组同款 poolhead collapsible） -->
@@ -353,6 +359,9 @@
       <div class="row"><button class="btn" id="agent-save">保存</button><span class="flash" id="agent-flash"></span></div>
       <p class="hint">PROMPT 具名模板仍由 REPL /prompt 管理；预算耗尽以 K508 收敛（时长/token 分开提示），子代理继承衰减后的剩余预算；上下文超限以 CONTEXT_OVERFLOW 收敛（发送前逐级收紧 → 仍超限即失败，provider 终审超限则降级重试一次）。</p>
     </div>
+  
+      </div>
+    </div>
   </div>
 </aside>
 
@@ -398,7 +407,10 @@
 <script src="/vendor/app-gloss.js" defer></script>
 <script src="/vendor/app-stream.js" defer></script>
 <script src="/vendor/app-files.js" defer></script>
+<script src="/vendor/app-settings-manifest.js" defer></script>
+<script src="/vendor/app-pinyin.js" defer></script>
 <script src="/vendor/app-settings.js" defer></script>
+<script src="/vendor/app-settings-shell.js" defer></script>
 <script src="/vendor/app-events.js" defer></script>
 <script src="/vendor/app-board.js" defer></script>
 <script src="/vendor/app-update.js" defer></script>

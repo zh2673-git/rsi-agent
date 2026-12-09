@@ -7,9 +7,17 @@ $("gear").onclick = () => { drawer.classList.add("open"); loadConfig(); loadSkil
 $("dclose").onclick = () => drawer.classList.remove("open");
 document.querySelectorAll("#drawer .tabs button").forEach((b) => b.onclick = () => {
   document.querySelectorAll("#drawer .tabs button").forEach((x) => x.classList.toggle("on", x === b));
-  // 名单里可能有还没建面板的 tab（如 channels）：元素不存在时跳过，
-  // 否则 $("tab-"+t) 为 null，`.hidden=` 会抛 TypeError 掩盖真正的新错误。
-  for (const t of ["llm", "tools", "skills", "memory", "agent", "im", "publish", "channels"]) {
+  // 名单来自 manifest（vendor/app-settings-manifest.js 的 window.rsiSettingTabs），
+  // 不再在这里手写：改造前这里硬编码 8 项，其中 "channels" 是个从未建过面板的幽灵项——
+  // 名单与 DOM 漂移不报错，只是静默不一致（点 channels 什么都不发生）。
+  // 元素不存在仍要跳过：$("tab-"+t) 为 null 时 `.hidden=` 抛的 TypeError
+  // 会盖住真正的新错误，而「少一个面板」本身已由 shell 启动对账 + pytest 报出。
+  // 兜底也从导航按钮上取，不再留一份手写数组：留了就是第二份名单，
+  // 下次加页签又得记着同步两处——这正是改造前 channels 幽灵项的成因。
+  const tabs = window.rsiSettingTabs
+    ? window.rsiSettingTabs()
+    : [...document.querySelectorAll("#drawer .tabs button")].map((x) => x.dataset.tab);
+  for (const t of tabs) {
     const el = $("tab-" + t);
     if (el) el.hidden = t !== b.dataset.tab;
   }
@@ -1766,6 +1774,22 @@ function renderOverview() {
     if (a.budget_secs > 0) bits.push(`${a.budget_secs}s`);
     if (a.token_budget > 0) bits.push(`${a.token_budget} tok`);
     ovSet("ov-agent", bits.length ? bits.join(" · ") : "全部用缺省");
+    // 通道（external_channels.im）：只报开关状态，不回显任何凭据。
+    const im = (c.external_channels ?? {}).im ?? {};
+    const imBits = [];
+    if (im.enabled) imBits.push("总开关开");
+    if (im.enable_dingtalk) imBits.push("钉钉");
+    if (im.enable_qq) imBits.push("QQ");
+    ovSet("ov-im", imBits.length ? imBits.join(" · ") : "未启用");
+    // 分发（publish）：走 /api/publish/config，不在 /api/config 里。
+    // 没打开过分发页时 pubState.platforms 为空——显示「未加载」而不是「0/0 就绪」，
+    // 后者会让人以为一个平台都没有。
+    const plats = pubState.platforms || [];
+    if (!plats.length) ovSet("ov-pub", "未加载");
+    else {
+      const rdy = plats.filter((x) => x.ready).length;
+      ovSet("ov-pub", `${rdy} / ${plats.length} 就绪`);
+    }
     const st = tools.filter((t) => t.pool === "skill").length;
     const mc = tools.filter((t) => t.pool === "mcp").length;
     const mcOn = tools.filter((t) => t.pool === "mcp" && t.enabled).length;
@@ -1786,16 +1810,20 @@ function renderOverview() {
   }
 }
 
-// 点行跳页签：复用既有 tabs 的点击逻辑（不另写一套切换，避免两处状态不同步）
+// 点行跳页签：交给 app-settings-shell.js 的 window.rsiOpenSetting——
+// 它做的是同一件事（点按钮复用既有切换逻辑），但顺带写深链、滚到落点、闪一下高亮。
+// 三条跳转路径（总览行 / 搜索结果 / #/settings/... 深链）共用它，
+// 否则每加一条入口就要各自维护一份「切换 + 滚动 + 状态」的实现。
+// shell 没加载时退回裸点击：总览不该因为一个可选脚本缺失变成死链。
 function ovGoto(tab) {
+  if (typeof window.rsiOpenSetting === "function") { window.rsiOpenSetting(tab); return; }
   const btn = [...document.querySelectorAll("#drawer .tabs button")].find((b) => b.dataset.tab === tab);
   if (btn) btn.click();
 }
 
-document.addEventListener("click", (e) => {
-  const row = e.target.closest(".ov-row");
-  if (row && row.dataset.goto) ovGoto(row.dataset.goto);
-});
+// 点行跳转已搬到 app-settings-shell.js：总览行现在带 data-tab + data-anchor，
+// 要落到具体字段（而不是只切页签），那条路径与搜索结果、深链共用 shellOpen 一处实现。
+// 这里保留 ovGoto 作为无 shell 时的兜底入口。
 
 // ── 内容分发面板（I-20261108-07）────────────────────────────────────────────
 // 设计取舍：面板只做两件事——「显示每个平台能不能用、缺什么」和「开关 + 填凭证」。

@@ -23,7 +23,10 @@ INDEX = ROOT / "runtime" / "crates" / "host" / "web-dist" / "index.html"
 VOID = {"br", "hr", "img", "input", "meta", "link", "source", "area", "col",
         "embed", "param", "track", "wbr"}
 
-TABS = ("tab-llm", "tab-tools", "tab-skills", "tab-memory", "tab-agent")
+# 7 个设置页签。改造前这里只有 5 个（im / publish 没进契约），
+# 因为下面那条断言不比集合全等，所以少写两个也不红——契约漏项本身就是缺陷。
+TABS = ("tab-llm", "tab-tools", "tab-skills", "tab-memory", "tab-agent",
+        "tab-im", "tab-publish")
 
 
 class _Struct(HTMLParser):
@@ -118,13 +121,24 @@ class StaticStructure(unittest.TestCase):
         """切换逻辑列出的页签集合必须与实际 DOM 里的页签集合一致。
 
         防「加了面板忘了接切换」与「删了面板留下死引用」两种漂移。
+
+        名单的单一事实源是 vendor/app-settings-manifest.js（window.RSI_SETTINGS），
+        切换逻辑由它派生。改造前这里数的是 app-settings.js 里的字面量——
+        那条判据能过，却过不了「名单本身是错的」（"channels" 就在名单里活了很久）。
+        所以现在两侧都读：manifest 必须覆盖全部 DOM 页签，且 JS 必须真的用派生名单。
         """
         p = parse()
+        man = (ROOT / "runtime" / "crates" / "host" / "web-dist"
+               / "vendor" / "app-settings-manifest.js").read_text(encoding="utf-8")
         js = (ROOT / "runtime" / "crates" / "host" / "web-dist"
               / "vendor" / "app-settings.js").read_text(encoding="utf-8")
-        listed = [t for t in TABS if f'"{t.replace("tab-", "")}"' in js]
-        self.assertEqual(sorted(listed), sorted(TABS),
-                         f"切换逻辑与实际页签不一致：DOM={sorted(p.chains)} JS={sorted(listed)}")
+        listed = [t.replace("tab-", "") for t in TABS if f'tab: "{t.replace("tab-", "")}"' in man]
+        self.assertEqual(sorted(listed), sorted(t.replace("tab-", "") for t in TABS),
+                         f"manifest 缺页签：DOM={sorted(p.chains)} manifest={sorted(listed)}")
+        self.assertIn("window.rsiSettingTabs", js, "切换逻辑没有用 manifest 派生名单")
+        # 反向：DOM 里也不能缺 manifest 登记过的面板容器
+        extra = [t for t in TABS if t not in p.chains]
+        self.assertEqual(extra, [], f"DOM 缺页签容器: {extra}")
 
 
 class LauncherReadinessContract(unittest.TestCase):

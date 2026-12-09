@@ -1,0 +1,149 @@
+"use strict";
+// ── 设置面板的单一事实源（对标 Cherry Studio 的 components/settingsMenu.ts）──
+//
+// 为什么要有这个文件：改造前同一份页签名单散在 5 处各自维护——
+//   index.html 的 data-tab / app-settings.js 的硬编码数组 / 两个测试文件 / 能力总览的 data-goto。
+// 加一个页签要人工对齐 5 处，漏一处不报错、只是静默不一致（channels 就是这么活下来的）。
+// 现在：**菜单顺序、分组、搜索基线、深链锚点、跳转落点**全部由本文件派生；
+// 与 DOM 的对账在 app-settings-shell.js 启动时做，漂移会在 console 报错 + 被 pytest 抓住。
+//
+// 与 Cherry 的差别（有意为之）：那边是构建期单一事实源，菜单由数组渲染；
+// 这里是静态 HTML，导航骨架仍写在 index.html（JS 挂了也点得动），
+// 所以「加一个页签」是 2 处（HTML 按钮 + 面板）+ 本文件 1 条，三处互相对账。
+//
+// 字段：tab / title / group / aliases / fields[]
+//   group    null = 顶部不分组（与 Cherry 的 groupKey 可选同构）
+//   fields[] {anchor, label, aliases, kind}
+//     anchor 必须是 index.html 里真实存在的 id（pytest 会验）
+//     kind    '' = 表单控件 / 'block' = 只作跳转落点的区块
+//   summary[] {id, label, anchor} —— 能力总览的一行：id 是 app-settings.js 填值的 ov-* 锚点，anchor 是点这行时跳到的落点。
+//     概览的列 = RSI_SETTINGS_GROUPS 的声明顺序，行 = 该组各 tab 的 summary 依次拼接——所以加页签只动本文件，概览会自己长出来。
+window.RSI_SETTINGS_GROUPS = [
+  { key: "model", title: "模型" },
+  { key: "ability", title: "能力" },
+  { key: "run", title: "运行" },
+  { key: "memory", title: "记忆" },
+  { key: "io", title: "进出" },
+];
+
+window.RSI_SETTINGS = [
+  {
+    tab: "llm", title: "LLM", group: "model",
+    summary: [{ id: "ov-llm", label: "模型", anchor: "llm-model" }],
+    aliases: ["模型", "大模型", "服务商", "接口", "密钥", "生图", "生视频", "路由组", "自动路由"],
+    fields: [
+      { anchor: "llm-provider", label: "provider 服务商", aliases: ["服务商", "提供商", "接口类型"], kind: "" },
+      { anchor: "llm-site", label: "站点预设", aliases: ["站点", "预设", "一键切换"], kind: "" },
+      { anchor: "llm-model", label: "模型（当前生效）", aliases: ["模型", "当前模型", "切换模型"], kind: "" },
+      { anchor: "llm-model-custom", label: "自定义模型名", aliases: ["自定义", "模型名", "手填"], kind: "" },
+      { anchor: "mpick-q", label: "模型搜索", aliases: ["搜索模型", "找模型", "过滤模型"], kind: "" },
+      { anchor: "llm-base", label: "base_url 接口地址", aliases: ["地址", "接口地址", "端点"], kind: "" },
+      { anchor: "llm-key", label: "api_key 密钥", aliases: ["密钥", "令牌", "密码"], kind: "" },
+      { anchor: "rg-name", label: "路由组 组名", aliases: ["路由组", "组名", "建组"], kind: "" },
+      { anchor: "rg-members", label: "路由组成员模型", aliases: ["成员", "成员模型"], kind: "" },
+      { anchor: "rg-routing", label: "routing 挑选策略", aliases: ["策略", "挑选", "路由策略"], kind: "" },
+      { anchor: "rg-stays", label: "stays 会话粘性", aliases: ["粘性", "会话粘性"], kind: "" },
+      { anchor: "rg-auto", label: "auto 目标", aliases: ["目标模型", "裸模型名"], kind: "" },
+      { anchor: "media-img-site", label: "生图站点", aliases: ["生图", "画图", "图片", "站点"], kind: "" },
+      { anchor: "media-img-base", label: "生图 base_url", aliases: ["生图地址", "图片接口"], kind: "" },
+      { anchor: "media-img-model", label: "生图 model", aliases: ["生图模型", "画图模型"], kind: "" },
+      { anchor: "media-img-key", label: "生图 api_key", aliases: ["生图密钥", "画图密钥"], kind: "" },
+      { anchor: "media-vid-site", label: "生视频站点", aliases: ["生视频", "视频", "站点"], kind: "" },
+      { anchor: "media-vid-base", label: "生视频 base_url", aliases: ["视频地址", "视频接口"], kind: "" },
+      { anchor: "media-vid-model", label: "生视频 model", aliases: ["视频模型"], kind: "" },
+      { anchor: "media-vid-key", label: "生视频 api_key", aliases: ["视频密钥"], kind: "" },
+      { anchor: "media-vid-submit", label: "提交端点 submit_url", aliases: ["提交", "任务提交"], kind: "" },
+      { anchor: "media-vid-query", label: "查询端点 query_url", aliases: ["查询", "轮询", "取片"], kind: "" },
+      { anchor: "media-vid-extra", label: "站点默认参数 extra", aliases: ["默认参数", "额外参数", "参数"], kind: "" },
+    ],
+  },
+  {
+    tab: "tools", title: "工具", group: "ability",
+    summary: [{ id: "ov-tools", label: "工具白名单", anchor: "tools-list" }],
+    aliases: ["工具", "白名单", "启用工具", "外接", "登录"],
+    fields: [
+      { anchor: "tools-list", label: "工具白名单", aliases: ["白名单", "勾选", "启用", "工具列表"], kind: "block" },
+      { anchor: "git-auth-box", label: "GitHub 登录态", aliases: ["github", "登录", "凭据", "推送"], kind: "block" },
+    ],
+  },
+  {
+    tab: "skills", title: "技能", group: "ability",
+    summary: [{ id: "ov-skills", label: "技能", anchor: "skills-list" }, { id: "ov-pool", label: "技能工具 / MCP", anchor: "tools-list" }],
+    aliases: ["技能", "技能库", "总仓库", "安装技能", "自建技能"],
+    fields: [
+      { anchor: "skills-catalog-q", label: "仓库清单过滤", aliases: ["总仓库", "仓库", "过滤", "清单", "安装"], kind: "" },
+      { anchor: "skill-name", label: "技能名称", aliases: ["名称", "目录名"], kind: "" },
+      { anchor: "skill-content", label: "SKILL.md 正文", aliases: ["正文", "内容", "技能正文"], kind: "" },
+    ],
+  },
+  {
+    tab: "agent", title: "Agent", group: "run",
+    summary: [{ id: "ov-agent", label: "运行参数", anchor: "agent-max-rounds" }],
+    aliases: ["运行参数", "轮次", "预算", "上下文", "压缩", "重试", "提示词", "熔断"],
+    fields: [
+      { anchor: "agent-max-rounds", label: "max_rounds 最大轮次", aliases: ["轮次", "最大轮次", "回合"], kind: "" },
+      { anchor: "agent-output-dir", label: "产物输出目录", aliases: ["输出目录", "产物", "成品目录"], kind: "" },
+      { anchor: "agent-budget-secs", label: "budget_secs 时长预算", aliases: ["时长", "预算", "超时", "秒"], kind: "" },
+      { anchor: "agent-token-budget", label: "token_budget 词元预算", aliases: ["词元", "预算", "令牌预算"], kind: "" },
+      { anchor: "agent-history-limit", label: "history_limit 历史窗口", aliases: ["历史", "窗口", "条数"], kind: "" },
+      { anchor: "agent-compact-trigger", label: "compact_trigger 压缩触发", aliases: ["压缩", "触发", "摘要"], kind: "" },
+      { anchor: "agent-compact-keep", label: "compact_keep 压缩保留", aliases: ["保留", "压缩保留"], kind: "" },
+      { anchor: "agent-tool-result-limit", label: "tool_result_limit 工具结果上限", aliases: ["工具结果", "回喂", "上限", "字符"], kind: "" },
+      { anchor: "agent-retry-attempts", label: "retry_attempts 重试次数", aliases: ["重试", "次数", "失败"], kind: "" },
+      { anchor: "agent-retry-base-ms", label: "retry_base_ms 退避基数", aliases: ["退避", "毫秒", "基数"], kind: "" },
+      { anchor: "agent-llm-context-tokens", label: "llm_context_tokens 上下文窗口", aliases: ["上下文", "窗口", "上限"], kind: "" },
+      { anchor: "agent-no-progress-repeat-limit", label: "no_progress_repeat_limit 熔断", aliases: ["熔断", "重复", "卡住", "空转"], kind: "" },
+      { anchor: "agent-system-prompt", label: "system_prompt 系统提示词", aliases: ["提示词", "系统提示", "人设", "人格"], kind: "" },
+    ],
+  },
+  {
+    tab: "memory", title: "记忆", group: "memory",
+    summary: [{ id: "ov-mem", label: "画像", anchor: "mem-body" }, { id: "ov-dom", label: "当前域", anchor: "mem-body" }],
+    aliases: ["记忆", "画像", "观察", "域", "记住", "关于我"],
+    fields: [
+      { anchor: "mem-stat", label: "记忆统计", aliases: ["统计", "多少条", "数量"], kind: "block" },
+      { anchor: "mem-body", label: "画像与观察", aliases: ["画像", "观察", "域", "结论"], kind: "block" },
+    ],
+  },
+  {
+    tab: "im", title: "通道", group: "io",
+    summary: [{ id: "ov-im", label: "通道", anchor: "im-enabled" }],
+    aliases: ["通道", "远程控制", "钉钉", "机器人", "手机", "回调"],
+    fields: [
+      { anchor: "im-enabled", label: "启用 IM 通道", aliases: ["启用", "开关", "通道开关"], kind: "" },
+      { anchor: "im-host-base", label: "Host 回调地址", aliases: ["回调", "本机地址", "host 地址"], kind: "" },
+      { anchor: "im-enable-dingtalk", label: "启用钉钉", aliases: ["钉钉", "stream", "钉钉开关"], kind: "" },
+      { anchor: "im-dt-id", label: "钉钉 Client ID", aliases: ["钉钉编号", "应用编号"], kind: "" },
+      { anchor: "im-dt-secret", label: "钉钉 Client Secret", aliases: ["钉钉密钥", "应用密钥"], kind: "" },
+      { anchor: "im-enable-qq", label: "启用 QQ 机器人", aliases: ["机器人", "qq 开关"], kind: "" },
+      { anchor: "im-qq-appid", label: "QQ Bot AppID", aliases: ["机器人编号", "应用编号"], kind: "" },
+      { anchor: "im-qq-token", label: "QQ Bot Token", aliases: ["机器人令牌", "令牌"], kind: "" },
+      { anchor: "im-allow-users", label: "允许的用户 ID", aliases: ["白名单", "用户", "允许"], kind: "" },
+      { anchor: "im-allow-chats", label: "允许的会话 ID", aliases: ["会话", "群", "允许"], kind: "" },
+      { anchor: "im-max-chars", label: "单条回复最大字符数", aliases: ["字符", "长度", "回复长度"], kind: "" },
+      { anchor: "im-timeout", label: "单轮最长等待秒数", aliases: ["超时", "等待", "秒"], kind: "" },
+      { anchor: "channels-json", label: "外部通道原始 JSON", aliases: ["原始配置", "通道配置", "高级"], kind: "" },
+    ],
+  },
+  {
+    tab: "publish", title: "分发", group: "io",
+    summary: [{ id: "ov-pub", label: "分发", anchor: "pub-list" }],
+    aliases: ["分发", "发布", "小红书", "抖音", "视频号", "公众号", "账号"],
+    fields: [
+      { anchor: "pub-account", label: "默认账号别名", aliases: ["账号", "别名", "发布账号"], kind: "" },
+      { anchor: "pub-list", label: "平台就绪状态", aliases: ["平台", "就绪", "能不能发", "登录状态"], kind: "block" },
+    ],
+  },
+];
+
+// 拼音首字母反查：给定字符串返回其汉字首字母串（非汉字原样保留、转小写）。
+// 例：「模型」→ 'mx'。搜索 'mx' 能命中「模型」靠的就是它。
+// 表在 app-pinyin.js（由 .scratch/build.py 生成并校验覆盖率）。
+window.rsiSettingTabs = function () {
+  return window.RSI_SETTINGS.map(function (s) { return s.tab; });
+};
+window.rsiGroupTitle = function (key) {
+  if (!key) return "";
+  var g = (window.RSI_SETTINGS_GROUPS || []).filter(function (x) { return x.key === key; })[0];
+  return g ? g.title : key;
+};

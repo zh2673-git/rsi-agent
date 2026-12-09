@@ -515,8 +515,10 @@
   .composer button.attach:hover { color: var(--text); }
 
   /* ── 设置抽屉 ── */
-  #drawer { position: fixed; top: 0; right: -440px; width: 420px; max-width: 94vw; height: 100vh;
-    background: var(--panel); border-left: 1px solid var(--border); transition: right .18s ease;
+  /* P2（2026-12）：420px 右滑 → 整屏工作面。滑进来的位移量与宽度一起改：
+     right:-100vw 才真的在屏幕外（留 -440px 的话 100vw 宽的抽屉会露出 56vw）。 */
+  #drawer { position: fixed; top: 0; right: -100vw; width: 100vw; max-width: 100vw; height: 100vh;
+    background: var(--bg); border-left: 1px solid var(--border); transition: right .22s ease;
     display: flex; flex-direction: column; z-index: 20; box-shadow: var(--shadow); }
   #drawer.open { right: 0; }
   #drawer .dhead { display: flex; align-items: center; padding: 14px 18px; border-bottom: 1px solid var(--border-soft); font-weight: 600; }
@@ -823,21 +825,23 @@
 .mem-dcnt { margin-left: auto; font-size: 11px; color: var(--faint); }
 
 /* ── F3：能力总览（设置抽屉的目录页）─────────────────────────────────────────
-   三列并排表达「谁做的决定」，窄屏退化为单列。视觉上刻意做成**目录**而不是仪表盘：
-   行可点、字小、没有图表——用户来这里是为了知道「去哪改」，不是为了看报表。 */
+   列 = RSI_SETTINGS_GROUPS 的声明顺序，行 = 各 tab 的 summary（P2-5 起派生）。
+   视觉上刻意做成**目录**而不是仪表盘：行可点、字小、没有图表——
+   用户来这里是为了知道「去哪改」，不是为了看报表。 */
 .ov { border: 1px solid var(--border-soft); border-radius: 10px; padding: 10px 12px;
   margin-bottom: 12px; background: var(--card); }
 .ov-title { font-size: 11px; font-weight: 600; color: var(--faint); letter-spacing: .3px; margin-bottom: 8px; }
-.ov-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 4px 14px; }
+.ov-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(112px, 1fr)); gap: 4px 14px; }
 .ov-col { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .ov-h { font-size: 11px; font-weight: 600; color: var(--muted); padding: 2px 0 4px;
   border-bottom: 1px solid var(--border-soft); margin-bottom: 2px; }
-.ov-row { display: flex; align-items: baseline; gap: 6px; background: none; border: 0;
-  border-radius: 6px; padding: 4px 4px; cursor: pointer; text-align: left; width: 100%; }
+.ov-row { display: flex; flex-direction: column; align-items: stretch; gap: 1px;
+  background: none; border: 0; border-radius: 6px; padding: 4px 4px; cursor: pointer;
+  text-align: left; width: 100%; }
 .ov-row:hover { background: var(--card-2); }
 .ov-k { font-size: 12px; color: var(--text); flex: 0 0 auto; }
-.ov-v { font-size: 11px; color: var(--faint); margin-left: auto; min-width: 0;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ov-v { font-size: 11px; color: var(--faint); min-width: 0;
+  overflow-wrap: anywhere; }
 .ov-note { font-size: 11px; color: var(--faint); line-height: 1.55; margin-top: 8px;
   padding-top: 6px; border-top: 1px dashed var(--border-soft); }
 .bw-trend { grid-column: 1 / -1; margin-top: 10px; }
@@ -2884,4 +2888,92 @@ pre.code ::selection, .md .result-pre::selection, .tooldetail .tparams::selectio
 #wordmark[data-wm-z="1"] .wm-big > span > i,
 #wordmark[data-wm-z="1"] .wm-let > i {
   animation-play-state: paused;
+}
+
+/* ══ P1~P3. 设置面板：全屏外壳 + 两列 + 就地搜索 ═══════════════════════════════
+
+   对标 Cherry Studio 的设置窗（左列分组导航 / 右列滚动正文 / 顶部一条搜索），
+   但只抄形状不抄实现：那边是 React store + 28 个设置段 + i18n 扁平 key，
+   这边是「manifest 一条数据源 → 导航、搜索、深链、总览全部派生」。
+
+   为什么 .tabs 不改名：既有 JS（3 处 querySelectorAll）与 11 条 CSS 都在按
+   #drawer .tabs button 取它。改名换来的是更整齐的命名，代价是一批静默失效的选择器。
+   所以竖排 rail 仍叫 .tabs，只是多一个 .drail 把方向掰过来。 */
+
+.dmain { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+
+.dcols { flex: 1; display: flex; min-height: 0; }
+/* 作者规则里的 display:flex 会盖掉 UA 的 [hidden]{display:none}，
+   所以搜索期间要靠这条把两列真正收起来，否则「收起来」只是不显示内容、仍占半屏。 */
+.dcols[hidden] { display: none; }
+
+/* 左列导航：200px 固定，自己滚。分组标题由 shell.js 按 manifest 的 group 相邻比较插入 */
+#drawer .drail { flex: 0 0 200px; display: flex; flex-direction: column; gap: 1px;
+  border-bottom: none; border-right: 1px solid var(--border-soft); padding: 10px 8px 18px;
+  overflow-y: auto; background: var(--panel); }
+#drawer .drail .set-grp { font-size: 11px; font-weight: 600; color: var(--faint);
+  letter-spacing: .4px; padding: 12px 8px 4px; }
+#drawer .drail .set-grp:first-child { padding-top: 2px; }
+/* 竖排时图标在左、文字在右（横排那套是图标在上，见 L3 块），底边血线换成左侧色条 */
+#drawer .drail button { flex: 0 0 auto; flex-direction: row; justify-content: flex-start;
+  gap: 8px; padding: 8px 10px; border-bottom: none; border-left: 2px solid transparent;
+  border-radius: 8px; text-align: left; font-size: 13px; }
+#drawer .drail button.on { background: var(--accent-soft); border-left-color: var(--accent);
+  border-bottom-color: transparent; }
+#drawer .drail button:not(.on):hover { background: var(--card); border-bottom-color: transparent; }
+#drawer .drail button .ico { width: 15px; height: 15px; flex: 0 0 auto; }
+
+/* 右列正文：与左列各滚各的。720px 上限——设置项是一列表单，
+   拉满 1000px 宽会让 label 与 input 隔着一屏，读的时候要来回扫。 */
+#drawer .body { flex: 1; min-width: 0; overflow-y: auto; padding: 18px 28px 40px; }
+#drawer .body > * { max-width: 720px; }
+
+/* 搜索：图标常驻头部，点开才展开成一条占满宽度的输入框 */
+.dsearch-open { margin-left: auto; cursor: pointer; color: var(--muted); background: none;
+  border: none; padding: 4px; display: flex; align-items: center; border-radius: 6px; }
+.dsearch-open:hover { color: var(--text); background: var(--card-2); }
+.dsearch-open .ico { width: 16px; height: 16px; }
+#drawer .dhead .close { margin-left: 4px; }
+
+.dsearch { display: flex; align-items: center; gap: 8px; padding: 10px 20px;
+  border-bottom: 1px solid var(--border-soft); background: var(--paper); }
+.dsearch[hidden] { display: none; }
+.dsearch .ico { width: 15px; height: 15px; color: var(--faint); flex: 0 0 auto; }
+.dsearch input { flex: 1; min-width: 0; background: none; border: none; outline: none;
+  color: var(--text); font-size: 13.5px; padding: 4px 0; }
+.dsearch input::placeholder { color: var(--faint); }
+.dsearch-x { cursor: pointer; background: none; border: none; color: var(--faint);
+  font-size: 17px; line-height: 1; padding: 0 2px; }
+.dsearch-x:hover { color: var(--text); }
+
+/* 结果就地铺开（不弹浮层：浮层会盖住它自己，且 420px 时代的居中算法已经废了） */
+.dsearch-hits { flex: 0 1 auto; max-height: 46vh; overflow-y: auto;
+  border-bottom: 1px solid var(--border-soft); background: var(--panel); padding: 6px 10px 10px; }
+.dsearch-hits[hidden] { display: none; }
+.set-hit { display: flex; align-items: baseline; gap: 8px; width: 100%; text-align: left;
+  background: none; border: none; border-radius: 8px; padding: 7px 10px; cursor: pointer; }
+.set-hit:hover, .set-hit.sel { background: var(--card-2); }
+.set-hit-t { font-size: 13px; color: var(--text); flex: 0 0 auto; }
+.set-hit-a { font-size: 11px; color: var(--faint); margin-left: auto;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.set-hit-g { font-size: 10.5px; color: var(--faint); border: 1px solid var(--border-soft);
+  border-radius: 5px; padding: 0 5px; flex: 0 0 auto; }
+.set-none { font-size: 12px; color: var(--faint); padding: 10px; line-height: 1.6; }
+
+/* 跳转落点高亮：只闪一下背景，不改布局（改 padding/border 会让整页跳一下） */
+.set-flash { animation: set-flash 1.2s ease-out 1; }
+@keyframes set-flash {
+  0% { background: var(--accent-soft); box-shadow: 0 0 0 6px var(--accent-soft); }
+  100% { background: transparent; box-shadow: 0 0 0 6px transparent; }
+}
+
+/* 窄屏：左列导航塌成顶部一行横向滚动条，正文占满 */
+@media (max-width: 720px) {
+  .dcols { flex-direction: column; }
+  #drawer .drail { flex: 0 0 auto; flex-direction: row; overflow-x: auto; overflow-y: hidden;
+    border-right: none; border-bottom: 1px solid var(--border-soft); padding: 6px 8px; }
+  #drawer .drail .set-grp { display: none; }
+  #drawer .drail button { border-left: none; border-bottom: 2px solid transparent; }
+  #drawer .drail button.on { border-left-color: transparent; border-bottom-color: var(--accent); }
+  #drawer .body { padding: 14px 16px 32px; }
 }

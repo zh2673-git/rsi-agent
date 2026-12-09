@@ -26,6 +26,7 @@ def read(rel: str) -> str:
 
 BOARD_JS = "runtime/crates/host/web-dist/vendor/app-board.js"
 SETTINGS_JS = "runtime/crates/host/web-dist/vendor/app-settings.js"
+SETTINGS_MANIFEST_JS = "runtime/crates/host/web-dist/vendor/app-settings-manifest.js"
 INDEX_HTML = "runtime/crates/host/web-dist/index.html"
 STYLE_CSS = "runtime/crates/host/web-dist/style.css"
 PROFILE_RS = "runtime/crates/host/src/web/api/profile.rs"
@@ -87,14 +88,22 @@ class MemoryPageContractTest(unittest.TestCase):
         self.assertIn('id="mem-body"', self.html)
 
     def test_memory_tab_participates_in_switch(self):
-        # 页签切换序列必须含 memory，否则点了不动。
-        # I-07 加「分发」页后序列变长，故只断言「都在同一条切换数组里」，
-        # 不写死整串——写死会让每次加页都假红一次。
-        m = re.search(r'for \(const t of \[([^\]]+)\]\)', self.js)
-        self.assertIsNotNone(m, "找不到页签切换序列")
-        seq = m.group(1)
-        for tab in ("llm", "tools", "skills", "memory", "agent", "publish"):
-            self.assertIn(f'"{tab}"', seq, f"切换序列缺 {tab}（点了不动）")
+        """页签切换序列必须含 memory，否则点了不动。
+
+        名单已搬到 vendor/app-settings-manifest.js（window.RSI_SETTINGS）：
+        改造前它硬编码在 app-settings.js 的 `for (const t of [...])` 里，
+        与 index.html 的 data-tab、总览的 data-goto 三处各写一遍，
+        其中 "channels" 从未建过面板却一直在名单里（点了什么都不发生，也没人发现）。
+        现在切换序列由 manifest 派生，故断言也改指 manifest——
+        继续在 JS 里找字面量数组会变成一条「永远绿的空断言」。
+        """
+        man = read(SETTINGS_MANIFEST_JS)
+        self.assertIn("window.RSI_SETTINGS", man)
+        self.assertIn("window.rsiSettingTabs", man)
+        for tab in ("llm", "tools", "skills", "memory", "agent", "im", "publish"):
+            self.assertIn(f'tab: "{tab}"', man, f"manifest 缺页签 {tab}（点了不动）")
+        # 切换逻辑必须真的用派生名单，而不是自己又写一份
+        self.assertIn("window.rsiSettingTabs", self.js, "切换逻辑没有用 manifest 派生名单")
 
     def test_no_add_input_in_memory_page(self):
         """「不能手写新增」的可见证据：记忆页内没有 textarea / 新增输入框。
@@ -147,21 +156,58 @@ class MemoryPageContractTest(unittest.TestCase):
 
 
 class CapabilityOverviewTest(unittest.TestCase):
-    """F3：能力总览三列 = 谁做的决定。列标题是判据的界面表达，不该被随手改名。"""
+    """F3/P2-5：能力总览 = manifest 派生（列 = 分组，行 = 各 tab 的 summary）。
+
+    手写三列（你决定的 / 它带的牌 / 它记得的事）已改为按 RSI_SETTINGS_GROUPS 派生，
+    所以这里测的是**派生契约**：每个 tab 都声明了概览行、落点真实存在、ov-* 有人填值。
+    """
 
     def setUp(self):
         self.html = read(INDEX_HTML)
         self.js = read(SETTINGS_JS)
 
-    def test_three_columns_exist(self):
-        self.assertIn('id="cap-overview"', self.html)
-        for label in ("你决定的", "它带的牌", "它记得的事"):
-            self.assertIn(label, self.html, f"缺少栏目 {label}")
+    def test_overview_container_is_derived(self):
+        """概览的壳由 manifest 派生：容器在，但不再有手写的跳转行。
 
-    def test_rows_jump_to_tabs(self):
-        gotos = set(re.findall(r'data-goto="([a-z]+)"', self.html))
-        self.assertTrue({"llm", "tools", "skills", "memory", "agent"} <= gotos,
-                        f"总览缺跳转目标: {gotos}")
+        旧形态是 9 个手写 data-goto 按钮，那是与 manifest 并行的第二份「有哪些设置」。
+        留着它，加页签时导航会长、概览不会——正是 P0 要消灭的那种静默漂移。
+        """
+        self.assertIn('id="cap-overview"', self.html)
+        self.assertIn('id="ov-cols"', self.html, "概览缺派生容器 #ov-cols")
+        self.assertEqual(re.findall(r'data-goto="', self.html), [],
+                         "概览里还有手写的 data-goto 行，第二份数据没删干净")
+
+    def test_every_tab_declares_overview_rows(self):
+        """每个 tab 都要有 summary，且每行 id/label/anchor 齐全。
+
+        漏一条不会报错，只会让概览少一行——少的那行没有任何界面提示。
+        """
+        man = read(SETTINGS_MANIFEST_JS)
+        entries = re.findall(r'tab: "([a-z]+)"[\s\S]*?summary: (\[[^\]]*\])', man)
+        self.assertEqual(len(entries), 7, f"summary 条数不对: {[e[0] for e in entries]}")
+        for tab, body in entries:
+            rows = re.findall(r'\{[^}]*\}', body)
+            self.assertTrue(rows, f"{tab} 的 summary 是空的")
+            for r in rows:
+                for k in ("id:", "label:", "anchor:"):
+                    self.assertIn(k, r, f"{tab} 的概览行缺 {k}: {r}")
+
+    def test_overview_anchors_exist(self):
+        """summary 的 anchor 必须在 HTML 里真实存在，否则点这行滚不到东西。"""
+        man = read(SETTINGS_MANIFEST_JS)
+        html = re.sub(r"<!--[\s\S]*?-->", "", self.html)
+        anchors = re.findall(r'anchor: "([A-Za-z0-9_.-]+)"', man)
+        self.assertTrue(anchors, "manifest 里没找到 summary 的 anchor")
+        missing = [a for a in anchors if f'id="{a}"' not in html]
+        self.assertEqual(missing, [], f"概览行的落点在 HTML 里不存在: {missing}")
+
+    def test_overview_ids_are_filled_by_render_overview(self):
+        """manifest 声明的 ov-* id 必须被 renderOverview 填值，否则界面永远是「—」。"""
+        man = read(SETTINGS_MANIFEST_JS)
+        ids = set(re.findall(r'id: "(ov-[a-z]+)"', man))
+        self.assertTrue(ids, "manifest 里没找到 ov-* id")
+        unfilled = [i for i in sorted(ids) if f'"{i}"' not in self.js]
+        self.assertEqual(unfilled, [], f"这些 ov-* 没有代码填值（界面永远是 —）: {unfilled}")
 
     def test_overview_reuses_cached_config(self):
         # 目录不该为显示值多发一次 /api/config
