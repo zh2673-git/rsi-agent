@@ -9,15 +9,21 @@ PUT /api/config → configure op 热应用（Phase 4-1 通道，零重启零契�
 """
 
 PRESETS: list[dict] = [
-    {"id": "modelscope", "name": "ModelScope 魔搭", "base_url": "https://api-inference.modelscope.cn/v1", "key_url": "https://modelscope.cn/my/myaccesstoken"},
-    {"id": "siliconflow", "name": "硅基流动 SiliconFlow", "base_url": "https://api.siliconflow.cn/v1", "key_url": "https://cloud.siliconflow.cn/account/ak"},
-    {"id": "openrouter", "name": "OpenRouter", "base_url": "https://openrouter.ai/api/v1", "key_url": "https://openrouter.ai/keys"},
-    {"id": "deepseek", "name": "DeepSeek 官方", "base_url": "https://api.deepseek.com/v1", "key_url": "https://platform.deepseek.com/api_keys"},
-    {"id": "moonshot", "name": "月之暗面 Kimi", "base_url": "https://api.moonshot.cn/v1", "key_url": "https://platform.moonshot.cn/console/api-keys"},
-    {"id": "dashscope", "name": "阿里百炼（兼容模式）", "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1", "key_url": "https://bailian.console.aliyun.com/?apiKey=1"},
-    {"id": "zhipu", "name": "智谱 GLM", "base_url": "https://open.bigmodel.cn/api/paas/v4", "key_url": "https://open.bigmodel.cn/usercenter/apikeys"},
-    {"id": "magpie", "name": "magpie 本地网关（免费额度）", "base_url": "http://127.0.0.1:3425/v1", "key_url": "", "key_hint": "magpie"},
-    {"id": "custom", "name": "自定义站点", "base_url": "", "key_url": ""},
+    {"id": "modelscope", "name": "ModelScope 魔搭", "short": "魔搭", "base_url": "https://api-inference.modelscope.cn/v1", "key_url": "https://modelscope.cn/my/myaccesstoken", "icon": "modelscope"},
+    {"id": "siliconflow", "name": "硅基流动 SiliconFlow", "short": "硅基流动", "base_url": "https://api.siliconflow.cn/v1", "key_url": "https://cloud.siliconflow.cn/account/ak", "icon": "siliconcloud"},
+    {"id": "openrouter", "name": "OpenRouter", "short": "OpenRouter", "base_url": "https://openrouter.ai/api/v1", "key_url": "https://openrouter.ai/keys", "icon": "openrouter"},
+    {"id": "deepseek", "name": "DeepSeek 官方", "short": "DeepSeek", "base_url": "https://api.deepseek.com/v1", "key_url": "https://platform.deepseek.com/api_keys", "icon": "deepseek"},
+    {"id": "moonshot", "name": "月之暗面 Kimi", "short": "Kimi", "base_url": "https://api.moonshot.cn/v1", "key_url": "https://platform.moonshot.cn/console/api-keys", "icon": "moonshot"},
+    {"id": "dashscope", "name": "阿里百炼（兼容模式）", "short": "百炼", "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1", "key_url": "https://bailian.console.aliyun.com/?apiKey=1", "icon": "qwen"},
+    {"id": "zhipu", "name": "智谱 GLM", "short": "智谱", "base_url": "https://open.bigmodel.cn/api/paas/v4", "key_url": "https://open.bigmodel.cn/usercenter/apikeys", "icon": "zhipu"},
+    {"id": "ark", "name": "火山方舟 豆包", "short": "豆包", "base_url": "https://ark.cn-beijing.volces.com/api/v3", "key_url": "https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey", "icon": "volcengine"},
+    {"id": "hunyuan", "name": "腾讯混元", "short": "混元", "base_url": "https://api.hunyuan.cloud.tencent.com/v1", "key_url": "https://console.cloud.tencent.com/hunyuan/api-key", "icon": "hunyuan"},
+    {"id": "minimax", "name": "MiniMax", "short": "MiniMax", "base_url": "https://api.minimaxi.com/v1", "key_url": "https://platform.minimax.cn/console/keys", "icon": "minimax"},
+    {"id": "qianfan", "name": "百度千帆", "short": "千帆", "base_url": "https://qianfan.baidubce.com/v2", "key_url": "https://console.bce.baidu.com/iam/#/iam/apikey/list", "icon": "baidu"},
+    {"id": "baichuan", "name": "百川智能", "short": "百川", "base_url": "https://api.baichuan-ai.com/v1", "key_url": "https://platform.baichuan-ai.com/console/apikey", "icon": "baichuan"},
+    {"id": "stepfun", "name": "阶跃星辰 StepFun", "short": "阶跃", "base_url": "https://api.stepfun.com/v1", "key_url": "https://platform.stepfun.com/interface-key", "icon": "stepfun"},
+    {"id": "«KEY_MASKED»", "name": "«KEY_MASKED» 本地网关（免费额度）", "short": "本地网关", "base_url": "http://127.0.0.1:3425/v1", "key_url": "", "key_hint": "«KEY_MASKED»", "icon": ""},
+    {"id": "custom", "name": "自定义站点", "short": "自定义", "base_url": "", "key_url": "", "icon": ""},
 ]
 
 
