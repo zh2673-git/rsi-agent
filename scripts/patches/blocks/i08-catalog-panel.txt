@@ -1,0 +1,14 @@
+      <div id="skills-list"></div>
+      <!-- 0.2.0：技能总仓库清单。默认收起——已装列表是日常视图，仓库清单是偶尔用的，
+           且它要访问 GitHub（约 5 秒），不该拖慢打开设置面板。
+           两态由 GET /api/skills/catalog 的 state 给出（same / differs / missing），
+           安装走 POST /api/skills/install（host → scripts/skill_install.py --json，
+           树哈希不符即拒绝落盘，不是警告）。 -->
+      <div id="skills-catalog" hidden>
+        <div class="row" style="margin:12px 0 8px">
+          <input id="skills-catalog-q" placeholder="过滤技能名 / 描述…" style="flex:1">
+          <button class="btn ghost" id="skills-catalog-reload">刷新清单</button>
+          <span class="flash" id="skills-catalog-flash"></span>
+        </div>
+        <div id="skills-catalog-list"></div>
+      </div>

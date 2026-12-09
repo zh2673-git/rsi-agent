@@ -1,0 +1,115 @@
+// ── 0.2.0 技能总仓库（zh2673-git/skills）：两态卡片 + 一键安装 ────────────────
+// 为什么是「另一个清单」而不是把已装列表改成市场：
+//   已装列表回答「我现在有什么」，仓库清单回答「我还能装什么」。混成一张表就要在
+//   同一个列表里混进几十个没装的条目，日常视图立刻变成噪声。
+// 状态语义（host 侧 GET /api/skills/catalog → scripts/skill_install.py --list --json）：
+//   same    本地与仓库树哈希一致
+//   differs 本地已装但内容已漂移（本地改过，或仓库更新过）
+//   missing 未安装
+// 「已装」= same 或 differs。安装按钮对三者都给：differs 是「用仓库版本覆盖本地」
+// ——这是用户自己的技能，覆盖前由浏览器 confirm 挡一道。
+let catalogRows = [];
+let catalogOpen = false;
+
+const CATALOG_STATE = {
+  same: { label: "已装", cls: "b-user", hint: "与仓库一致" },
+  differs: { label: "已改", cls: "b-skill", hint: "本地内容与仓库不同（安装会用仓库版本覆盖）" },
+  missing: { label: "未装", cls: "", hint: "仓库里有，本地没有" },
+};
+
+function catalogCard(r) {
+  const st = CATALOG_STATE[r.state] ?? { label: r.state ?? "?", cls: "", hint: "" };
+  const name = esc(r.name);
+  const desc = esc(r.description ?? "");
+  const origin = r.origin === "preset" ? "内置" : "用户";
+  const row = el(
+    `<div class="skillitem" data-name="${name}">` +
+      `<span class="name">${name}</span>` +
+      `<span class="badge ${st.cls}" title="${esc(st.hint)}">${st.label}</span>` +
+      `<span class="badge" title="总仓库里的来源标记">${origin}</span>` +
+      `<span class="desc">${desc}</span>` +
+      `<button class="btn ghost" data-act="install" style="padding:4px 10px;white-space:nowrap">` +
+      `${r.state === "missing" ? "安装" : "重装"}</button>` +
+    `</div>`
+  );
+  row.querySelector('[data-act="install"]').onclick = (e) => {
+    e.stopPropagation();
+    installSkill(r);
+  };
+  return row;
+}
+
+function renderCatalog() {
+  const box = $("skills-catalog-list");
+  if (!box) return;
+  const q = ($("skills-catalog-q")?.value ?? "").trim().toLowerCase();
+  const rows = catalogRows.filter(
+    (r) => !q || r.name.toLowerCase().includes(q) || (r.description ?? "").toLowerCase().includes(q)
+  );
+  box.innerHTML = "";
+  if (!rows.length) {
+    box.innerHTML = `<div class="empty">${catalogRows.length ? "（没有匹配的技能）" : "（清单为空）"}</div>`;
+    return;
+  }
+  // 未装的排前面：进来是为了找「还能装什么」，已装的不该占头部
+  const order = { missing: 0, differs: 1, same: 2 };
+  rows.sort((a, b) => (order[a.state] ?? 9) - (order[b.state] ?? 9) || a.name.localeCompare(b.name));
+  for (const r of rows) box.appendChild(catalogCard(r));
+}
+
+async function loadCatalog(force) {
+  const box = $("skills-catalog-list");
+  if (!box) return;
+  if (catalogRows.length && !force) {
+    renderCatalog();
+    return;
+  }
+  box.innerHTML = '<div class="empty">读取技能总仓库…（首次约 5 秒）</div>';
+  try {
+    const v = await api("GET", "/api/skills/catalog");
+    catalogRows = v.skills ?? [];
+    renderCatalog();
+    const n = { same: 0, differs: 0, missing: 0 };
+    for (const r of catalogRows) n[r.state] = (n[r.state] ?? 0) + 1;
+    flash("skills-catalog-flash", true,
+      `共 ${catalogRows.length} 个 · 已装 ${n.same} · 已改 ${n.differs} · 未装 ${n.missing}` +
+      (v.commit ? ` · 提交 ${String(v.commit).slice(0, 8)}` : ""));
+  } catch (e) {
+    box.innerHTML = `<div class="empty">读取失败：${esc(e.message)}</div>`;
+    flash("skills-catalog-flash", false, e.message);
+  }
+}
+
+async function installSkill(r) {
+  const what = r.state === "missing" ? "安装" : "用仓库版本覆盖";
+  if (r.state !== "missing" && !confirm(`${what}技能「${r.name}」？\n本地内容会被替换（哈希一致才算成功）。`)) return;
+  flash("skills-catalog-flash", true, `正在${what} ${r.name}…`);
+  try {
+    const v = await api("POST", "/api/skills/install", { name: r.name });
+    const one = (v.results ?? [])[0] ?? {};
+    const size = one.bytes ? `，${one.bytes} 字节` : "";
+    flash("skills-catalog-flash", true, `${r.name} 已${what}${size}（下一轮对话可见）`);
+    // 局部刷新：重拉清单（状态可能从 missing → same），再刷已装列表
+    await loadCatalog(true);
+    await loadSkills();
+  } catch (e) {
+    flash("skills-catalog-flash", false, e.message);
+  }
+}
+
+const catalogToggle = $("skill-catalog-toggle");
+if (catalogToggle) {
+  catalogToggle.onclick = () => {
+    catalogOpen = !catalogOpen;
+    const box = $("skills-catalog");
+    if (box) box.hidden = !catalogOpen;
+    if (catalogOpen) loadCatalog(false);
+  };
+}
+const catalogReload = $("skills-catalog-reload");
+if (catalogReload) catalogReload.onclick = () => loadCatalog(true);
+const catalogQ = $("skills-catalog-q");
+if (catalogQ) catalogQ.oninput = () => renderCatalog();
+
+// ── 设置面板「📂 源文件」：host 代为在文件管理器中打开配置源文件位置（浏览器禁 file:// 跳转）──
+async function reveal(target, name, flashId) {

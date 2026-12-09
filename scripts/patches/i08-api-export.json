@@ -1,0 +1,8 @@
+{
+ "id": "I08-API-EXPORT",
+ "description": "web/api/mod.rs：re-export 两个技能安装端点（另起一行，不改 I07 依赖的 skills 行）",
+ "file": "runtime/crates/host/src/web/api/mod.rs",
+ "anchor_file": "blocks/i08-api-export-anchor.txt",
+ "patch_file": "blocks/i08-api-export.txt",
+ "applied_marker": "get_skills_catalog, post_skill_install"
+}

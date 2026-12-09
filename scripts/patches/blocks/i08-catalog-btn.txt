@@ -1,0 +1,1 @@
+ 源文件</button><button class="btn ghost" id="skill-catalog-toggle" title="技能总仓库（zh2673-git/skills）：按提交取文件 + 树哈希校验"><span class="ico"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10"/></svg></span> 总仓库</button></div>

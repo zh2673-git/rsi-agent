@@ -1,0 +1,8 @@
+{
+ "id": "I08-SKILLS-FN",
+ "description": "web/api/skills.rs：新增 GET /api/skills/catalog（总仓库清单+本地状态）与 POST /api/skills/install（python helper 子进程跑 skill_install.py --json，零新 Rust 依赖）",
+ "file": "runtime/crates/host/src/web/api/skills.rs",
+ "anchor_file": "blocks/i08-skills-fn-anchor.txt",
+ "patch_file": "blocks/i08-skills-fn.txt",
+ "applied_marker": "pub(crate) async fn post_skill_install"
+}

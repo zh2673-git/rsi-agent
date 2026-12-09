@@ -373,6 +373,14 @@ async fn handle_conn(mut stream: TcpStream, kernel: Arc<Kernel>) -> anyhow::Resu
             }
         }
         ("PUT", "/api/config") => api::put_config(&mut stream, &kernel, &body).await,
+        // 0.2.0：技能总仓库安装通道（zh2673-git/skills）。GET catalog / POST install。
+        // **顺序硬约束**：这两条必须排在下面泛化的 `GET /api/skills/<name>` 之前——
+        // Rust 的 match 首个命中即生效，否则 `catalog` 会被当成技能名去读，
+        // 返回 K404「技能不存在: catalog」（与 /api/routegroups/options 同一条教训）。
+        // 实现走 python helper 子进程（scripts/skill_install.py --json），零新 Rust 依赖：
+        // 宿主依赖表里没有 HTTP 客户端，为一个安装通道引 reqwest+rustls 是整棵依赖树。
+        ("GET", "/api/skills/catalog") => api::get_skills_catalog(&mut stream).await,
+        ("POST", "/api/skills/install") => api::post_skill_install(&mut stream, &body).await,
         ("GET", "/api/skills") => api::get_skills(&mut stream, &kernel).await,
         ("GET", r) if r.starts_with("/api/skills/") => {
             api::get_skill(&mut stream, r.trim_start_matches("/api/skills/")).await

@@ -251,8 +251,21 @@
       </div>
     </div>
     <div id="tab-skills" hidden>
-      <div class="row" style="margin-bottom:12px"><button class="btn ghost" id="skill-new"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg> 新建技能</button><button class="btn ghost" id="skills-reveal" title="打开技能根目录（plugins/assets/skills）"><span class="ico"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span> 源文件</button></div>
+      <div class="row" style="margin-bottom:12px"><button class="btn ghost" id="skill-new"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg> 新建技能</button><button class="btn ghost" id="skills-reveal" title="打开技能根目录（plugins/assets/skills）"><span class="ico"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span> 源文件</button><button class="btn ghost" id="skill-catalog-toggle" title="技能总仓库（zh2673-git/skills）：按提交取文件 + 树哈希校验"><span class="ico"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10"/></svg></span> 总仓库</button></div>
       <div id="skills-list"></div>
+      <!-- 0.2.0：技能总仓库清单。默认收起——已装列表是日常视图，仓库清单是偶尔用的，
+           且它要访问 GitHub（约 5 秒），不该拖慢打开设置面板。
+           两态由 GET /api/skills/catalog 的 state 给出（same / differs / missing），
+           安装走 POST /api/skills/install（host → scripts/skill_install.py --json，
+           树哈希不符即拒绝落盘，不是警告）。 -->
+      <div id="skills-catalog" hidden>
+        <div class="row" style="margin:12px 0 8px">
+          <input id="skills-catalog-q" placeholder="过滤技能名 / 描述…" style="flex:1">
+          <button class="btn ghost" id="skills-catalog-reload">刷新清单</button>
+          <span class="flash" id="skills-catalog-flash"></span>
+        </div>
+        <div id="skills-catalog-list"></div>
+      </div>
       <div id="skill-editor" hidden>
         <div class="field"><label>名称（= 目录名 = frontmatter name）</label><input id="skill-name" placeholder="my-skill"></div>
         <div class="field"><label>SKILL.md</label><textarea id="skill-content" spellcheck="false"></textarea></div>

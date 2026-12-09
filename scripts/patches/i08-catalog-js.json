@@ -1,0 +1,8 @@
+{
+ "id": "I08-CATALOG-JS",
+ "description": "app-settings.js：技能总仓库两态卡片（已装/未装）+ 安装按钮，安装后局部刷新",
+ "file": "runtime/crates/host/web-dist/vendor/app-settings.js",
+ "anchor_file": "blocks/i08-catalog-js-anchor.txt",
+ "patch_file": "blocks/i08-catalog-js.txt",
+ "applied_marker": "skills-catalog-list"
+}

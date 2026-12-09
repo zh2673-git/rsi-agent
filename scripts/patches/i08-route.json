@@ -1,0 +1,8 @@
+{
+ "id": "I08-ROUTE",
+ "description": "web/mod.rs：注册 GET /api/skills/catalog 与 POST /api/skills/install（必须排在泛化 GET /api/skills/<name> 之前）",
+ "file": "runtime/crates/host/src/web/mod.rs",
+ "anchor_file": "blocks/i08-route-anchor.txt",
+ "patch_file": "blocks/i08-route.txt",
+ "applied_marker": "\"/api/skills/catalog\""
+}

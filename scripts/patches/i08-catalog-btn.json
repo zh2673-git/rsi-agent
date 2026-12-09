@@ -1,0 +1,8 @@
+{
+ "id": "I08-CATALOG-BTN",
+ "description": "index.html：技能页工具行加「总仓库」按钮（展开清单面板）",
+ "file": "runtime/crates/host/web-dist/index.html",
+ "anchor_file": "blocks/i08-catalog-btn-anchor.txt",
+ "patch_file": "blocks/i08-catalog-btn.txt",
+ "applied_marker": "id=\"skill-catalog-toggle\""
+}

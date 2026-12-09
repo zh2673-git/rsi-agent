@@ -1,0 +1,2 @@
+        ("PUT", "/api/config") => api::put_config(&mut stream, &kernel, &body).await,
+        ("GET", "/api/skills") => api::get_skills(&mut stream, &kernel).await,

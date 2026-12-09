@@ -1,0 +1,8 @@
+{
+ "id": "Z-H2D-HOST-PLAN",
+ "description": "新建 runtime/crates/host/PLAN.md：host 模块的方案与演进轨迹（定位与边界 / 现状 / 迭代轨迹 / 回退点 / 已评估不做 / P-Q-I 验收 / 下一步方案）。host 此前只有 README.md，project-dev 要求方案随代码走、结论落模块目录，不新增 docs/ 编号文档。",
+ "file": "runtime/crates/host/PLAN.md",
+ "create": true,
+ "content_file": "blocks/z-h2d-host-plan.txt",
+ "create_marker": "### H2 轮（本条，2026-12-03）· 页签契约修复"
+}

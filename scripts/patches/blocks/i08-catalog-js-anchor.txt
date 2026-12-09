@@ -1,0 +1,2 @@
+// ── 设置面板「📂 源文件」：host 代为在文件管理器中打开配置源文件位置（浏览器禁 file:// 跳转）──
+async function reveal(target, name, flashId) {

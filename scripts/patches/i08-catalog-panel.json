@@ -1,0 +1,8 @@
+{
+ "id": "I08-CATALOG-PANEL",
+ "description": "index.html：技能页加仓库清单面板（过滤框 + 刷新 + 列表，默认收起）",
+ "file": "runtime/crates/host/web-dist/index.html",
+ "anchor_file": "blocks/i08-catalog-panel-anchor.txt",
+ "patch_file": "blocks/i08-catalog-panel.txt",
+ "applied_marker": "id=\"skills-catalog-list\""
+}

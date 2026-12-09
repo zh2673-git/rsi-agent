@@ -27,6 +27,7 @@ pub(super) use git_auth::get_git_auth;
 pub(super) use profile::{get_profile, post_profile};
 pub(super) use publish::{get_publish_config, post_publish_config};
 pub(super) use skills::{delete_skill, get_skill, get_skills, put_skill};
+pub(super) use skills::{get_skills_catalog, post_skill_install};
 // 路由组 API（P2）：re-export 追加在 skills 之后，**不**按字母序插进 publish/skills 之间——
 // 既有补丁 I07-REEXPORT 的幂等判据是 publish→skills 两行连续文本，中间插行会让它永久 FAIL。
 pub(super) use routegroups::{

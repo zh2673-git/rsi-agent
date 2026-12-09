@@ -376,12 +376,32 @@ def _bak(p: Path) -> Path:
     return p.with_suffix(p.suffix + ".patchbak")
 
 
-def apply(dry: bool) -> int:
+def apply(dry: bool, only: tuple[str, ...] = ()) -> int:
+    """应用全部补丁；`only` 非空时只跑 id 命中的那几条。
+
+    `--only` 为什么必需（H2 轮实测，改前必读）：外挂补丁链长期只增不减，到 H2 轮已有
+    19 条锚点漂移的 FAIL，于是 `apply` 的退出码恒为 1；而**待应用（DRY）的补丁有 12 条**
+    ——只想修一处前端契约，`apply` 会连带把那 12 条无关改动一起写盘（style.css /
+    app-update.js / bash.py 同时被改），共享的 .patchbak 回退点也跟着糊掉。
+    有了 `--only`，修一处就只碰一处；未命中的**不执行也不计失败**，否则「只跑一条」
+    永远返回 1，等于没有可用的成功信号。
+    """
     failed = 0
+    ext = _load_external()
+    if only:
+        known = {p[0] for p in PATCHES} | {i["id"] for i in ext}
+        unknown = [o for o in only if o not in known]
+        if unknown:
+            print(f"未知补丁 id: {unknown}（--list 看可用清单）")
+            return 1
     for pid, desc, path, anchor, patch in tuple(PATCHES):
+        if only and pid not in only:
+            continue
         for item in _iter_builtin(pid, desc, path, anchor, patch):
             failed += _apply_one(item, dry)
-    for item in _load_external():
+    for item in ext:
+        if only and item["id"] not in only:
+            continue
         failed += _apply_one(item, dry)
     return 1 if failed else 0
 
@@ -532,6 +552,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--dry-run", action="store_true", help="只打印，不写盘")
     ap.add_argument("--revert", action="store_true", help="从 .patchbak 还原")
     ap.add_argument("--list", action="store_true", help="列出内置与外挂补丁（不执行）")
+    ap.add_argument("--only", nargs="+", metavar="ID", default=(),
+                    help="只应用指定 id 的补丁（其余既不执行也不计失败）")
     ns = ap.parse_args(argv)
     if ns.list:
         print("内置：")
@@ -545,7 +567,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if ns.revert:
         return revert()
-    rc = apply(ns.dry_run)
+    rc = apply(ns.dry_run, tuple(ns.only))
     if rc == 0 and not ns.dry_run:
         print("\n下一步：重启宿主（cargo build + 前端重打包），否则测的是旧二进制。")
     return rc
