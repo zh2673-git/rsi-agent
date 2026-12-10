@@ -146,17 +146,19 @@
             <option value="ollama">ollama（本地）</option>
           </select>
         </div>
-        <div class="field" id="llm-site-field"><label>站点（预设一键切换）</label>
-          <select id="llm-site" style="flex:1"></select>
-          <a id="llm-site-key-url" class="site-link" href="#" target="_blank" rel="noopener" hidden>申请 key <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-8 8"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></svg></a>
-        </div>
-        <!-- 供应商小程序：常用站点一屏点选（图标 + 是否已存 key + 一键切换）。
-             数据源 /api/presets（presets.py），图标内联 SVG（app-settings.js VENDOR_ICONS）。
-             挂在 #llm-site-field 之后：syncLlmFields() 只隐藏 site-field 一个节点，
-             故这里单独用 #llm-vendor-field 跟随 provider 显隐（同属 OpenAI 兼容族）。 -->
+        <!-- 供应商：一屏点选（彩色品牌图标 + 是否已存 key + 一键切换）。
+             数据源 /api/presets（presets.py），图标内联 SVG（app-settings.js ICONS）。
+             原来这里有两块：一个 15 项全名的下拉 + 一个 13 张卡片的宫格——同一份数据
+             说两遍，而且下拉里「阿里百炼（兼容模式）」被撑到 200px 还显示不全。合并成
+             一块：宫格是唯一入口，<select id="llm-site"> 保留在 DOM 里当值载体
+             （curSiteId / 保存时记 key / loadConfig 回显都读它），视觉上由 CSS 收起。 -->
         <div class="field" id="llm-vendor-field">
-          <label>常用供应商（点一下就切换）</label>
+          <div class="vhead">
+            <label>供应商</label>
+            <a id="llm-site-key-url" class="site-link" href="#" target="_blank" rel="noopener" hidden>申请 key <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-8 8"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></svg></a>
+          </div>
           <div class="vgrid" id="llm-vgrid"></div>
+          <select id="llm-site" hidden></select>
         </div>
         <!-- P7：模型选择器（常驻 chips + 平台分组折叠 + 搜索）。
              原生 <select id="llm-model"> 保留在 DOM 里作为唯一真值（curModelName / rgCatalogHas /
@@ -164,7 +166,7 @@
         <div class="field"><label>model（当前生效）</label>
           <div class="row" style="gap:8px; flex-wrap:wrap">
             <span class="mpick-cur" id="llm-model-cur">未选择</span>
-            <button type="button" class="btn ghost" id="llm-fetch-models">拉取模型</button>
+            <button type="button" class="btn ghost" id="llm-fetch-models" title="先热应用当前表单（PUT /api/config），再从该站点的 /v1/models 读目录">保存并拉取</button>
             <select id="llm-model"></select>
             <input id="llm-model-custom" placeholder="自定义模型名" style="flex:1; display:none">
           </div>
@@ -181,6 +183,7 @@
         <div class="field"><label>base_url</label><input id="llm-base" placeholder="https://api.deepseek.com/v1"></div>
         <div class="field"><label>api_key</label><input id="llm-key" type="password" autocomplete="off"></div>
         <div class="row"><button class="btn" id="llm-save">保存</button><button class="btn ghost" id="llm-reveal" title="在文件管理器中定位 config.json"><span class="ico"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span> 源文件</button><span class="flash" id="llm-flash"></span></div>
+        <p class="hint">保存即热生效（env 更新 + 落盘 config.json）。api_key 留空 = 不修改；回显只显示尾 4 位。不清楚怎么填？直接在对话里问（如「XX 站怎么配」），我会调研该站点文档并给出可粘贴的配置。</p>
         <!-- 上游本地网关（magpie）：base_url 为本机回环时可见——状态灯 + 一键启动 + 积分行 -->
         <div class="field" id="upstream-field" hidden>
           <label>本地网关</label>
@@ -194,33 +197,39 @@
           <button type="button" class="btn" id="upstream-checkin">一键领取积分</button>
           <span class="up-state" id="checkin-state">账号状态：检测中…</span>
         </div>
+        <!-- 两用容器拆分：#upstream-checkin-log 原先既画账号列表又画领取输出，点一次签到就把
+             账号列表覆盖掉。列表迁到结构化容器（图标 + 账号 + 额度各占位），log 专留命令输出。 -->
+        <div class="up-acc" id="upstream-checkin-accounts" hidden></div>
         <p class="hint" id="upstream-checkin-log" hidden style="margin-top:-2px"></p>
-        <p class="hint">保存即热生效（env 更新 + 落盘 config.json）。api_key 留空 = 不修改；回显只显示尾 4 位。不清楚怎么填？直接在对话里问（如「XX 站怎么配」），我会调研该站点文档并给出可粘贴的配置。</p>
-      </div>
-      <!-- P2-D：路由组（Magpie auto 组）管理 ─────────────────────────────────────
-           为什么需要这一块：模型下拉里的 `auto/<model>` 不是「模型」，而是网关里的
-           一个**路由组**（成员是若干真实模型，网关按 routing 策略挑一个）。组不存在时
-           模型能选却调不通——用户无从判断是「模型下线」还是「组没建」。
-           这里只调 Host 的 /api/routegroups*；Host 再用 Command::args 调 Magpie CLI。
-           前端不拼 shell：组名/模型名里带引号或空格就会变成命令注入面。 -->
-      <div class="poolhead collapsible" id="rg-head"><span class="chev"></span><span class="plabel">路由组（auto 组）</span><span class="pcnt" id="rg-cnt"></span></div>
-      <div class="poolbody" id="sec-routegroups">
-        <p class="hint"><code>auto/&lt;model&gt;</code> 是网关路由组：成员是真实模型，网关按 routing 策略挑一个。组有两套 id——内部 id 是规范化的 <code>auto-&lt;slug&gt;</code>，public 尾段保留原始大小写/下划线/点号，两者不能互相反推，所以下面都显示出来；删除/恢复一律按内部 id 精确指向，避免误删内置组。</p>
-        <div id="rg-list"><p class="hint">展开后读取…</p></div>
-        <div class="ov" id="rg-missing" hidden></div>
-        <div class="poolhint" id="rg-form-title">新建组</div>
-        <div class="field"><label>组名</label><input id="rg-name" placeholder="MiniMax M3.1 Flash"></div>
-        <div class="field"><label>成员模型（Ctrl/⌘ 点选多选；必须是网关目录里的真实模型 id）</label><select id="rg-members" multiple size="8"></select></div>
-        <div class="field"><label>routing（网关挑成员的策略）</label><select id="rg-routing"></select></div>
-        <div class="field"><label>stays（会话粘性）</label><select id="rg-stays"></select></div>
-        <div class="field" id="rg-auto-field"><label>auto 目标（选填：填裸模型名 → 建成 public <code>auto/&lt;model&gt;</code>）</label><input id="rg-auto" placeholder="minimax-m3.1-flash"></div>
-        <div class="row"><button class="btn" id="rg-create">新建组</button><button class="btn ghost" id="rg-cancel" hidden>取消编辑</button><button class="btn ghost" id="rg-reload">刷新</button><span class="flash" id="rg-flash"></span></div>
+        <!-- P2-D：路由组（Magpie auto 组）——**归本地网关**，不是与文本模型并列。
+             auto/<model> 不是「模型」，是网关内部的路由组（成员是真实模型，网关按 routing
+             挑一个）。组只存在于 Magpie providers.json，故整块只在 base_url 指向回环网关时
+             出现（app-settings.js setRouteGroupVisible，由 refreshUpstream 驱动）。
+             前端只调 Host /api/routegroups*；Host 用 Command::args 调 CLI，不拼 shell。 -->
+        <div class="poolhead collapsible" id="rg-head" hidden><span class="chev"></span><span class="plabel">路由组（auto/* · 本地网关）</span><span class="pcnt" id="rg-cnt"></span></div>
+        <div class="poolbody" id="sec-routegroups" hidden>
+          <p class="hint"><code>auto/&lt;model&gt;</code> 是网关路由组：成员是真实模型，网关按 routing 策略挑一个。组有两套 id——内部 id 是规范化的 <code>auto-&lt;slug&gt;</code>，public 尾段保留原始大小写/下划线/点号，两者不能互相反推，所以下面都显示出来；删除/恢复一律按内部 id 精确指向，避免误删内置组。</p>
+          <!-- 自动配对（app-settings.js rgRenderPair）：目录里新到的真实模型 vs 现有
+               auto 组成员，只列差异，点「补进」才写网关。目录为空或没缺口时整块隐藏。 -->
+          <div class="ov" id="rg-pair" hidden></div>
+          <input id="rg-q" placeholder="筛选：组名或成员模型，如 glm / kimi / trae">
+          <div id="rg-list"><p class="hint">展开后读取…</p></div>
+          <div class="ov" id="rg-missing" hidden></div>
+          <div class="poolhint" id="rg-form-title">新建组</div>
+          <div class="field"><label>组名</label><input id="rg-name" placeholder="MiniMax M3.1 Flash"></div>
+          <div class="field"><label>成员模型（Ctrl/⌘ 点选多选；必须是网关目录里的真实模型 id）</label><select id="rg-members" multiple size="8"></select></div>
+          <div class="field"><label>routing（网关挑成员的策略）</label><select id="rg-routing"></select></div>
+          <div class="field"><label>stays（会话粘性）</label><select id="rg-stays"></select></div>
+          <div class="field" id="rg-auto-field"><label>auto 目标（选填：填裸模型名 → 建成 public <code>auto/&lt;model&gt;</code>）</label><input id="rg-auto" placeholder="minimax-m3.1-flash"></div>
+          <div class="row"><button class="btn" id="rg-create">新建组</button><button class="btn ghost" id="rg-cancel" hidden>取消编辑</button><button class="btn ghost" id="rg-reload">刷新</button><span class="flash" id="rg-flash"></span></div>
+        </div>
       </div>
       <div class="poolhead collapsible"><span class="chev"></span><span class="plabel">生图模型</span><span class="pcnt" id="media-img-cnt"></span></div>
       <div class="poolbody" id="sec-media-img">
-        <p class="hint">生图端点（OpenAI 兼容 /v1/images/generations）。<b>先选站点</b>——base_url 与 model 自动填好，剩下只差一个 key（<b>可灵 / 即梦是登录式来源：选了它们，这里变成三行登录命令，不用填 key</b>）：点「申请 key ↗」直达该站点的取 key 页面，粘贴回来保存即可。<b>保存即生效，不用重启。</b>api_key 留空 = 不修改。想确认通不通：保存后在对话里说「测一下生图配置」，我用一次最小请求把状态码翻成人话（不落产物、不费额度）。</p>
+        <p class="hint">生图端点（OpenAI 兼容 <code>/v1/images/generations</code>）。<b>先选站点</b>：base_url 与 model 自动填好，只差一个 key（可灵 / 即梦是登录式来源，选了它们这里变成三行登录命令）。</p>
         <div class="field" id="media-img-site-field"><label>站点</label>
           <select id="media-img-site" style="flex:1"></select>
+          <span class="msite-ico" id="media-img-site-ico" aria-hidden="true"></span>
           <a id="media-img-key-url" class="site-link" href="#" target="_blank" rel="noopener" hidden>申请 key <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-8 8"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></svg></a>
         </div>
         <p class="hint" id="media-img-note" style="margin-top:-2px"></p>
@@ -231,9 +240,10 @@
       </div>
       <div class="poolhead collapsible"><span class="chev"></span><span class="plabel">生视频模型</span><span class="pcnt" id="media-vid-cnt"></span></div>
       <div class="poolbody" id="sec-media-vid">
-        <p class="hint">生视频端点（submit 提交任务 + poll 轮询取片）。<b>先选站点</b>——base_url / submit_url / query_url / model 自动填好，剩下只差一个 key（<b>可灵 / 即梦是登录式来源：选了它们，这里变成三行登录命令，不用填 key</b>）：点「申请 key ↗」直达取 key 页面，粘贴回来保存即可。<b>保存即生效，不用重启。</b>api_key 留空 = 不修改。想确认通不通：保存后在对话里说「测一下生视频配置」，我用一次最小请求把状态码翻成人话（不落产物、不费额度）。</p>
+        <p class="hint">生视频端点（submit 提交任务 + poll 轮询取片）。<b>先选站点</b>：base_url / submit_url / query_url / model 自动填好，只差一个 key（可灵 / 即梦是登录式来源，选了它们这里变成三行登录命令）。</p>
         <div class="field" id="media-vid-site-field"><label>站点</label>
           <select id="media-vid-site" style="flex:1"></select>
+          <span class="msite-ico" id="media-vid-site-ico" aria-hidden="true"></span>
           <a id="media-vid-key-url" class="site-link" href="#" target="_blank" rel="noopener" hidden>申请 key <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-8 8"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></svg></a>
         </div>
         <p class="hint" id="media-vid-note" style="margin-top:-2px"></p>
@@ -360,7 +370,7 @@
       <div class="field"><label>llm_context_tokens（模型上下文窗口 token 数；0=禁用 token 闸，仅按条数管理）</label><input id="agent-llm-context-tokens" type="number" min="0"></div>
       <div class="field"><label>no_progress_repeat_limit（同一工具 + 完全相同参数连续重复几次即熔断收尾；0=禁用，建议 4）</label><input id="agent-no-progress-repeat-limit" type="number" min="0"></div>
       <div class="row" style="margin:-8px 0 14px; justify-content:space-between">
-        <span class="hint" id="ctx-hint" style="margin:0">原生窗口：未拉取模型列表（LLM 页「拉取模型」后可用）</span>
+        <span class="hint" id="ctx-hint" style="margin:0">原生窗口：未拉取模型列表（LLM 页「保存并拉取」后可用）</span>
         <button type="button" class="btn ghost" id="ctx-fill" hidden style="padding:4px 12px; font-size:12px">填入原生值</button>
       </div>
       <div class="field"><label>system_prompt（自定义系统提示词，留空 = 用内置组装链）</label><textarea id="agent-system-prompt" style="min-height:110px" spellcheck="false"></textarea></div>

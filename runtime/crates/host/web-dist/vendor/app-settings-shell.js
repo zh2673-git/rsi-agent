@@ -148,11 +148,15 @@ function shellReveal(anchor) {
     return false;
   }
   // 目标在折叠区里（LLM 的三区 poolhead）：先展开，否则 scrollIntoView 落在 0 高度上，
-  // 用户看到的是一条「跳了但什么都没发生」的滚动。
-  const body = t.closest(".poolbody");
-  if (body && body.hidden) {
-    const head = body.previousElementSibling;
-    if (head && head.classList.contains("collapsible")) head.click();
+  // 用户看到的是一条「跳了但什么都没发生」的滚动。折叠可能是多层的（路由组嵌在「文本模型」
+  // 里），所以要逐层向上展开——只处理第一层，外层收起时仍会落到 0 高度。
+  for (let body = t.closest(".poolbody"); body; ) {
+    if (body.hidden) {
+      const head = body.previousElementSibling;
+      if (head && head.classList.contains("collapsible")) head.click();
+    }
+    const up = body.parentElement;
+    body = up ? up.closest(".poolbody") : null;
   }
   const box = t.closest(".field") || t;
   requestAnimationFrame(() => {
@@ -161,6 +165,23 @@ function shellReveal(anchor) {
     void box.offsetWidth; // 强制重排：同名 animation 不重排就不会重放
     box.classList.add("set-flash");
     setTimeout(() => box.classList.remove("set-flash"), 1400);
+    // 目标所在区域可能是懒渲染的（路由组列表要调 CLI，约 2 秒后才填满，一次长高 480px），
+    // 先滚到位之后内容才长高，会把目标重新顶出视口。所以整个懒渲染窗口内都要盯着：
+    // 只在「目标不可见」时补滚，用户一动手（滚轮/按键/点击/触摸）就彻底放手。
+    let tries = 0;
+    let stopped = false;
+    const stop = () => { stopped = true; };
+    ["wheel", "keydown", "mousedown", "touchstart"].forEach((ev) =>
+      addEventListener(ev, stop, { passive: true, once: true }));
+    const settle = () => {
+      if (stopped || !t.isConnected) return;
+      const r = t.getBoundingClientRect();
+      if (r.height === 0 || r.top < 0 || r.bottom > innerHeight) {
+        t.scrollIntoView({ block: "center", behavior: "smooth" });
+      }
+      if (tries++ < 12) setTimeout(settle, 500);
+    };
+    setTimeout(settle, 500);
   });
   return true;
 }
@@ -374,12 +395,19 @@ function shellRenderOverview() {
     return k || "其它";
   };
   box.innerHTML = order.map((k) => {
-    const rows = byGroup.get(k).flatMap((s) => (s.summary || []).map((r) =>
-      `<button class="ov-row" data-tab="${esc(s.tab)}" data-anchor="${esc(r.anchor || "")}">` +
-      `<span class="ov-k">${esc(r.label)}</span>` +
-      `<span class="ov-v" id="${esc(r.id)}">—</span></button>`));
+    const rows = byGroup.get(k).flatMap((s) => (s.summary || []).map((r) => {
+      // 图标是纯数据（manifest 的 summary[].icon）。壳只留一个 data-ico 空位，
+      // 不查 ICONS 表——查表等于让壳先于 app-settings.js 知道品牌色，那正是
+      // 「壳只保证壳存在」要避免的重复。图形由 window.RSI_FILL_ICONS 填。
+      const gi = r.icon ? `<span class="ov-i" data-ico="${esc(r.icon)}" aria-hidden="true"></span>` : "";
+      return `<button class="ov-row" data-tab="${esc(s.tab)}" data-anchor="${esc(r.anchor || "")}">` +
+        `<span class="ov-k">${gi}${esc(r.label)}</span>` +
+        `<span class="ov-v" id="${esc(r.id)}">—</span></button>`;
+    }));
     return `<div class="ov-col"><div class="ov-h">${esc(titleOf(k))}</div>${rows.join("")}</div>`;
   }).join("");
+  // 空位已铺好，交给持有 ICONS 表的一方补图形（钩子不存在就只显示文字）。
+  if (typeof window.RSI_FILL_ICONS === "function") window.RSI_FILL_ICONS(box);
   return true;
 }
 

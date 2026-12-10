@@ -1565,12 +1565,15 @@ async fn length_with_empty_content_resumes_once_then_answers() {
 
 #[tokio::test]
 async fn length_with_empty_content_converges_after_one_resume() {
-    // 续写闸的边界：二次仍截断就收敛，绝不无限续写烧钱。报错文案必须
-    // 指向真实成因（推理 token 吃光输出预算）+ 可行动旋钮，而不是断言一个
-    // 代码里根本不存在的 max_tokens 字段。
+    // 续写闸的边界：二次仍截断**不再直接判死**，而是换一个全新上下文继续
+    // （旧行为 return K502，本轮已做的工具调用全部作废——最贵的一种失败）。
+    // 但换上下文不是无限权利：交接次数用尽才收敛报错。本用例把上限钉成 1，
+    // 于是调用序列恰好是「原始 -> 续写 -> 交接 -> 续写」，第 5 次前停下。
     let _env_guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let saved = std::env::var("LLM_CONTEXT_TOKENS").ok();
+    let saved_h = std::env::var("CTX_HANDOFF_LIMIT").ok();
     std::env::set_var("LLM_CONTEXT_TOKENS", "430");
+    std::env::set_var("CTX_HANDOFF_LIMIT", "1");
     let mem_state = Arc::new(Mutex::new(vec![]));
     let events = Arc::new(Mutex::new(Vec::<Value>::new()));
     let captured: Arc<Mutex<Vec<Vec<Value>>>> = Arc::new(Mutex::new(vec![]));
@@ -1589,19 +1592,33 @@ async fn length_with_empty_content_converges_after_one_resume() {
         Some(v) => std::env::set_var("LLM_CONTEXT_TOKENS", v),
         None => std::env::remove_var("LLM_CONTEXT_TOKENS"),
     }
+    match saved_h {
+        Some(v) => std::env::set_var("CTX_HANDOFF_LIMIT", v),
+        None => std::env::remove_var("CTX_HANDOFF_LIMIT"),
+    }
     assert_eq!(r["ok"], json!(false), "{r}");
     assert_eq!(r["error"]["code"], json!("K502"), "{r}");
     assert_eq!(r["error"]["reason"], json!("length"), "{r}");
     let msg = r["error"]["message"].as_str().unwrap_or_default();
     assert!(msg.contains("LLM_MAX_TOKENS"), "报错须给出可行动开关: {msg}");
     assert!(!msg.contains("被 max_tokens 截断"), "不得再断言一个从未下发的字段: {msg}");
-    assert_eq!(captured.lock().unwrap().len(), 2, "续写只允许一次");
+    assert_eq!(
+        captured.lock().unwrap().len(),
+        4,
+        "应为 4 次调用：原始 -> 续写 -> 交接 -> 续写（交接上限 1，用尽即收敛）"
+    );
 
     let evs = events.lock().unwrap().clone();
     assert!(
         evs.iter().any(|e| e["where"] == "length_resume"),
         "续写动作必须留痕（用户要能看见为什么多花了一次调用）: {evs:#?}"
     );
+    // 换上下文是最重的一次策略动作（历史全丢），必须能被 trace 统计到，
+    // 否则用户只看到「怎么突然不记得前面了」却查无此事。
+    let ho = evs.iter().find(|e| e["where"] == "ctx_handoff");
+    assert!(ho.is_some(), "交接动作必须留痕: {evs:#?}");
+    assert_eq!(ho.unwrap()["cause"], json!("length"), "成因须区分 length/context");
+    assert_eq!(ho.unwrap()["n"], json!(1), "第几次交接");
 }
 
 #[tokio::test]

@@ -123,6 +123,14 @@ pub(crate) struct AgentLoopConfig {
     /// 缺省禁用是刻意的：短脚本用例会合法地重复同一调用（如 max_rounds 每轮同一个
     /// calculator），阈值过低会把它们误判成无进展。要启用请显式给 >=4。
     pub no_progress_repeat_limit: usize,
+    /// 上下文自动交接（handoff）次数上限（CTX_HANDOFF_LIMIT，缺省 3，0=禁用）。
+    ///
+    /// 触发条件：① 工作集估算超出工作集预算；② 输出预算被推理 token 吃光、
+    /// 且已经续写过一次仍为空。命中即把「还在干什么」压成确定性摘要、清空工作集、
+    /// **继续跑**——而不是像旧实现那样 return K502 让整轮工作作废。
+    /// 有上限是刻意的：交接是救命手段，不是常态；连续交接说明任务本身已不适合
+    /// 单个上下文，此时停下来把原因告诉用户才是对的。
+    pub ctx_handoff_limit: usize,
 }
 
 fn env_trim(key: &str) -> Option<String> {
@@ -189,6 +197,7 @@ impl AgentLoopConfig {
             system_prompt_override: env_trim("AGENT_SYSTEM_PROMPT"),
             prompt_template: env_trim("PROMPT"),
             no_progress_repeat_limit: env_num("NO_PROGRESS_REPEAT_LIMIT", 0usize, "无进展同参重复阈值"),
+            ctx_handoff_limit: env_num("CTX_HANDOFF_LIMIT", 3usize, "上下文自动交接次数上限"),
         }
     }
 

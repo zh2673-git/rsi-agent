@@ -29,11 +29,11 @@ window.RSI_SETTINGS_GROUPS = [
 window.RSI_SETTINGS = [
   {
     tab: "llm", title: "LLM", group: "model",
-    summary: [{ id: "ov-llm", label: "模型", anchor: "llm-model" }],
+    summary: [{ id: "ov-llm", label: "模型", anchor: "llm-model", icon: "modelscope" }],
     aliases: ["模型", "大模型", "服务商", "接口", "密钥", "生图", "生视频", "路由组", "自动路由"],
     fields: [
       { anchor: "llm-provider", label: "provider 服务商", aliases: ["服务商", "提供商", "接口类型"], kind: "" },
-      { anchor: "llm-site", label: "站点预设", aliases: ["站点", "预设", "一键切换"], kind: "" },
+      { anchor: "llm-vgrid", label: "供应商", aliases: ["供应商", "站点", "预设", "一键切换", "logo", "品牌"], kind: "" },
       { anchor: "llm-model", label: "模型（当前生效）", aliases: ["模型", "当前模型", "切换模型"], kind: "" },
       { anchor: "llm-model-custom", label: "自定义模型名", aliases: ["自定义", "模型名", "手填"], kind: "" },
       { anchor: "mpick-q", label: "模型搜索", aliases: ["搜索模型", "找模型", "过滤模型"], kind: "" },
@@ -59,7 +59,7 @@ window.RSI_SETTINGS = [
   },
   {
     tab: "tools", title: "工具", group: "ability",
-    summary: [{ id: "ov-tools", label: "工具白名单", anchor: "tools-list" }],
+    summary: [{ id: "ov-tools", label: "工具白名单", anchor: "tools-list", icon: "dots" }],
     aliases: ["工具", "白名单", "启用工具", "外接", "登录"],
     fields: [
       { anchor: "tools-list", label: "工具白名单", aliases: ["白名单", "勾选", "启用", "工具列表"], kind: "block" },
@@ -68,7 +68,7 @@ window.RSI_SETTINGS = [
   },
   {
     tab: "skills", title: "技能", group: "ability",
-    summary: [{ id: "ov-skills", label: "技能", anchor: "skills-list" }, { id: "ov-pool", label: "技能工具 / MCP", anchor: "tools-list" }],
+    summary: [{ id: "ov-skills", label: "技能", anchor: "skills-list", icon: "dots" }, { id: "ov-pool", label: "技能工具 / MCP", anchor: "tools-list", icon: "route" }],
     aliases: ["技能", "技能库", "总仓库", "安装技能", "自建技能"],
     fields: [
       { anchor: "skills-catalog-q", label: "仓库清单过滤", aliases: ["总仓库", "仓库", "过滤", "清单", "安装"], kind: "" },
@@ -78,7 +78,7 @@ window.RSI_SETTINGS = [
   },
   {
     tab: "agent", title: "Agent", group: "run",
-    summary: [{ id: "ov-agent", label: "运行参数", anchor: "agent-max-rounds" }],
+    summary: [{ id: "ov-agent", label: "运行参数", anchor: "agent-max-rounds", icon: "dots" }],
     aliases: ["运行参数", "轮次", "预算", "上下文", "压缩", "重试", "提示词", "熔断"],
     fields: [
       { anchor: "agent-max-rounds", label: "max_rounds 最大轮次", aliases: ["轮次", "最大轮次", "回合"], kind: "" },
@@ -98,7 +98,7 @@ window.RSI_SETTINGS = [
   },
   {
     tab: "memory", title: "记忆", group: "memory",
-    summary: [{ id: "ov-mem", label: "画像", anchor: "mem-body" }, { id: "ov-dom", label: "当前域", anchor: "mem-body" }],
+    summary: [{ id: "ov-mem", label: "画像", anchor: "mem-body", icon: "dots" }, { id: "ov-dom", label: "当前域", anchor: "mem-body", icon: "route" }],
     aliases: ["记忆", "画像", "观察", "域", "记住", "关于我"],
     fields: [
       { anchor: "mem-stat", label: "记忆统计", aliases: ["统计", "多少条", "数量"], kind: "block" },
@@ -107,7 +107,7 @@ window.RSI_SETTINGS = [
   },
   {
     tab: "im", title: "通道", group: "io",
-    summary: [{ id: "ov-im", label: "通道", anchor: "im-enabled" }],
+    summary: [{ id: "ov-im", label: "通道", anchor: "im-enabled", icon: "dots" }],
     aliases: ["通道", "远程控制", "钉钉", "机器人", "手机", "回调"],
     fields: [
       { anchor: "im-enabled", label: "启用 IM 通道", aliases: ["启用", "开关", "通道开关"], kind: "" },
@@ -127,7 +127,7 @@ window.RSI_SETTINGS = [
   },
   {
     tab: "publish", title: "分发", group: "io",
-    summary: [{ id: "ov-pub", label: "分发", anchor: "pub-list" }],
+    summary: [{ id: "ov-pub", label: "分发", anchor: "pub-list", icon: "dots" }],
     aliases: ["分发", "发布", "小红书", "抖音", "视频号", "公众号", "账号"],
     fields: [
       { anchor: "pub-account", label: "默认账号别名", aliases: ["账号", "别名", "发布账号"], kind: "" },

@@ -173,6 +173,7 @@ function mediaApplySite(kind, id, opts) {
   const modelEl = mediaEl(kind, "model");
   const p = mediaPreset(id, kind);
   if (!p) {
+    mediaRenderSiteIcon(kind, null);
     if (link) link.hidden = true;
     if (note) note.textContent = "";
     if (keyField) keyField.hidden = false;
@@ -201,6 +202,9 @@ function mediaApplySite(kind, id, opts) {
   if (link) {
     if (p.key_url) { link.href = p.key_url; link.hidden = false; } else { link.hidden = true; }
   }
+  // 站点行右侧的品牌图标：<option> 里塞不了 SVG（浏览器只渲染文本），
+  // 所以图标单独占一格，由这里随选中站点同步。图标与供应商宫格同源。
+  mediaRenderSiteIcon(kind, p);
   // api_key 行：登录式来源（requires_key:false）没它，隐藏掉
   if (keyField) keyField.hidden = p.requires_key === false;
   // model 输入框：CLI 来源的模型名由账号决定（面板无从枚举），留空 = 自动选
@@ -229,6 +233,16 @@ function mediaApplySite(kind, id, opts) {
       keyEl.placeholder = "已记忆该站点 key（尾号 " + mem.slice(-4) + "，可覆盖）";
     }
   }
+}
+
+// 站点行右侧的图标预览位。查不到图形就清空——空位不留灰框。
+function mediaRenderSiteIcon(kind, p) {
+  const el = mediaEl(kind, "site-ico");
+  if (!el) return;
+  const key = p && typeof window.RSI_ICON_KEY === "function" ? window.RSI_ICON_KEY(p.id) : "";
+  const svg = key && typeof window.RSI_ICON_SVG === "function" ? window.RSI_ICON_SVG(key, "vico msite-i") : "";
+  el.innerHTML = svg;
+  el.title = p && p.name ? p.name : "";
 }
 
 async function initMediaSiteSelectors() {

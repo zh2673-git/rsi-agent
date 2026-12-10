@@ -198,6 +198,118 @@ const LENGTH_EXHAUSTED_MSG: &str = "输出预算耗尽且无正文（finish_reas
 ① 缩小本轮任务；② 清空会话历史重开；③ 设环境变量 LLM_MAX_TOKENS（如 8192）给输出一个明确上限，\
 未设时输出上限由网关按「窗口 − prompt」自定；④ 设 LLM_CONTEXT_TOKENS 让本地在发送前就收紧上下文。";
 
+/// 上下文交接（handoff）：把「还在干什么」压成一条可执行摘要，然后清空工作集。
+///
+/// 为什么不让模型自己写摘要：写摘要本身要消耗输出预算，而触发交接的正是
+/// **输出预算已经没了**（finish_reason=length，推理 token 吃光上限）。所以交接内容
+/// 必须是**确定性拼装**——原始请求、已调用的工具序列、上一轮正文尾部，三者都在
+/// 宿主手里，不依赖模型配合。这也是「换上下文」与「开新会话」的区别：
+/// 用户不用重新说一遍，工作也不会重做。
+fn build_handoff_text(
+    user_text: &str,
+    steps: &[StepRecord],
+    last_answer: &str,
+    cause: &str,
+    n: usize,
+) -> String {
+    // 截断是硬要求：摘要本身也会占用新上下文的预算，超过约 2K 字符就失去意义。
+    let head = crate::tools_exec::truncate_chars(user_text, 1200);
+    let tail = crate::tools_exec::truncate_chars(last_answer, 600);
+    let recent: Vec<String> = steps
+        .iter()
+        .rev()
+        .take(10)
+        .rev()
+        .map(|s| format!("r{} {}", s.round, s.tool))
+        .collect();
+    let mut out = String::new();
+    out.push_str(&format!(
+        "[系统] 上下文已满（{cause}），已自动切换到全新上下文继续同一个任务（第 {n} 次交接）。\n\
+         纪律：**不要重来、不要向用户提问、不要复述已完成的事**，直接接着做没做完的部分；\n\
+         需要细节就用工具重新读取，不要凭记忆断言。\n\n"
+    ));
+    out.push_str(&format!("【原始请求】\n{head}\n\n"));
+    if !recent.is_empty() {
+        out.push_str(&format!("【已执行动作（最近）】{}\n\n", recent.join(" → ")));
+    }
+    if !tail.trim().is_empty() {
+        out.push_str(&format!("【上一轮正文尾部】\n{tail}\n\n"));
+    }
+    out.push_str("【下一步】继续未完成的工作；已完成的部分不要重做。");
+    out
+}
+
+/// 清空工作集但保留唯一 system（动态 system 权威，历史 system 一律丢弃），
+/// 再把交接摘要作为唯一的 user 消息放进新上下文。
+fn reset_context_for_handoff(messages: &mut Vec<MemoryMsg>, handoff: String) {
+    let sys = messages.iter().rev().find(|m| m.role == "system").cloned();
+    let mut out: Vec<MemoryMsg> = Vec::with_capacity(2);
+    if let Some(s) = sys {
+        out.push(s);
+    }
+    out.push(MemoryMsg {
+        role: "user".into(),
+        content: Some(handoff),
+        tool_calls: None,
+        tool_call_id: None,
+        attachments: None,
+    });
+    *messages = out;
+}
+
+#[cfg(test)]
+mod handoff_tests {
+    use super::*;
+
+    fn step(round: u32, tool: &str) -> StepRecord {
+        StepRecord { round, tool: tool.into(), ms: 1 }
+    }
+
+    /// 交接摘要必须带三样东西：原始请求、已执行动作、下一步指令——
+    /// 少任何一样，新上下文都会「不知道在干什么」而重做或反问。
+    #[test]
+    fn handoff_text_carries_request_steps_and_next_step() {
+        let t = build_handoff_text(
+            "把六项 UI 改完并发版",
+            &[step(1, "read_file"), step(2, "edit_file")],
+            "已改完 3 项",
+            "输出预算耗尽",
+            1,
+        );
+        assert!(t.contains("把六项 UI 改完并发版"));
+        assert!(t.contains("r1 read_file"));
+        assert!(t.contains("r2 edit_file"));
+        assert!(t.contains("已改完 3 项"));
+        assert!(t.contains("【下一步】"));
+        assert!(t.contains("第 1 次交接"));
+    }
+
+    /// 摘要不能把新上下文再撑爆：原文 10K 字符进来，出去必须远小于它。
+    #[test]
+    fn handoff_text_is_bounded() {
+        let huge = "x".repeat(10_000);
+        let t = build_handoff_text(&huge, &[], &huge, "工作集超预算", 2);
+        assert!(t.chars().count() < 3_000, "handoff text too big: {}", t.chars().count());
+    }
+
+    /// 交接后工作集必须是「1 条 system + 1 条 user」，历史一律丢弃——
+    /// 否则换上下文等于没换（旧的巨型工具结果还在里面）。
+    #[test]
+    fn reset_keeps_single_system_and_drops_history() {
+        let mut msgs = vec![
+            MemoryMsg { role: "system".into(), content: Some("SYS".into()), tool_calls: None, tool_call_id: None, attachments: None },
+            MemoryMsg { role: "user".into(), content: Some("旧问题".into()), tool_calls: None, tool_call_id: None, attachments: None },
+            MemoryMsg { role: "tool".into(), content: Some("y".repeat(50_000)), tool_calls: None, tool_call_id: None, attachments: None },
+        ];
+        reset_context_for_handoff(&mut msgs, "HANDOFF".into());
+        assert_eq!(msgs.len(), 2);
+        assert_eq!(msgs[0].role, "system");
+        assert_eq!(msgs[0].content.as_deref(), Some("SYS"));
+        assert_eq!(msgs[1].role, "user");
+        assert_eq!(msgs[1].content.as_deref(), Some("HANDOFF"));
+    }
+}
+
 /// 为续写腾出输出余量：把工作集压到 `budget` 以内，返回实际让出的 token 估算。
 ///
 /// 语义纪律（与 `trim_workset_by_tokens` 一致）：只动**本轮发给模型的工作集**，
@@ -823,6 +935,12 @@ whole context), so a batch of 4 independent calls is ~4x cheaper than 4 sequenti
         // 截断（length）续写闸：与 empty_nudged 分开计数——空答案（瞬断）和截断（预算被思考吃光）
         // 是两种病，允许各自自愈一次。合计最多 2 次额外 LLM 调用。
         let mut length_resumed = false;
+        // 上下文自动交接计数：换上下文不是无限权利，超过 cfg.ctx_handoff_limit
+        // 说明任务本身已超出单上下文能力，必须停下把原因说清楚（而不是静默空转）。
+        let mut handoffs: usize = 0;
+        // 上一轮非空正文尾部：交接摘要里要带上「说到哪儿了」，否则新上下文
+        // 只能看到工具名、看不到结论，容易把已定的方案重新讨论一遍。
+        let mut last_answer: String = String::new();
         // P4c 无进展熔断：记上一次工具调用的 (工具名, 参数 JSON) 与连续重复次数。
         // 只统计「同一工具 + 同参数」**连续**重复——工具或参数任一变化即清零，
         // 因此「换着参数重试」不会被误判。阈值 cfg.no_progress_repeat_limit（缺省 0=禁用）。
@@ -877,6 +995,28 @@ whole context), so a batch of 4 independent calls is ~4x cheaper than 4 sequenti
             // P7/R5：发送前逐级收紧（token 闸启用且工作集超发送预算时）——窗口减半 →
             // tool_result 限额减半 → 仍超限即 CONTEXT_OVERFLOW，请求不发出。
             // 裁剪只影响本轮工作集，memory 全量历史不受影响。
+            // 换上下文预判：工作集估算已超工作集预算时，先交接再发送。
+            // 为什么不只靠下面的 tighten：tighten 一旦收紧失败就整轮 return 错误，
+            // 用户看到的是「上下文超限」而不是「我继续做」——实测这是最贵的一种失败
+            // （已做的工具调用全部作废）。交接后工作集只剩 system + 一条短摘要，
+            // 估算立刻回落，所以这里不会连击。
+            let gate = cfg.workset_budget();
+            if gate > 0
+                && handoffs < cfg.ctx_handoff_limit
+                && context::estimate_messages(&messages) > gate
+            {
+                handoffs += 1;
+                length_resumed = false; // 新上下文重新拥有一次续写机会
+                let text = build_handoff_text(
+                    &req.user_text, &steps, &last_answer, "工作集估算超出发送预算", handoffs,
+                );
+                self.trace(env, &req.session_id, json!({
+                    "type": "policy", "where": "ctx_handoff", "cause": "context",
+                    "n": handoffs, "message": "工作集超预算，已切换到全新上下文继续"
+                })).await;
+                reset_context_for_handoff(&mut messages, text);
+                continue;
+            }
             messages = match context::tighten_for_context(messages, &cfg) {
                 Ok(m) => m,
                 Err(v) => {
@@ -918,6 +1058,9 @@ whole context), so a batch of 4 independent calls is ~4x cheaper than 4 sequenti
                 return json!({"ok": false, "error": err_val});
             }
             let answer_text = resp.content.clone().unwrap_or_default();
+            if !answer_text.trim().is_empty() {
+                last_answer = crate::tools_exec::truncate_chars(&answer_text, 600);
+            }
             if has_acceptance_marker(&answer_text) {
                 acceptance_seen = true;
             }
@@ -1016,6 +1159,23 @@ whole context), so a batch of 4 independent calls is ~4x cheaper than 4 sequenti
                             };
                             self.observe(env, &req.session_id, &[nudge.clone()]).await;
                             messages.push(nudge);
+                            continue;
+                        }
+                        // 二次仍耗尽：不再判死，改为**换上下文继续**。
+                        // 旧实现在这里 return K502，用户看到一条空回复，而本轮已做的
+                        // 工作（读过的文件、改过的代码）全部作废——这是最贵的一种失败。
+                        if handoffs < cfg.ctx_handoff_limit {
+                            handoffs += 1;
+                            length_resumed = false; // 新上下文重新拥有一次续写机会
+                            let text = build_handoff_text(
+                                &req.user_text, &steps, &last_answer,
+                                "输出预算在思考阶段耗尽", handoffs,
+                            );
+                            self.trace(env, &req.session_id, json!({
+                                "type": "policy", "where": "ctx_handoff", "cause": "length",
+                                "n": handoffs, "message": "输出预算耗尽，已切换到全新上下文继续"
+                            })).await;
+                            reset_context_for_handoff(&mut messages, text);
                             continue;
                         }
                         let msg = LENGTH_EXHAUSTED_MSG;
