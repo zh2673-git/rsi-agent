@@ -4,6 +4,6 @@
  "file": "runtime/crates/agent-loop/src/chat.rs",
  "anchor_file": "blocks/g17-anchor.txt",
  "patch_file": "blocks/g17-patch.txt",
- "applied_marker": "memory_ctx,\n        );",
+ "applied_marker": "super::memory_ctx::memory_context(),",
  "order": -10
 }

@@ -395,9 +395,30 @@ async fn handle_conn(mut stream: TcpStream, kernel: Arc<Kernel>) -> anyhow::Resu
         // W17 多窗口多实例：spawn 自身起新实例 / 清单探活 / 停止（任意窗口可再开窗口）
         ("POST", "/api/instances") => api::create_instance(&mut stream, &body).await,
         ("GET", "/api/instances") => api::list_instances(&mut stream).await,
+        // Q7 会话树：跨实例会话聚合（本机 + 注册实例，各带 workspace/online）与单实例会话清单。
+        // 精确的 `/api/instances` 行必须在本条之前（Rust match 首个命中）；实例名含中文 → 先 percent_decode。
+        ("GET", "/api/sessions") => api::sessions_overview(&mut stream).await,
+        ("GET", r) if r.starts_with("/api/instances/") && r.ends_with("/sessions") => {
+            let seg = r
+                .trim_start_matches("/api/instances/")
+                .trim_end_matches("/sessions")
+                .trim_end_matches('/');
+            let name = percent_decode(seg);
+            api::instance_sessions(&mut stream, &name).await
+        }
         ("POST", "/api/pick-folder") => api::pick_folder(&mut stream).await,
         ("DELETE", r) if r.starts_with("/api/instances/") => {
             api::delete_instance(&mut stream, r.trim_start_matches("/api/instances/")).await
+        }
+        // P3 群定义（名册 CRUD）：`GET /api/groups` 必须写在 `GET /api/groups/<gid>` 之前
+        // （Rust match 首个命中，反过来会把列表请求当成 id 为空的单群请求）。
+        ("POST", "/api/groups") => api::groups_create(&mut stream, &body).await,
+        ("GET", "/api/groups") => api::groups_list(&mut stream).await,
+        ("GET", r) if r.starts_with("/api/groups/") => {
+            api::groups_show(&mut stream, r.trim_start_matches("/api/groups/")).await
+        }
+        ("DELETE", r) if r.starts_with("/api/groups/") => {
+            api::groups_delete(&mut stream, r.trim_start_matches("/api/groups/")).await
         }
         ("GET", "/api/tree") => files::list_workspace_tree(&mut stream, query).await,
         ("GET", "/api/fc-snapshot") => files::serve_undo_snapshot(&mut stream, query).await,
@@ -576,9 +597,86 @@ async fn handle_conn(mut stream: TcpStream, kernel: Arc<Kernel>) -> anyhow::Resu
                 )
                 .await;
             };
+            // ── P2 `@` 派活消歧（插在 chat_payload 构造之前）──
+            // 命中已注册 agent → 改派 `agents.call`（跨实例，与模型侧 call_agent 共用同一份
+            // fail-closed 判据）；否则原路进本机 chat。**绝不吞消息**：派活失败回落本机并说明
+            // 原因，一条打错的 `@` 不该让用户的话消失。
+            // 带附件时不派活：`agents.call` 没有附件通道，静默丢掉用户的文件比不派活更糟。
+            let has_atts = req
+                .get("attachments")
+                .and_then(Value::as_array)
+                .map(|a| !a.is_empty())
+                .unwrap_or(false);
+            let mut chat_message = message.to_string();
+            if !has_atts {
+                match crate::agents::resolve_at(message) {
+                    crate::agents::AtDispatch::Agent { name, body } => {
+                        // 正文为空（用户只打了 `@名字`）时整条原话发过去：空 message 在
+                        // agents.call 侧是 K400，而用户的本意只是「叫它一下」。
+                        let body = if body.trim().is_empty() { message.to_string() } else { body };
+                        // session_id = 「本会话#to-目标」：同一对（会话, agent）的连续对话落在
+                        // 同一个远端会话里（对面记得上一句），不同 UI 会话之间不串台。
+                        let payload = json!({
+                            "op": "call",
+                            "name": name,
+                            "message": body,
+                            "session_id": format!("{session}#to-{name}"),
+                        });
+                        let resp = kernel
+                            .dispatch(Envelope::new(PluginId::new("agents"), payload))
+                            .await
+                            .unwrap_or_else(|e| {
+                                json!({"ok": false, "error": {"code": "K500", "message": e.to_string()}})
+                            });
+                        if resp.get("ok") == Some(&json!(true)) {
+                            let answer = resp.get("answer").cloned().unwrap_or(Value::Null);
+                            // 答复发生在**另一个实例**里，不会进本窗口的 SSE——必须由 host 往
+                            // 本会话 trace 补两条事件，否则用户只看到自己那句话、对面答得再好
+                            // 也看不见（前端只认 trace，不读本响应体）。
+                            let events = json!([
+                                {"type": "user", "text": message, "dispatch_to": name},
+                                {"type": "agent_call", "agent": name, "answer": answer,
+                                 "session_id": resp.get("session_id").cloned().unwrap_or(Value::Null),
+                                 "elapsed_ms": resp.get("elapsed_ms").cloned().unwrap_or(Value::Null)},
+                            ]);
+                            if let Err(e) = kernel
+                                .dispatch(Envelope::new(
+                                    PluginId::new("memory"),
+                                    json!({"op": "trace.append", "session_id": session, "events": events}),
+                                ))
+                                .await
+                            {
+                                tracing::warn!(agent = %name, "派活成功但 trace 写入失败（答复只在响应体里）: {e}");
+                            }
+                            return json_resp(
+                                &mut stream,
+                                200,
+                                json!({"ok": true, "dispatched": true, "agent": name, "answer": answer}),
+                            )
+                            .await;
+                        }
+                        // 回落：原因写进正文（前端从 trace 的 user 事件取正文，本响应体不参与
+                        // 渲染），用户与本机模型都看得见「这条为什么变成了本机对话」。
+                        let why = resp
+                            .get("error")
+                            .and_then(|e| e.get("message"))
+                            .and_then(Value::as_str)
+                            .unwrap_or("派活失败");
+                        chat_message = format!("{message}\n\n（@{} 派活失败：{}；本条已按本机对话处理）", name, why);
+                    }
+                    crate::agents::AtDispatch::Unknown { name } => {
+                        // 名字打错 / 实例没建：不派活，但必须说明——否则用户以为派成功了。
+                        chat_message = format!(
+                            "{message}\n\n（未找到名为 {} 的 agent；本条按本机对话处理。可先新建该实例，或检查名字拼写）",
+                            name
+                        );
+                    }
+                    crate::agents::AtDispatch::None => {}
+                }
+            }
             // R3 附件（可选）：[{name, mime, data_b64}]——校验形状与体量上限后透传
             // agent-loop（构造多模态 user 消息）。非法/超限 = 确定性 K400，不静默丢弃。
-            let mut chat_payload = json!({"op": "chat", "session_id": session, "user_text": message});
+            let mut chat_payload = json!({"op": "chat", "session_id": session, "user_text": chat_message});
             // Q6：续跑（被插队打断后自动回头）不重复落库/重放 user 消息——被打断那轮
             // 已在 chat_run 开头 append 过 user 消息并发出 trace user 事件，重发会造成
             // memory 多一条 user、前端多一个气泡。resume=true 让 chat_run 跳过这两步，

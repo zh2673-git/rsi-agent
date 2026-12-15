@@ -23,6 +23,9 @@ document.querySelectorAll("#drawer .tabs button").forEach((b) => b.onclick = () 
   }
   // 分发面板按需拉取就绪状态：每次都重新探（用户可能刚在终端装好 sau / 登录完）
   if (b.dataset.tab === "publish") loadPublish();
+  // 群面板同理：名册是文件、成员在线态是探活结果，进面板就该是当前的
+  // （页签隐藏时不去拉：没人看着的请求只会白占一个连接）
+  if (b.dataset.tab === "groups") loadGroups();
 });
 
 function flash(id, ok, msg) {
@@ -37,7 +40,15 @@ async function api(method, url, body) {
     body: body ? JSON.stringify(body) : undefined,
   });
   const v = await r.json().catch(() => ({}));
-  if (!r.ok || v.ok === false) throw new Error(v.error?.message ?? r.status);
+  if (!r.ok || v.ok === false) {
+    // 整个 error 对象要挂在异常上：有些失败的「原因」不在 message 里，而在
+    // error.details——建群被拒时 details.offline 才是「哪几个成员离线、为什么」，
+    // 只抛 message 等于把用户唯一能照着修的那半截丢掉。
+    const e = new Error(v.error?.message ?? r.status);
+    e.payload = v.error ?? null;
+    e.status = r.status;
+    throw e;
+  }
   return v;
 }
 
@@ -2139,6 +2150,16 @@ function renderOverview() {
     const mcOn = tools.filter((t) => t.pool === "mcp" && t.enabled).length;
     ovSet("ov-pool", `技能 ${st} · MCP ${mcOn}/${mc}`);
   }
+  // 群名册：取 loadGroups 留下的缓存，**这里不发请求**——总览是只读目录，
+  // 不该为它多打一次 /api/groups（何况每条 groups 响应背后是一轮成员探活）。
+  // 没进过群面板时显示「未加载」，不显示「0 个」：后者读起来像「查过了，确实没有」。
+  if (groupsLoaded) {
+    const gs = groupsCache;
+    const orch = gs.map((g) => g.orchestrator).filter(Boolean).length;
+    ovSet("ov-groups", gs.length ? `${gs.length} 个 · ${orch} 个编排者` : "还没有群");
+  } else {
+    ovSet("ov-groups", "未加载");
+  }
   if (skillsCache.length || c) {
     const preset = skillsCache.filter((s) => s.origin === "preset").length;
     ovSet("ov-skills", skillsCache.length
@@ -2168,6 +2189,180 @@ function ovGoto(tab) {
 // 点行跳转已搬到 app-settings-shell.js：总览行现在带 data-tab + data-anchor，
 // 要落到具体字段（而不是只切页签），那条路径与搜索结果、深链共用 shellOpen 一处实现。
 // 这里保留 ovGoto 作为无 shell 时的兜底入口。
+
+// ── 群面板（P5）──────────────────────────────────────────────────────────────
+// 后端契约（host/src/web/api/groups.rs）：
+//   GET    /api/groups             → { groups: [{id,name,members,orchestrator,session_id,created_at}] }
+//   GET    /api/groups/<gid>       → { group: {…, members_online: [{name,online,reason}] } }
+//   POST   /api/groups             → { group } ；失败 400 + error.field + details.offline[]
+//   DELETE /api/groups/<gid>       → { deleted }
+//
+// 三条不在前端做的事（都是刻意的，不是还没做）：
+//  ① 不自己拼 id：`groups::slug` 只留 [a-z0-9-]，中文名折不出 id。前端只**提前拦**并提示
+//     「请显式填 id」，真正的判定仍在 Host（前端判据与 Host 判据不一致时以 Host 为准）。
+//  ② 不在前端做「选任务 → 派给谁」：群是名册，派活是编排者 agent 在会话里 @ 谁。
+//  ③ 不缓存成员的在线结论：探活是**当时**的事实（对方随时会被 taskkill），
+//     所以进面板、点刷新、建群前都重新探；列表里的徽章只代表上一次探活的结果，
+//     文案写「上次探活」而不是「在线」，免得用户把它当实时状态。
+let groupsCache = [];
+let groupsLoaded = false; // 没加载过时概览显示「—」，而不是「0 个」——后者像「查过了，确实没有」
+
+async function loadGroups() {
+  const box = $("groups-list");
+  if (!box) return;
+  box.innerHTML = `<p class="hint" style="margin:0">读取群名册…</p>`;
+  try {
+    const v = await api("GET", "/api/groups");
+    groupsCache = v.groups || [];
+    groupsLoaded = true;
+    renderGroups(groupsCache);
+    renderOverview(); // 概览的「群名册」取这份缓存，不发新请求
+  } catch (e) {
+    box.innerHTML = `<p class="flash err">读取群名册失败：${esc(e.message)}</p>`;
+  }
+}
+
+function renderGroups(list) {
+  const box = $("groups-list");
+  if (!box) return;
+  const cnt = $("grp-cnt");
+  if (cnt) cnt.textContent = list.length ? `${list.length} 个` : "";
+  box.innerHTML = "";
+  if (!list.length) {
+    box.innerHTML = '<p class="hint" style="margin:0">还没有群。用上面的「新建群」建一个：' +
+      "名册里的实例必须都在线，否则群建出来也派不到活。</p>";
+    return;
+  }
+  const chipsOf = new Map(); // gid → 成员徽章容器（探活回来后原地重画，不重铺整行）
+  for (const g of list) {
+    const row = document.createElement("div");
+    row.style.cssText = "display:flex; align-items:flex-start; gap:10px; padding:8px 10px; " +
+      "border:1px solid var(--border-soft,#e5e5e5); border-radius:10px; margin-bottom:8px";
+    const head = document.createElement("div");
+    head.style.cssText = "flex:1; min-width:0";
+    const created = g.created_at ? new Date(g.created_at * 1000).toLocaleString() : "";
+    head.innerHTML =
+      `<div style="font-weight:600">${esc(g.name)}` +
+      (g.name !== g.id ? ` <span class="hint" style="font-weight:400">${esc(g.id)}</span>` : "") + `</div>` +
+      `<div class="hint" style="margin:2px 0 0">编排 <b>${esc(g.orchestrator)}</b> · 会话 ` +
+      `<code>${esc(g.session_id || "grp-" + g.id)}</code>` +
+      (created ? ` · 建于 ${esc(created)}` : "") + `</div>`;
+    const chips = document.createElement("div");
+    chips.style.cssText = "display:flex; flex-wrap:wrap; gap:6px; margin-top:6px";
+    chips.innerHTML = (g.members || []).map((n) =>
+      `<span data-mem="${escAttr(n)}" style="display:inline-flex; align-items:center; gap:4px; ` +
+      `font-size:12px; padding:2px 8px; border-radius:999px; border:1px solid var(--border-soft,#e5e5e5); ` +
+      `color:var(--faint)">${ICO.dot} ${esc(n)}${n === g.orchestrator ? " · 编排" : ""}</span>`).join("");
+    chipsOf.set(g.id, chips);
+    head.appendChild(chips);
+    row.appendChild(head);
+
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "btn ghost";
+    del.style.whiteSpace = "nowrap";
+    del.title = "只删名册，不删会话历史";
+    del.innerHTML = ICO.trash + " 删除";
+    del.onclick = () => deleteGroup(g);
+    row.appendChild(del);
+
+    box.appendChild(row);
+  }
+  // 逐个群探活（不并发）：离线实例每次 connect 要退 ~1.5s，八个群一起探就是八条
+  // 同时挂住的连接，而后端每条请求内部本来就已经并行探过成员了。
+  (async () => {
+    for (const g of list) {
+      const tab = $("tab-groups");
+      if (tab && tab.hidden) return; // 用户已切走：别在后台替他探活
+      const rows = await probeGroup(g.id);
+      if (rows) paintGroupMembers(chipsOf.get(g.id), rows);
+    }
+  })();
+}
+
+async function probeGroup(gid) {
+  try {
+    const v = await api("GET", "/api/groups/" + encodeURIComponent(gid));
+    return v.group?.members_online ?? null;
+  } catch (e) {
+    return null; // 单个群探活失败不该毁掉整张列表（可能刚被别处删掉）
+  }
+}
+
+function paintGroupMembers(chips, rows) {
+  if (!chips || !rows) return;
+  chips.innerHTML = rows.map((m) => {
+    const on = m.online !== false;
+    const color = on ? "var(--ok)" : "var(--warn)";
+    const title = on ? "上次探活：在线" : "上次探活离线：" + (m.reason || "原因未给");
+    return `<span data-mem="${escAttr(m.name)}" title="${escAttr(title)}" style="display:inline-flex; ` +
+      `align-items:center; gap:4px; font-size:12px; padding:2px 8px; border-radius:999px; ` +
+      `border:1px solid var(--border-soft,#e5e5e5); color:${color}">` +
+      `${on ? ICO.dotOn : ICO.dot} ${esc(m.name)}</span>`;
+  }).join("");
+}
+
+async function deleteGroup(g) {
+  const msg = `删掉群「${g.name}」（${g.id}）？\n只删名册，不删会话 ${g.session_id || "grp-" + g.id} 的历史。`;
+  if (!window.confirm(msg)) return;
+  try {
+    await api("DELETE", "/api/groups/" + encodeURIComponent(g.id));
+    flash("grp-flash", true, `已删除群 ${g.id}`);
+    await loadGroups();
+  } catch (e) {
+    flash("grp-flash", false, "删除失败：" + e.message);
+  }
+}
+
+if ($("grp-create")) $("grp-create").onclick = async () => {
+  const btn = $("grp-create");
+  const name = $("grp-name").value.trim();
+  const id = $("grp-id").value.trim();
+  // 前端只拦最容易被后端拒的那一种：中文名 + 空 id。`groups::slug` 只留 [a-z0-9-]，
+  // 这里放过就等于让用户先等一轮探活再收到「id 缺失」。
+  if (!id && name && !/[a-z0-9]/i.test(name)) {
+    flash("grp-flash", false, "中文名折不出 id，请显式填群 id（小写字母/数字/连字符）");
+    $("grp-id").focus();
+    return;
+  }
+  const members = $("grp-members").value.split(/[,，]/).map((s) => s.trim()).filter(Boolean);
+  if (!members.length) {
+    flash("grp-flash", false, "成员名册不能为空（1-8 个在线实例名，逗号分隔）");
+    $("grp-members").focus();
+    return;
+  }
+  const orchestrator = $("grp-orchestrator").value.trim();
+  btn.disabled = true;
+  flash("grp-flash", true, "探活成员并建群中…");
+  try {
+    const body = { name, members };
+    if (id) body.id = id;
+    if (orchestrator) body.orchestrator = orchestrator;
+    const v = await api("POST", "/api/groups", body);
+    flash("grp-flash", true, `已建群 ${v.group?.id ?? ""}（会话 ${v.group?.session_id ?? ""}）`);
+    for (const k of ["grp-name", "grp-id", "grp-members", "grp-orchestrator"]) $(k).value = "";
+    await loadGroups();
+  } catch (e) {
+    // details.offline 是这条错误的全部价值：哪个成员、为什么离线，用户照着这句就能修
+    const off = e.payload?.details?.offline;
+    const why = Array.isArray(off) && off.length
+      ? "（" + off.map((x) => `${x.name}：${x.reason}`).join("；") + "）"
+      : "";
+    flash("grp-flash", false, e.message + why);
+  } finally { btn.disabled = false; }
+};
+
+if ($("grp-refresh")) $("grp-refresh").onclick = () => loadGroups();
+
+// 折叠：与 LLM 页同款交互（那两个 poolhead 是静态 HTML，加载时绑一次即可）。
+document.querySelectorAll("#tab-groups .poolhead.collapsible").forEach((head) => {
+  const body = head.nextElementSibling;
+  if (!body) return;
+  head.onclick = () => {
+    body.hidden = !body.hidden;
+    head.classList.toggle("closed", body.hidden);
+  };
+});
 
 // ── 内容分发面板（I-20261108-07）────────────────────────────────────────────
 // 设计取舍：面板只做两件事——「显示每个平台能不能用、缺什么」和「开关 + 填凭证」。

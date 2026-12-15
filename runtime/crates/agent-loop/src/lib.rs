@@ -27,6 +27,7 @@
 //! 跨插件调用封装与跨模块共享的常量/小工具。
 
 mod budget;
+mod call_agent; // P2：跨 agent 派活（call_agent 保留工具；TCP 在宿主侧 agents 插件）
 mod queue;   // Q 轮 Phase 3：服务端显式队列（全局有界状态，不动插件结构体）
 mod board_ctx; // C 轮：任务看板上下文装载（@引用 + 在办任务摘要，只读 .rsi/board.json）
 mod profile_ctx; // D 轮：习惯画像装载（.rsi/profile.json 的有界摘要，只读；写口是 scripts/profile.py）
@@ -62,6 +63,24 @@ pub(crate) static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 pub use contract::{Attachment, ChatReq, LlmChatResp, MemoryMsg, StepRecord, ToolCall, ToolObs, ToolObsChanges, ToolSpec};
 
+/// 技能白名单的 env 快照读口（`AGENT_SKILLS_ALLOW` 的三态解析结果）。
+///
+/// 为什么要把这么小的东西暴露出去：三态语义（未配 / 空集 / 列表）是这个配置项最容易
+/// 写错的地方，而它一旦写错，错的方向恰好是「静默放开全池」。`config` 模块整体是
+/// `pub(crate)` 的，集成用例够不着，只能靠公开读口来钉住语义——宁可多一个公开函数，
+/// 也不接受这条判据没有用例。
+pub fn skills_allow_snapshot() -> Option<Vec<String>> {
+    config::parse_name_list("AGENT_SKILLS_ALLOW")
+}
+
+/// 工具白名单的 env 快照读口（`AGENT_TOOLS_ALLOW`）——理由同上，且更硬：
+/// 工具白名单的「未配 = 放开全部工具」一旦静默成立，收窄就变成了装饰品。
+/// 两个快照函数并列暴露，是为了让用例能分别钉住两条白名单的语义，
+/// 而不是靠一条「顺便也检查工具」的复合断言。
+pub fn tools_allow_snapshot() -> Option<Vec<String>> {
+    config::parse_name_list("AGENT_TOOLS_ALLOW")
+}
+
 use agent_kernel_sdk::*;
 use async_trait::async_trait;
 use serde_json::{json, Value};
@@ -92,6 +111,13 @@ pub const CAP_LLM: &str = "llm.chat";
 pub const CAP_TOOLS: &str = "tools.exec";
 pub const CAP_ASSETS: &str = "assets.registry";
 
+/// capability：跨实例 agent 派活（P2）。提供方是宿主侧 InProcess 插件
+/// `host/src/agents.rs`（capability `agents.call`）——两处常量必须逐字相同。
+///
+/// 为什么 agent-loop 只按能力寻址、不自己发 TCP：端口表（`.instances/<name>/instance.json`）
+/// 与身份探活判据都在宿主侧。把 TCP 抄进本 crate 等于「两处实现两处 bug」。
+pub const CAP_AGENTS: &str = "agents.call";
+
 /// 保留工具名：路由 assets（读正文 + 装配套工具，R9b），不下发 tools（见 03 §3）。
 pub const RESERVED_LOAD_SKILL: &str = "load_skill";
 
@@ -110,6 +136,10 @@ pub const RESERVED_LOAD_TOOLS: &str = "load_tools";
 /// 保留工具名：向用户提问并**暂停回合**（G 轮）——与「把问题写进最终答复然后结束」
 /// 的区别是回合不结束：用户回答后按 tool_call_id 接回同一条 tool 结果，工作集不重建。
 pub const RESERVED_ASK_USER: &str = "ask_user";
+
+/// 保留工具名：跨 agent 派活（P2）——把活交给**另一个 agent 实例**（独立进程/端口/人格），
+/// 经 capability `agents.call` 寻址，TCP 全在宿主侧。与 `task` 的区别见 `call_agent.rs` 表。
+pub const RESERVED_CALL_AGENT: &str = "call_agent";
 
 /// RSI 策略钩子（Phase 1 接缝，**默认关闭**）：由 rsi-agent 的配置显式开启。
 /// - `contract_first`：非平凡任务的第一个工具调用前要求先写验收清单（可落 todo）；
@@ -1357,4 +1387,85 @@ mod tests {
         assert_eq!(out[0].role, "system");
         assert_eq!(out[1].role, "user");
     }
+
+    // ---- P4：交接单 / needs_input / 预算钳制 -------------------------------------
+
+    /// P4 ①：交接单段的形状——空/空白不发段、超长截断、正文原样进段。
+    ///
+    /// 三条都是「不测就会静默出错」的边界：空段白烧 token（每轮重发）、不截断能把子会话
+    /// 预算吃掉一半、正文被改写则父代理的验收标准失真。
+    #[test]
+    fn handoff_section_shape() {
+        use crate::subagent::{handoff_section, HANDOFF_MAX_CHARS};
+        assert_eq!(handoff_section(""), None, "空串不发段");
+        assert_eq!(handoff_section("   \n\t "), None, "全空白等同于没给");
+        let sec = handoff_section("  验收：cargo test 全绿；不许改内核  ").unwrap();
+        assert!(sec.contains("验收：cargo test 全绿；不许改内核"), "正文必须原样（只 trim 两端）: {sec}");
+        assert!(sec.starts_with("\n### Handoff"), "必须是可追加的独立段落: {sec}");
+        assert!(sec.ends_with('\n'), "末尾换行，追加到 system 时不会粘住下一段");
+        assert!(sec.contains("wins over"), "必须写明冲突时的优先级: {sec}");
+        // 超长：截断到上限并留下可见提示（不静默丢内容）
+        let long = "甲".repeat(HANDOFF_MAX_CHARS + 500);
+        let cut = handoff_section(&long).unwrap();
+        assert!(cut.contains("已按字符上限截断"), "截断必须有提示: {}", cut.chars().count());
+        assert_eq!(cut.matches('甲').count(), HANDOFF_MAX_CHARS, "正文按字符上限截断");
+    }
+
+    /// P4 ②：`needs_input` 是**第三支**，不是失败。
+    ///
+    /// 判据落在返回体上（`outcome` / `error.code` / 消息里给的动作），因为模型读的正是
+    /// 这三样：`failed` 说「重试」，`needs_input` 说「补信息再派一次」，`unknown` 说
+    /// 「先查 trace 别重跑」。三支混成两支，模型就会拿同一个 task 重派——拿回同一个问题。
+    #[test]
+    fn needs_input_is_not_failure() {
+        use crate::subagent::subagent_failure;
+        let ni = subagent_failure("needs_input", "要 A 还是 B？", "S#sub-3");
+        assert_eq!(ni["outcome"], "needs_input");
+        assert_eq!(ni["error"]["code"], "SUBAGENT_NEEDS_INPUT", "码必须与 failed 区分");
+        let msg = ni["error"]["message"].as_str().unwrap();
+        assert!(msg.contains("要 A 还是 B？"), "必须把子代理的问题原样带回: {msg}");
+        assert!(msg.contains("S#sub-3"), "必须点名子会话: {msg}");
+        assert!(msg.contains("handoff"), "必须给出「补进 handoff 再派」的动作: {msg}");
+        assert!(!msg.contains("子代理失败:"), "不得复用「失败」措辞: {msg}");
+        // 与 failed / unknown 三者互不相同（防止将来被合并）
+        let failed = subagent_failure("failed", "x", "S#sub-1");
+        let unknown = subagent_failure("unknown", "y", "S#sub-2");
+        assert_ne!(ni["error"]["code"], failed["error"]["code"]);
+        assert_ne!(ni["error"]["code"], unknown["error"]["code"]);
+    }
+
+    /// P4 ③：预算钳制只往下压，绝不上抬，也不把 None 变成 0。
+    ///
+    /// `None` 的语义是「不启用预算」而不是「零预算」——钳成 0 会让子代理一次 LLM 都发
+    /// 不出去，症状是「子代理瞬间返回空答案」，与「预算不够」看起来毫无关系。
+    #[test]
+    fn handoff_budget_clamped() {
+        use crate::subagent::clamp_tokens;
+        assert_eq!(clamp_tokens(Some(900), Some(500)), Some(500), "超过父剩余 → 压到父剩余");
+        assert_eq!(clamp_tokens(Some(300), Some(500)), Some(300), "未超 → 原样");
+        assert_eq!(clamp_tokens(Some(300), None), Some(300), "父无上限 → 不凭空限住");
+        assert_eq!(clamp_tokens(None, Some(500)), None, "未启用预算 → 保持未启用（不是 0）");
+        assert_eq!(clamp_tokens(None, None), None);
+        assert_eq!(clamp_tokens(Some(0), Some(500)), Some(0), "父剩余为 0 → 压到 0（真的没钱了）");
+    }
+
+    /// P4 ④：`task` 工具声明的 schema —— `handoff` 可选、`task` 仍必填。
+    ///
+    /// 这条盯的是「模型能不能看到这个参数」：schema 里没有它，模型永远不会传，整条
+    /// 交接链在真实对话里就是死的（单测全绿、功能不存在）。
+    #[test]
+    fn handoff_schema_enforced() {
+        let spec = super::subagent::task_spec();
+        let props = &spec.parameters["properties"];
+        assert!(props.get("task").is_some(), "task 必须仍在: {}", spec.parameters);
+        assert!(props.get("handoff").is_some(), "handoff 必须下发，否则模型不会传: {}", spec.parameters);
+        let req: Vec<String> = spec.parameters["required"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(req, vec!["task".to_string()], "handoff 不得进 required（向后兼容旧调用方）");
+    }
 }
+

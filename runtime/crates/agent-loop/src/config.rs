@@ -116,6 +116,52 @@ pub(crate) struct AgentLoopConfig {
     pub output_dir: String,
     /// 系统提示词整体覆盖（AGENT_SYSTEM_PROMPT）。
     pub system_prompt_override: Option<String>,
+    /// 技能白名单（AGENT_SKILLS_ALLOW，逗号分隔）。
+    ///
+    /// 语义是「共享池 + 收窄视图」：技能目录只有一份（`SKILLS_DIR` 全进程共享，
+    /// host 侧 `spawn_self` 刻意不传该变量），本字段只决定这个 agent **看得见 /
+    /// 装得进**池里的哪几个。`None` = 不限制；`Some(vec![])` = 一个都不许
+    /// （空集与「未配置」语义相反，故空集用哨兵 `-` 表达，见 `parse_name_list`）。
+    pub skills_allow: Option<Vec<String>>,
+    /// 工具白名单（AGENT_TOOLS_ALLOW，逗号分隔）——三态语义与 `skills_allow` 完全一致
+    /// （共用 `parse_name_list`）。
+    ///
+    /// 为什么单有技能白名单还不够：技能白名单只决定「装哪个技能」，而 tools 插件本身就有
+    /// 十件内置工具（bash / write_file / publish …），且一个技能装进来常带 1-3 件工具。
+    /// 「这个 agent 只读不写」这类角色约束只能落在工具这一层。`None` = 不限制。
+    pub tools_allow: Option<Vec<String>>,
+    /// 跨 agent 派活的最大深度（AGENT_MAX_CALL_DEPTH，缺省 2）。
+    ///
+    /// `call_agent` 让一个 agent 把活交给**另一个 agent 实例**（不同端口、不同人格、
+    /// 可能不同模型），对方跑完一整轮再把 `answer` 回传。这条链必须设上限：
+    /// A→B→C→A 就是活锁，而每次跳转都带着一份完整的工作集与预算。
+    /// 深度 0 = 顶层用户回合，每次派活 +1，超过本值即 K400（不重试——重试只会更深）。
+    ///
+    /// 为什么缺省是 2 而不是 1：1 会让「主 agent → 专业 agent」就已经到顶，
+    /// 专业 agent 连「问一下另一个专业的同事」都做不到；2 允许一跳再一跳，
+    /// 而 3 层以上的委派在实测里几乎总是「没想清楚该谁做」。
+    pub max_call_depth: usize,
+    /// 角色（AGENT_ROLE）：一行人格描述，作为系统提示词的最低优先来源。
+    ///
+    /// 与 `system_prompt_override` 的分工：override 是「整段提示词原文」，适合运维钉死；
+    /// role 是「这个 agent 是谁」的一句话，适合群聊里区分「前端 agent / 后端 agent」。
+    /// 两者都算「人格已钉死」（见 `chat.rs` 的 `persona_pinned`）：钉了人格就不该再被
+    /// 追加本机状态（看板/画像/记忆），否则同一句 role 在不同机器上表现不同。
+    pub role: Option<String>,
+    /// 人格提示词文件（AGENT_SYSTEM_PROMPT_FILE）：从文件读整段提示词。
+    ///
+    /// 优先级在 `system_prompt_override` 之下、`role` 之上。存在理由：多 agent 的人格
+    /// 是**要进 git 的资产**，而 env 里塞整段提示词既不能 diff 也不能 review。
+    /// 文件读不到时**不静默**——warn 并回落到 `role`，让「配了但没生效」至少留痕。
+    pub system_prompt_file: Option<std::path::PathBuf>,
+    /// 关闭技能附录（AGENT_SKILLS_APPENDIX=off）。
+    ///
+    /// 为什么需要独立开关：附录长度取决于本机状态（技能池里有几个技能、看板上有几件
+    /// 在办任务），而按预算精确断言的用例（token 闸那一组，预算 301）必须可预期。
+    /// 旧做法是「设了 `AGENT_SYSTEM_PROMPT` 就顺带不注入附录」，那让「钉死人格」与
+    /// 「关掉附录」成了同一件事——多专业 agent 的常态恰恰是「人格由 role 定、技能由
+    /// 白名单收窄」，两者必须能并存。故附录改由本开关独立控制。
+    pub skills_appendix_off: bool,
     /// 具名提示词模板（PROMPT，经 assets 解析）。
     pub prompt_template: Option<String>,
     /// 无进展熔断：同一工具**同参数连续重复**达到此次数即熔断（NO_PROGRESS_REPEAT_LIMIT，
@@ -148,6 +194,43 @@ fn env_num<T: std::str::FromStr + std::fmt::Debug>(key: &str, default: T, what: 
             tracing::warn!(target: crate::ID, "配置 {key}={raw:?} 非法（{what}），回退缺省 {default:?}——请检查 config.json agent 段");
             default
         }
+    }
+}
+
+/// 解析逗号分隔的名字白名单（`AGENT_SKILLS_ALLOW` / `AGENT_TOOLS_ALLOW` 共用）。
+///
+/// 三态语义，**空串不能表示空集**：
+/// - 未设 → `None`（不限制）；
+/// - `"-"` → `Some(vec![])`（一个都不许，收窄到空）；
+/// - `"a,b"` → `Some(vec!["a","b"])`。
+///
+/// 之所以要哨兵：`env_trim` 会把空串滤成 `None`，于是「配置成空列表」与「根本没配」
+/// 会撞成同一个值——而这两者的后果完全相反（前者让 agent 变成哑巴，后者放开全池）。
+/// 静默二选一是配置项最不该有的行为。
+///
+/// 技能白名单与工具白名单共用同一个解析器是刻意的：两者的边界语义**必须完全一致**
+/// （空集是危险默认值，只由显式哨兵触发）。各写一份的后果是「技能收窄生效、工具收窄
+/// 放开」这类不对称失效，而它在设置面板里看不出来——两个键长得一模一样。
+pub(crate) fn parse_name_list(key: &str) -> Option<Vec<String>> {
+    let raw = std::env::var(key).ok()?;
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed == "-" {
+        return Some(Vec::new());
+    }
+    let list: Vec<String> = trimmed
+        .split(',')
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    // `" , ,"` 这类只含分隔符的值按「未配置」处理，而不是「空集」——
+    // 空集是个危险默认值，只应由显式哨兵触发。
+    if list.is_empty() {
+        None
+    } else {
+        Some(list)
     }
 }
 
@@ -195,10 +278,38 @@ impl AgentLoopConfig {
                 .filter(|p| !p.as_os_str().is_empty()),
             output_dir: env_trim("AGENT_OUTPUT_DIR").unwrap_or_else(|| "outputs".into()),
             system_prompt_override: env_trim("AGENT_SYSTEM_PROMPT"),
+            skills_allow: parse_name_list("AGENT_SKILLS_ALLOW"),
+            tools_allow: parse_name_list("AGENT_TOOLS_ALLOW"),
+            max_call_depth: env_num("AGENT_MAX_CALL_DEPTH", 2usize, "跨 agent 派活深度上限"),
+            // 角色：一行人格描述。空白串按「未配置」处理（`env_trim` 已滤空）。
+            role: env_trim("AGENT_ROLE"),
+            // 人格文件：空串过滤掉，否则 `PathBuf::from("")` 会变成「读当前目录」并报一个
+            // 让人摸不着头脑的 IsADirectory 错。
+            system_prompt_file: env_trim("AGENT_SYSTEM_PROMPT_FILE")
+                .map(std::path::PathBuf::from)
+                .filter(|p| !p.as_os_str().is_empty()),
+            // 关闭附录：任何非 "off"/"0"/"false" 以外的值都按「开」处理（附录是缺省行为）。
+            skills_appendix_off: env_trim("AGENT_SKILLS_APPENDIX")
+                .map(|v| matches!(v.to_ascii_lowercase().as_str(), "off" | "0" | "false" | "no"))
+                .unwrap_or(false),
             prompt_template: env_trim("PROMPT"),
             no_progress_repeat_limit: env_num("NO_PROGRESS_REPEAT_LIMIT", 0usize, "无进展同参重复阈值"),
             ctx_handoff_limit: env_num("CTX_HANDOFF_LIMIT", 3usize, "上下文自动交接次数上限"),
         }
+    }
+
+    /// 人格是否已钉死：override / 人格文件 / role 任一存在即为真。
+    ///
+    /// 为什么把这三者归为一类：它们都在回答「这个 agent 是谁」，且都由运维显式配置。
+    /// 钉了人格之后，`chat.rs` 就不再往提示词里追加看板引用、习惯画像、记忆时间轴——
+    /// 这三段的内容取决于**本机状态**（画像里有多少条观察、手上几个在办任务），
+    /// 会让同一份 role 在不同机器上表现不同，也会让按预算精确断言的用例不可预期。
+    ///
+    /// 注意 `system_prompt_file` 也算「钉死」，即使文件暂时读不到：用户的意图已经表达，
+    /// 静默当没配过会让「配了不生效」变成「配了当没配」。文件读失败由
+    /// `resolve_system_prompt` warn 出来。
+    pub fn persona_pinned(&self) -> bool {
+        self.system_prompt_override.is_some() || self.system_prompt_file.is_some() || self.role.is_some()
     }
 
     /// 发送预算：窗口 × 0.7（预留输出与工具 schema）；窗口 0 → 预算 0（闸禁用）。

@@ -1,0 +1,2 @@
+    <button class="treebtn" id="btn-tree" title="工作区文件树（只读预览/下载）"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg> 文件</button>
+    <button class="treebtn" id="btn-dock" title="并排预览：在主区右侧停靠一栏，与对话并排（可拖分隔条）"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg> 并排</button>

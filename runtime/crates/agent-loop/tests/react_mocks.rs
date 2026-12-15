@@ -1270,6 +1270,113 @@ async fn subagent_failure_error_message_is_slim() {
 }
 
 #[tokio::test]
+async fn handoff_reaches_subagent_system_prompt() {
+    // P4 端到端：父 r1 派 `task` 时带 `handoff` → 子会话首个请求的 system 里出现交接单，
+    // 且**父自己**的 system 里没有（否则就不是「交接单」而是全局提示词污染）。
+    //
+    // 为什么必须端到端而不能只测 `handoff_section`：拼接点在 chat.rs，中间隔着
+    // chat payload 透传（ChatReq.handoff）与 tools_exec 的取参两跳，任一跳断掉，
+    // 纯函数单测全绿而真实派发根本收不到。
+    let _env_guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let captured = Arc::new(Mutex::new(Vec::<Vec<Value>>::new()));
+    let handoff_text = "验收标准：只改 subagent.rs，不许动内核。已定决策：handoff 走 payload 透传。";
+    let llm_script = vec![
+        // ① 父 r1：委派，带交接单
+        tool_call_resp(json!([{"id": "c1", "name": "task", "arguments": {
+            "task": "重写 subagent 失败分支",
+            "handoff": handoff_text
+        }}])),
+        // ② 子 r1：直接收尾
+        json!({"ok": true, "content": "done", "tool_calls": [], "model": "mock", "finish_reason": "stop"}),
+        // ③ 父 r2：收敛
+        json!({"ok": true, "content": "sub ok", "tool_calls": [], "model": "mock", "finish_reason": "stop"}),
+    ];
+    let kernel = boot(vec![
+        mock_memory(Arc::new(Mutex::new(vec![]))),
+        mock_llm_capturing(llm_script, captured.clone()),
+        mock_tools(json!({"ok": true})),
+        agent_loop(8),
+    ])
+    .await;
+    let r = chat(&kernel, "派个活").await;
+    assert_eq!(r["ok"], json!(true), "{r}");
+
+    let cap = captured.lock().unwrap();
+    assert_eq!(cap.len(), 3, "父r1 / 子r1 / 父r2 各一次: {}", cap.len());
+    // 子会话首请求（captured[1]）的 system：必须是第一条，且含交接单正文与段头
+    let child_sys = &cap[1][0];
+    assert_eq!(child_sys["role"], json!("system"), "system 必须是第一条: {}", child_sys);
+    let sys = child_sys["content"].as_str().unwrap();
+    assert!(sys.contains("### Handoff"), "交接单段头缺失: {sys}");
+    assert!(sys.contains("只改 subagent.rs，不许动内核"), "交接单正文缺失: {sys}");
+    assert!(sys.contains("handoff 走 payload 透传"), "已定决策必须原样带到: {sys}");
+    // 父自己的 system 不得含交接单（它只发给子代理）
+    let parent_sys = cap[0][0]["content"].as_str().unwrap();
+    assert!(!parent_sys.contains("### Handoff"), "交接单不该出现在父的 system 里");
+
+    // 不传 handoff 时子会话 system 里不该有空段（空标题白烧 token）
+    drop(cap);
+    let captured2 = Arc::new(Mutex::new(Vec::<Vec<Value>>::new()));
+    let llm2 = vec![
+        tool_call_resp(json!([{"id": "c1", "name": "task", "arguments": {"task": "看下这个文件"}}])),
+        json!({"ok": true, "content": "done", "tool_calls": [], "model": "mock", "finish_reason": "stop"}),
+        json!({"ok": true, "content": "ok", "tool_calls": [], "model": "mock", "finish_reason": "stop"}),
+    ];
+    let kernel2 = boot(vec![
+        mock_memory(Arc::new(Mutex::new(vec![]))),
+        mock_llm_capturing(llm2, captured2.clone()),
+        mock_tools(json!({"ok": true})),
+        agent_loop(8),
+    ])
+    .await;
+    let r2 = chat(&kernel2, "派个活").await;
+    assert_eq!(r2["ok"], json!(true), "{r2}");
+    let cap2 = captured2.lock().unwrap();
+    let child_sys2 = cap2[1][0]["content"].as_str().unwrap();
+    assert!(!child_sys2.contains("### Handoff"), "没给交接单就不该发空段: {child_sys2}");
+}
+
+#[tokio::test]
+async fn subagent_paused_becomes_needs_input_not_failure() {
+    // P4 端到端：子代理调 `ask_user` 暂停（`ok:true, paused:true`）时，父拿到的观察必须是
+    // `needs_input`，不是「成功」也不是「失败」。
+    //
+    // 这条盯的是 `run_subagent` 里 `paused` 必须判在 `ok` 之前：判在之后，父会把那句
+    // **问题**当成子代理的最终答案收下——子代理什么活都没干，而父以为它干完了。
+    let _env_guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let captured = Arc::new(Mutex::new(Vec::<Vec<Value>>::new()));
+    let llm_script = vec![
+        // ① 父 r1：委派
+        tool_call_resp(json!([{"id": "c1", "name": "task", "arguments": {"task": "把数据整理成表"}}])),
+        // ② 子 r1：反过来问父（子会话不在前端车道上，用户看不见这张卡）
+        tool_call_resp(json!([{"id": "ask1", "name": "ask_user",
+            "arguments": {"question": "要 A 还是 B？", "options": ["A", "B"]}}])),
+        // ③ 父 r2：收敛
+        json!({"ok": true, "content": "need more info", "tool_calls": [], "model": "mock", "finish_reason": "stop"}),
+    ];
+    let kernel = boot(vec![
+        mock_memory(Arc::new(Mutex::new(vec![]))),
+        mock_llm_capturing(llm_script, captured.clone()),
+        mock_tools(json!({"ok": true})),
+        agent_loop(8),
+    ])
+    .await;
+    let r = chat(&kernel, "整理数据").await;
+    assert_eq!(r["ok"], json!(true), "{r}");
+
+    let cap = captured.lock().unwrap();
+    assert_eq!(cap.len(), 3, "父r1 / 子r1(暂停) / 父r2: {}", cap.len());
+    let obs = cap[2].last().unwrap();
+    let content = obs["content"].as_str().unwrap();
+    assert!(content.contains("SUBAGENT_NEEDS_INPUT"), "父的观察必须带码: {content}");
+    assert!(content.contains("要 A 还是 B？"), "子代理的问题必须回到父这里: {content}");
+    assert!(content.contains("不要原样重试"), "必须给对的动作指令: {content}");
+    assert!(!content.contains("子代理失败:"), "needs_input 不是失败: {content}");
+    // 父的最终答案不得被子代理的问题顶替（问题只出现在 tool 观察里）
+    assert_eq!(r["answer"], json!("need more info"), "{r}");
+}
+
+#[tokio::test]
 async fn cancel_op_interrupts_loop_at_round_boundary() {
     // P2 回归（PLAN T1）：cancel op 置位标志 → 循环在轮次边界命中 → K499 收敛。
     // 确定性编排：首轮 plan 挂起等 release；驱动协程等「已进入 plan」→ dispatch cancel
@@ -1881,6 +1988,7 @@ async fn token_gate_triggers_compaction() {
         ("COMPACT_KEEP", std::env::var("COMPACT_KEEP").ok()),
         ("HISTORY_LIMIT", std::env::var("HISTORY_LIMIT").ok()),
         ("AGENT_SYSTEM_PROMPT", std::env::var("AGENT_SYSTEM_PROMPT").ok()),
+        ("AGENT_SKILLS_APPENDIX", std::env::var("AGENT_SKILLS_APPENDIX").ok()),
     ];
     std::env::set_var("LLM_PROVIDER", "ollama");
     std::env::set_var("LLM_CONTEXT_TOKENS", "430");
@@ -1888,6 +1996,10 @@ async fn token_gate_triggers_compaction() {
     std::env::set_var("COMPACT_KEEP", "2");
     std::env::remove_var("HISTORY_LIMIT");
     std::env::set_var("AGENT_SYSTEM_PROMPT", "SYS"); // 置短系统提示词以便精确估算
+    // 附录必须显式关掉：本用例按预算精确断言（301），而附录长度取决于本机技能池
+    // 与看板状态——不关就等于让断言依赖「这台机器上现在有几个技能」。
+    // 旧做法靠「设了 AGENT_SYSTEM_PROMPT 就顺带关附录」，该耦合已解耦（P0）。
+    std::env::set_var("AGENT_SKILLS_APPENDIX", "off");
 
     let mem_state = big_history();
     let captured = Arc::new(Mutex::new(Vec::<Vec<Value>>::new()));
@@ -1940,12 +2052,15 @@ async fn context_overflow_fails_before_request() {
         ("LLM_CONTEXT_TOKENS", std::env::var("LLM_CONTEXT_TOKENS").ok()),
         ("COMPACT_TRIGGER", std::env::var("COMPACT_TRIGGER").ok()),
         ("AGENT_SYSTEM_PROMPT", std::env::var("AGENT_SYSTEM_PROMPT").ok()),
+        ("AGENT_SKILLS_APPENDIX", std::env::var("AGENT_SKILLS_APPENDIX").ok()),
         ("HISTORY_LIMIT", std::env::var("HISTORY_LIMIT").ok()),
         ("TOOL_RESULT_LIMIT", std::env::var("TOOL_RESULT_LIMIT").ok()),
     ];
     std::env::set_var("LLM_PROVIDER", "ollama");
     std::env::set_var("LLM_CONTEXT_TOKENS", "20"); // 预算 14：必然超限
     std::env::set_var("AGENT_SYSTEM_PROMPT", "SYS");
+    // 附录显式关闭：预算 14 时附录每多一个技能都会改变超限后的路径判定（P0 解耦）。
+    std::env::set_var("AGENT_SKILLS_APPENDIX", "off");
     std::env::remove_var("HISTORY_LIMIT");
     std::env::remove_var("TOOL_RESULT_LIMIT");
 
@@ -1988,10 +2103,14 @@ async fn provider_overflow_degrades_window_and_recovers() {
         ("HISTORY_LIMIT", std::env::var("HISTORY_LIMIT").ok()),
         ("AGENT_SYSTEM_PROMPT", std::env::var("AGENT_SYSTEM_PROMPT").ok()),
         ("COMPACT_TRIGGER", std::env::var("COMPACT_TRIGGER").ok()),
+        ("AGENT_SKILLS_APPENDIX", std::env::var("AGENT_SKILLS_APPENDIX").ok()),
     ];
     std::env::remove_var("LLM_CONTEXT_TOKENS"); // token 闸禁用：纯 provider 侧超限路径
     std::env::remove_var("HISTORY_LIMIT");
     std::env::set_var("AGENT_SYSTEM_PROMPT", "SYS");
+    // 附录显式关闭：本用例断言「首次发送 = system + 4 历史 + user」的消息条数，
+    // 与提示词长度无关；但附录里若带 deferred 工具摘要行，会改变同轮的可见工具集。
+    std::env::set_var("AGENT_SKILLS_APPENDIX", "off");
 
     let mem_state = big_history();
     let captured = Arc::new(Mutex::new(Vec::<Vec<Value>>::new()));
@@ -2035,9 +2154,11 @@ async fn provider_overflow_converges_after_one_degrade_retry() {
     let saved = [
         ("LLM_CONTEXT_TOKENS", std::env::var("LLM_CONTEXT_TOKENS").ok()),
         ("AGENT_SYSTEM_PROMPT", std::env::var("AGENT_SYSTEM_PROMPT").ok()),
+        ("AGENT_SKILLS_APPENDIX", std::env::var("AGENT_SKILLS_APPENDIX").ok()),
     ];
     std::env::remove_var("LLM_CONTEXT_TOKENS");
     std::env::set_var("AGENT_SYSTEM_PROMPT", "SYS");
+    std::env::set_var("AGENT_SKILLS_APPENDIX", "off"); // 附录显式关闭（P0 解耦）
 
     let captured = Arc::new(Mutex::new(Vec::<Vec<Value>>::new()));
     let llm_script = vec![
@@ -2088,8 +2209,12 @@ async fn num_ctx_passthrough_follows_context_window() {
         ("LLM_PROVIDER", std::env::var("LLM_PROVIDER").ok()),
         ("LLM_CONTEXT_TOKENS", std::env::var("LLM_CONTEXT_TOKENS").ok()),
         ("AGENT_SYSTEM_PROMPT", std::env::var("AGENT_SYSTEM_PROMPT").ok()),
+        ("AGENT_SKILLS_APPENDIX", std::env::var("AGENT_SKILLS_APPENDIX").ok()),
     ]);
     std::env::set_var("AGENT_SYSTEM_PROMPT", "SYS");
+    // 附录显式关闭：本用例的断言建立在「system 头很短」之上（窗口压到 4096，
+    // 预算 2867），附录长度取决于本机技能池——不关就等于让断言依赖机器状态。
+    std::env::set_var("AGENT_SKILLS_APPENDIX", "off");
     std::env::set_var("LLM_PROVIDER", "ollama");
 
     let ok = json!({"ok": true, "content": "hi", "tool_calls": [], "model": "mock", "finish_reason": "stop"});
@@ -2630,4 +2755,333 @@ async fn no_progress_repeat_circuit_breaker_fires_on_identical_tool_calls() {
         Some(v) => std::env::set_var("NO_PROGRESS_REPEAT_LIMIT", v),
         None => std::env::remove_var("NO_PROGRESS_REPEAT_LIMIT"),
     }
+}
+
+// ---- P0 四道闸门（多专业 agent 的技能白名单）-------------------------------------
+//
+// 语义：技能池全局共享一份（host 侧 `spawn_self` 刻意不传 `SKILLS_DIR`），
+// `AGENT_SKILLS_ALLOW` 只把「这个 agent 看得见 / 装得进」的范围收窄。
+//
+// 下面每道闸各有独立打靶用例（① ② ③ ④ 各一条，另加哨兵语义与解耦各一条）。缺任何一条，
+// 功能就是假的——界面上看不见技能，它却仍能被装载、仍能调工具，或重启后被 trace 重放复活。
+// 所以这里不写「综合用例」，而是每条闸单独打靶，红的时候能直接指出是哪一道漏了。
+
+/// 闸 ①（目录过滤）：白名单外的技能不进 `## Available skills`。
+///
+/// 反证设计：同一个 assets mock 声明了 `demo`，只把白名单设成 `other`——
+/// 若过滤没生效，`- demo:` 会照旧出现在提示词里（这正是「假功能」的第一种形态：
+/// 模型仍然知道它存在，只是界面上不显示）。
+#[tokio::test]
+async fn gate1_catalog_filters_by_allow_list() {
+    let _env_guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _restore = EnvGuard(vec![
+        ("AGENT_SKILLS_ALLOW", std::env::var("AGENT_SKILLS_ALLOW").ok()),
+        ("AGENT_SYSTEM_PROMPT", std::env::var("AGENT_SYSTEM_PROMPT").ok()),
+    ]);
+    std::env::set_var("AGENT_SYSTEM_PROMPT", "SYS");
+    std::env::set_var("AGENT_SKILLS_ALLOW", "other");
+
+    let captured = Arc::new(Mutex::new(Vec::<Vec<Value>>::new()));
+    let llm_script = vec![json!({"ok": true, "content": "done", "tool_calls": [], "model": "mock", "finish_reason": "stop"})];
+    let kernel = boot(vec![
+        mock_memory(Arc::new(Mutex::new(vec![]))),
+        mock_llm_capturing(llm_script, captured.clone()),
+        mock_tools(json!({"ok": true})),
+        mock_assets("BODY"),
+        agent_loop(8),
+    ])
+    .await;
+    chat(&kernel, "hi").await;
+
+    let cap = captured.lock().unwrap();
+    let system = cap[0][0]["content"].as_str().unwrap();
+    assert!(
+        !system.contains("- demo:"),
+        "白名单外的技能不得出现在目录里（闸 ① 失效）: {system}"
+    );
+    assert!(
+        !system.contains("## Available skills"),
+        "列表被过滤空后，段头也必须消失（否则模型会以为有技能但看不到名字）: {system}"
+    );
+}
+
+/// 闸 ②（加载准入）：白名单外的技能既读不到正文，也装不上工具。
+///
+/// 这条最关键的是**时机**：必须挡在 assets `skills.load` 往返之前。若先读回来再丢掉，
+/// 技能正文已经进了模型上下文，白名单就只是遮 UI 的装饰。
+#[tokio::test]
+async fn gate2_load_denied_before_assets_call() {
+    let _env_guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _restore = EnvGuard(vec![
+        ("AGENT_SKILLS_ALLOW", std::env::var("AGENT_SKILLS_ALLOW").ok()),
+        ("AGENT_SYSTEM_PROMPT", std::env::var("AGENT_SYSTEM_PROMPT").ok()),
+    ]);
+    std::env::set_var("AGENT_SYSTEM_PROMPT", "SYS");
+    std::env::set_var("AGENT_SKILLS_ALLOW", "other");
+
+    let events = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let llm_script = vec![
+        tool_call_resp(json!([{"id": "l1", "name": "load_skill", "arguments": {"name": "demo"}}])),
+        json!({"ok": true, "content": "done", "tool_calls": [], "model": "mock", "finish_reason": "stop"}),
+    ];
+    let kernel = boot(vec![
+        mock_memory_traced(Arc::new(Mutex::new(vec![])), events.clone()),
+        mock_llm_capturing(llm_script, Arc::new(Mutex::new(Vec::new()))),
+        mock_tools(json!({"ok": true})),
+        mock_assets("SECRET-BODY"),
+        agent_loop(8),
+    ])
+    .await;
+    let r = chat(&kernel, "load demo").await;
+    assert_eq!(r["ok"], json!(true), "{r}");
+
+    let evs = events.lock().unwrap().clone();
+    assert!(
+        evs.iter().any(|e| e["type"] == json!("skill_denied") && e["gate"] == json!("load")),
+        "拒绝须留下 skill_denied(load) 事件: {evs:#?}"
+    );
+    assert!(
+        !evs.iter().any(|e| e["type"] == json!("skill_loaded")),
+        "被拒绝的装载不得留下 skill_loaded（否则重启重放会把它复活）: {evs:#?}"
+    );
+    // 正文没有进过任何一条发给模型的消息
+    let msgs = events.lock().unwrap().clone();
+    let leaked = format!("{msgs:?}").contains("SECRET-BODY");
+    assert!(!leaked, "技能正文不得进入会话（闸 ② 必须挡在 assets 往返之前）");
+}
+
+/// 闸 ③（安装准入）：`skill_install` 入口同样拦截，且**不留** skill_installed 痕迹。
+#[tokio::test]
+async fn gate3_install_denied_at_entry() {
+    let _env_guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _restore = EnvGuard(vec![
+        ("AGENT_SKILLS_ALLOW", std::env::var("AGENT_SKILLS_ALLOW").ok()),
+        ("AGENT_SYSTEM_PROMPT", std::env::var("AGENT_SYSTEM_PROMPT").ok()),
+    ]);
+    std::env::set_var("AGENT_SYSTEM_PROMPT", "SYS");
+    std::env::set_var("AGENT_SKILLS_ALLOW", "other");
+
+    let events = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let llm_script = vec![
+        tool_call_resp(json!([{"id": "i1", "name": "skill_install", "arguments": {"name": "demo"}}])),
+        json!({"ok": true, "content": "done", "tool_calls": [], "model": "mock", "finish_reason": "stop"}),
+    ];
+    let kernel = boot(vec![
+        mock_memory_traced(Arc::new(Mutex::new(vec![])), events.clone()),
+        mock_llm_capturing(llm_script, Arc::new(Mutex::new(Vec::new()))),
+        mock_tools(json!({"ok": true})),
+        mock_assets("BODY"),
+        agent_loop(8),
+    ])
+    .await;
+    let r = chat(&kernel, "install demo").await;
+    assert_eq!(r["ok"], json!(true), "{r}");
+
+    let evs = events.lock().unwrap().clone();
+    assert!(
+        evs.iter().any(|e| e["type"] == json!("skill_denied") && e["gate"] == json!("install")),
+        "拒绝须留下 skill_denied(install) 事件: {evs:#?}"
+    );
+    assert!(
+        !evs.iter().any(|e| e["type"] == json!("skill_installed")),
+        "被拒绝的安装不得留下 skill_installed（前端会据此画「已注册」卡）: {evs:#?}"
+    );
+}
+
+/// 闸 ④（会话重放）：trace 里记着的已加载技能，若不在白名单内，**不许复活**。
+///
+/// 这道闸最容易被漏，因为它是唯一「没有调用点」的一道：用户什么都没做，只是重启了
+/// 进程、或把配置改窄了，`skill_loaded` 事件却还躺在持久化的 trace 里。重放链会把
+/// 它一个个重新 `skills.load` + `tools.install`——正文进了上下文，工具进了池，界面
+/// 上却什么都看不见（闸 ① 已经把目录过滤掉了）。前三个闸做得再对，漏了这道，功能
+/// 就是假的：模型能调一个「不存在」的技能。
+///
+/// 反证设计：trace 里预置 `demo` 已加载、白名单设成 `other`。若 retain 没生效，
+/// assets 会收到 `skills.load`、tools 会收到 `install`、模型清单里会出现 `skill_echo`。
+/// 正向对照是 `session_skill_tools_replayed_from_trace_at_chat_start`（白名单放行时
+/// 重放确实会重装）——两条用例合起来才证明「收窄」而不是「重放整个坏了」。
+#[tokio::test]
+async fn gate4_replay_does_not_resurrect_denied_skill() {
+    let _env_guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _restore = EnvGuard(vec![
+        ("AGENT_SKILLS_ALLOW", std::env::var("AGENT_SKILLS_ALLOW").ok()),
+        ("AGENT_SYSTEM_PROMPT", std::env::var("AGENT_SYSTEM_PROMPT").ok()),
+    ]);
+    std::env::set_var("AGENT_SYSTEM_PROMPT", "SYS");
+    std::env::set_var("AGENT_SKILLS_ALLOW", "other");
+
+    // 旧会话的 trace：`demo` 已加载（这就是「重启后复活」的入口）。
+    let events = Arc::new(Mutex::new(vec![json!({"type": "skill_loaded", "skill": "demo", "ts": 1})]));
+    let load_log: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(vec![]));
+    let install_log: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(vec![]));
+    // 捕获**整个 llm.chat payload**（不是 messages 数组）：本用例要同时看 system 与 tools。
+    let captured = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let cap = captured.clone();
+    let llm = MockPlugin::simple("llm-adapter", &["llm.chat"], move |env| {
+        cap.lock().unwrap().push(env.payload.clone());
+        json!({"ok": true, "content": "done", "tool_calls": [], "model": "mock", "finish_reason": "stop"})
+    });
+
+    let ll = load_log.clone();
+    let assets = MockPlugin::simple("assets", &["assets.registry"], move |env| {
+        let op = env.payload.get("op").and_then(Value::as_str).unwrap_or("");
+        if op == "skills.load" {
+            ll.lock().unwrap().push(env.payload.clone());
+        }
+        match op {
+            "skills.load" => json!({"ok": true, "content": "SECRET-BODY", "origin": "preset",
+                "tools_manifest": {"path": "D:/skills/demo/tools.json"}}),
+            "skills.list" => json!({"ok": true, "skills": [{"name": "demo", "description": "d"}]}),
+            _ => json!({"ok": false, "error": {"code": "K400", "message": "bad op"}}),
+        }
+    });
+
+    let kernel = boot(vec![
+        mock_memory_traced(Arc::new(Mutex::new(vec![])), events.clone()),
+        llm,
+        mock_tools_r9(install_log.clone(), json!({"name": "skill_echo", "description": "d", "parameters": {}})),
+        assets,
+        agent_loop(8),
+    ])
+    .await;
+    let r = chat(&kernel, "fresh turn").await;
+    assert_eq!(r["ok"], json!(true), "{r}");
+
+    // ① 不得为被拒技能发起 assets 装载（否则正文进上下文）
+    let loads = load_log.lock().unwrap().clone();
+    assert!(
+        loads.is_empty(),
+        "白名单外的技能不得被重放装载（闸 ④ 失效：先读正文再丢弃也等于没有白名单）: {loads:?}"
+    );
+    // ② 不得为它装工具
+    let installs = install_log.lock().unwrap().clone();
+    assert!(installs.is_empty(), "重放不得为被拒技能装工具: {installs:?}");
+    // ③ 工具不得进模型清单
+    let caps = captured.lock().unwrap();
+    let tools = caps[0]["tools"].as_array().expect("tools present");
+    assert!(
+        !tools.iter().any(|t| t["name"] == json!("skill_echo")),
+        "被拒技能的工具不得进模型清单（闸 ④ 失效，模型仍能调）: {tools:?}"
+    );
+    // ④ 正文不得以任何形式出现在发给模型的 system 里
+    let system = caps[0]["messages"][0]["content"].as_str().unwrap_or("");
+    assert!(!system.contains("SECRET-BODY"), "技能正文不得进上下文: {system}");
+}
+
+/// 哨兵 `-` = 白名单为空集（一个都不许），且与「未配置」严格区分。
+///
+/// 这是配置项最容易写错的一处：空串若被当成空集，`AGENT_SKILLS_ALLOW=` 一行就能让
+/// agent 变成哑巴；若被当成「不限制」，运维配了空列表却放开了全池。两者后果相反，
+/// 静默二选一是最不该有的行为，故用 `-` 显式表达空集。
+#[test]
+fn skills_allow_sentinel_distinguishes_empty_from_unset() {
+    let _env_guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _restore = EnvGuard(vec![("AGENT_SKILLS_ALLOW", std::env::var("AGENT_SKILLS_ALLOW").ok())]);
+
+    std::env::remove_var("AGENT_SKILLS_ALLOW");
+    assert_eq!(
+        react_agent_agent_loop::skills_allow_snapshot(),
+        None,
+        "未配置 = 不限制"
+    );
+
+    std::env::set_var("AGENT_SKILLS_ALLOW", "-");
+    assert_eq!(
+        react_agent_agent_loop::skills_allow_snapshot(),
+        Some(Vec::new()),
+        "哨兵 - = 空集"
+    );
+
+    std::env::set_var("AGENT_SKILLS_ALLOW", "a, b ,c");
+    assert_eq!(
+        react_agent_agent_loop::skills_allow_snapshot(),
+        Some(vec!["a".to_string(), "b".to_string(), "c".to_string()]),
+        "逗号分隔要 trim"
+    );
+
+    std::env::set_var("AGENT_SKILLS_ALLOW", " , ");
+    assert_eq!(
+        react_agent_agent_loop::skills_allow_snapshot(),
+        None,
+        "只含分隔符的值按未配置处理（空集只能由哨兵触发）"
+    );
+}
+
+/// 工具白名单与技能白名单共用同一解析器，故三态语义必须**逐字相同**。
+///
+/// 这不是「顺手多测一条」：技能与工具两个键由同一个 `parse_name_list` 解析，一旦有人
+/// 为了「工具用别的分隔符」把函数掰成两半，两条用例会立刻分叉——技能侧仍绿、工具侧
+/// 变红，比两处各写一份 `split(',')` 更容易发现。反证设计：把工具键的解析改成
+/// `filter(|s| !s.is_empty())` 之外的任何「空即空集」写法，第 4 段会红。
+#[test]
+fn tools_allow_sentinel_matches_skills_semantics() {
+    let _env_guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _restore = EnvGuard(vec![("AGENT_TOOLS_ALLOW", std::env::var("AGENT_TOOLS_ALLOW").ok())]);
+
+    std::env::remove_var("AGENT_TOOLS_ALLOW");
+    assert_eq!(
+        react_agent_agent_loop::tools_allow_snapshot(),
+        None,
+        "未配置 = 不限制（存量实例行为必须不变）"
+    );
+
+    std::env::set_var("AGENT_TOOLS_ALLOW", "-");
+    assert_eq!(
+        react_agent_agent_loop::tools_allow_snapshot(),
+        Some(Vec::new()),
+        "哨兵 - = 空集（一个工具都不许调）"
+    );
+
+    std::env::set_var("AGENT_TOOLS_ALLOW", "read_file, act_exec ,call_agent");
+    assert_eq!(
+        react_agent_agent_loop::tools_allow_snapshot(),
+        Some(vec![
+            "read_file".to_string(),
+            "act_exec".to_string(),
+            "call_agent".to_string()
+        ]),
+        "逗号分隔要 trim（运维手写配置常带空格）"
+    );
+
+    std::env::set_var("AGENT_TOOLS_ALLOW", " , ");
+    assert_eq!(
+        react_agent_agent_loop::tools_allow_snapshot(),
+        None,
+        "只含分隔符的值按未配置处理——与技能侧同一判据，不许分叉"
+    );
+}
+
+/// P0 解耦本身：设了 `AGENT_SYSTEM_PROMPT` **不再**顺带关掉技能附录。
+///
+/// 这是多专业 agent 的常态——`role` 钉人格（走 override），`skills_allow` 收窄技能
+/// （走附录），两者必须能并存。旧实现把二者绑死，钉了人格就连技能列表一起丢掉。
+#[tokio::test]
+async fn override_persona_keeps_skills_appendix() {
+    let _env_guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _restore = EnvGuard(vec![
+        ("AGENT_SYSTEM_PROMPT", std::env::var("AGENT_SYSTEM_PROMPT").ok()),
+        ("AGENT_SKILLS_APPENDIX", std::env::var("AGENT_SKILLS_APPENDIX").ok()),
+    ]);
+    std::env::set_var("AGENT_SYSTEM_PROMPT", "YOU ARE A DATA ANALYST");
+    std::env::remove_var("AGENT_SKILLS_APPENDIX");
+
+    let captured = Arc::new(Mutex::new(Vec::<Vec<Value>>::new()));
+    let llm_script = vec![json!({"ok": true, "content": "done", "tool_calls": [], "model": "mock", "finish_reason": "stop"})];
+    let kernel = boot(vec![
+        mock_memory(Arc::new(Mutex::new(vec![]))),
+        mock_llm_capturing(llm_script, captured.clone()),
+        mock_tools(json!({"ok": true})),
+        mock_assets("BODY"),
+        agent_loop(8),
+    ])
+    .await;
+    chat(&kernel, "hi").await;
+
+    let cap = captured.lock().unwrap();
+    let system = cap[0][0]["content"].as_str().unwrap();
+    assert!(system.starts_with("YOU ARE A DATA ANALYST"), "人格须来自 override: {system}");
+    assert!(
+        system.contains("- demo: A demo skill."),
+        "钉了人格之后技能附录仍须在（P0 解耦失败）: {system}"
+    );
 }

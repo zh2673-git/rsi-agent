@@ -1,0 +1,3 @@
+@media (max-width: 720px) {
+  .vgrid { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); }
+}

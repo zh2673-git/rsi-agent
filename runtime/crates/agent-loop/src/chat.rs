@@ -6,8 +6,9 @@
 //! `text_attach_limit` / `base64_decode_utf8`）与历史窗口（`apply_history_limit`）。
 
 use super::budget::{is_transient_kernel_err, is_transient_llm_error, ChatBudget, StopReason, UsageAcc, WRAP_UP_DEADLINE};
+use super::call_agent::call_agent_spec;
 use super::config::AgentLoopConfig;
-use super::subagent::task_spec;
+use super::subagent::{handoff_section, task_spec, BudgetSnap};
 use super::tools_exec::truncate_chars;
 use super::trace::stream_file_for;
 use super::*;
@@ -702,7 +703,7 @@ impl AgentLoopPlugin {
         // 失败静默（无文件/坏 JSON/空画像 → 空串），画像坏了不能拖垮 chat。
         let profile_ctx = super::profile_ctx::profile_context();
         // `AGENT_SYSTEM_PROMPT`（`system_prompt_override`）文档承诺「整体覆盖」，但下面这条
-        // format! 会把三样东西**并列拼进去**：技能附录、看板引用上下文、习惯画像。于是
+        // format! 会把三样东西**并列拼进去**：看板引用上下文、习惯画像、记忆时间轴。于是
         // 「覆盖」并没有真正覆盖——运维钉死提示词后，仍会被追加「你以为的 + 你没要的」。
         //
         // 这不只是语义不符，还有个更硬的问题：这三段的内容取决于**本机状态**
@@ -711,15 +712,32 @@ impl AgentLoopPlugin {
         // 系统提示词就多一百多 token，把压缩后的工作集顶过预算 → 又触发收紧 → 窗口减半
         // → 压缩标记被裁掉，用例报「压缩标记没进上下文」，而红的原因和画像毫无可见关联。
         // 覆盖态下只留 override 本身，既兑现文档，也让钉死提示词的用例真正确定。
+        //
+        // 技能附录**不在**这里的清空名单内：它有自己的开关 `AGENT_SKILLS_APPENDIX=off`。
+        // 多专业 agent 的常态是「role 定人格（走 override）+ skills_allow 收窄技能（走附录）」
+        // ——若把附录继续挂在 override 上，钉人格就等于把技能列表一起丢掉。
         // G 轮：记忆 L2 时间轴。「上周那件事我们怎么定的」原本只有两个坏答案——读 trace
         // 原文（单会话实测 17.6 MB / 29507 条事件，塞不进上下文）或读画像（只有结论，
         // 记不住经过）。这里注入的是**最薄的一层**：最近哪几天有活、各多大；要细节让
         // 模型按天精确打开 `.rsi/memory/L2/<YYYYMMDD>.md`。只读 index.json 一个文件。
         // 与画像同一纪律：属于**输入**，不该让模型每轮花一次工具往返去取；
         // override 态下同样清空（钉死提示词时不该被追加「本机状态」）。
-        let override_on = cfg.system_prompt_override.is_some();
+        // 判定口径：`persona_pinned()`（override / 人格文件 / role 任一）。三者都在回答
+        // 「这个 agent 是谁」，都不该被追加本机状态；旧的 `system_prompt_override.is_some()`
+        // 只覆盖了其中一种，于是配了 role 的多专业 agent 会被追加看板/画像——正是这套
+        // 机制要解决的问题（同一 role 在不同机器上表现不同）。
+        let override_on = cfg.persona_pinned();
         let (skills_apx, board_ctx, profile_ctx, memory_ctx) = if override_on {
-            (String::new(), String::new(), String::new(), String::new())
+            (
+                if cfg.skills_appendix_off {
+                    String::new()
+                } else {
+                    self.skills_appendix(env, &cfg, want_skill_build, want_task_plan).await
+                },
+                String::new(),
+                String::new(),
+                String::new(),
+            )
         } else {
             (
                 self.skills_appendix(env, &cfg, want_skill_build, want_task_plan).await,
@@ -739,10 +757,23 @@ impl AgentLoopPlugin {
         let mut messages: Vec<MemoryMsg> = vec![MemoryMsg {
             role: "system".into(),
             content: Some(system),
-            tool_calls: None,
+tool_calls: None,
             tool_call_id: None,
             attachments: None,
         }];
+        // P4：交接单段**追加在末尾**（recency），且**不在** `persona_pinned()` 的清空名单内。
+        //
+        // 为什么不清空：board/profile/memory 是**本机状态**（这台机器上有什么活、记了什么），
+        // 钉死人格时不该被追加；`handoff` 是**任务上下文**（这次派活父代理交代了什么），
+        // 与人格无关——多专业 agent 恰恰是「role 定人格 + 父代理给交接单」的组合，
+        // 把它一起清掉等于让最需要交接单的那类 agent 收不到交接单。
+        //
+        // 为什么在 `format!` 之后单独追加而不是塞进 format 的第六个 `{}`：
+        // 与下面 `append_to_system`（deferred 摘要 / 批处理纪律）同一处置——追加而不重排
+        // 构造顺序，改动面最小；且它是本段最后写进 system 的内容，位置最靠近对话。
+        if let Some(sec) = req.handoff.as_deref().and_then(handoff_section) {
+            append_to_system(&mut messages, &sec);
+        }
         // 同波次多工具调用纪律（P1-D）：实测今日 3518 次工具调用 / 2397 轮 = **1.47 调用/轮**，
         // 而内核的波次并发上限是 4（chat.rs 的 wave，`join_all` 真并发）——**内核不缺能力，
         // 缺的是提示**：此前整条提示词从未告诉模型「一次回复可以发多个 tool_call」，
@@ -843,10 +874,33 @@ whole context), so a batch of 4 independent calls is ~4x cheaper than 4 sequenti
             }
         };
         tools.push(task_spec());
+        // P2：跨 agent 派活保留工具。与 task 并列下发（`visible` 稍后由 `tools` 过滤
+        // deferred 派生，故此处一次 push 即两处可见），闸①/闸⑤ 对它同样生效。
+        tools.push(call_agent_spec());
 
         // R9 清单组装：tools = 内置启用集 ∪ 当前会话已加载技能的已启用技能工具。
         // 会话技能集从 trace 重放推导（skill_loaded 事件）；失败降级为空不阻断主流程。
         let mut loaded_skills = self.trace_loaded_skills(env, &req.session_id).await;
+        // 闸 ④（会话重放）：trace 里记着的已加载技能，若现在不在白名单内，**不许复活**。
+        //
+        // 这是四道闸门里最容易被漏掉、也最致命的一道：`skill_loaded` 事件是持久化的，
+        // 白名单是配置。配置改窄之后，旧会话的 trace 仍会把它一个个重新 `skills.load` +
+        // `install_skill_tools`——工具就进池了，界面看不见，模型却能调。前三个闸做得再对，
+        // 漏了这一道，功能就是假的。判据与其它三闸共用 `skill_allowed`，不做「差不多」的判断。
+        if !loaded_skills.is_empty() {
+            let cfg = AgentLoopConfig::from_env(self.max_rounds);
+            if cfg.skills_allow.is_some() {
+                let before = loaded_skills.len();
+                loaded_skills.retain(|n| super::skills::skill_allowed(&cfg, n));
+                if before != loaded_skills.len() {
+                    tracing::info!(
+                        target: ID,
+                        "会话重放按白名单收窄：{before} → {}（被过滤的技能不会复活）",
+                        loaded_skills.len()
+                    );
+                }
+            }
+        }
         if !loaded_skills.is_empty() {
             // R18（重启恢复）：技能工具池是 tools 侧进程内存态（装载≠启用，重启即空）——
             // 重放恢复的作用域若不重装，skill_tools 空手而归、模型看不到已加载技能的工具。
@@ -904,6 +958,26 @@ whole context), so a batch of 4 independent calls is ~4x cheaper than 4 sequenti
             let spec = turn::ask_user_spec();
             tools.push(spec.clone());
             visible.push(spec);
+        }
+        // 闸①（工具白名单 `AGENT_TOOLS_ALLOW`）：白名单外的工具不下发——模型看不见。
+        //
+        // 位置必须在 `visible` 建全之后、`round_tools` 取引用之前（`Some(&visible[..])`
+        // 是借用，之后的改动不会回溯生效）。三处来源都要过这一道：tools 插件内置工具、
+        // 会话重放恢复的技能工具、以及 deferred 报名摘要里列出的名字。
+        //
+        // 这里**只**决定可见性，不是安全边界——真正的准入在 `tools_exec::act_exec`（闸⑤）。
+        // 两道都要，理由与技能白名单的四闸同：只挡清单的话，历史里出现过的工具名照样能调。
+        if cfg.tools_allow.is_some() {
+            let before = (tools.len(), visible.len());
+            tools.retain(|t| super::skills::tool_allowed(&cfg, &t.name));
+            visible.retain(|t| super::skills::tool_allowed(&cfg, &t.name));
+            if before != (tools.len(), visible.len()) {
+                tracing::info!(
+                    target: ID,
+                    "工具清单按 AGENT_TOOLS_ALLOW 收窄：tools {}→{}，visible {}→{}",
+                    before.0, tools.len(), before.1, visible.len()
+                );
+            }
         }
         // G 轮：本轮是否命中 ask_user（问题文本 + 那条调用的 id）。None = 正常跑。
         let mut paused_by_ask: Option<(String, String)> = None;
@@ -1222,7 +1296,11 @@ whole context), so a batch of 4 independent calls is ~4x cheaper than 4 sequenti
             // N 倍。现在先读任务账得到「全体已花」，把「总额 − 已花」按**本批派发个数**
             // 均分（依次递减，末位吃掉零头），于是本批各子代理的额度之和恰等于剩余额度。
             // 墙钟仍按实际剩余毫秒透传（子代理 env.deadline 取用）。
-            let budget_snaps: std::collections::HashMap<String, (Option<u64>, Option<u64>, String)> = {
+            //
+            // P4：`parent_left` 记下**切分前**的剩余，随快照传给 `run_subagent` 做第二道
+            // 钳制（`clamp_tokens`）。切分点与派发点之间隔着整个波次调度，钳制不靠
+            // 「切分逻辑不会改」这个假设。
+            let budget_snaps: std::collections::HashMap<String, BudgetSnap> = {
                 let task_ids: Vec<&str> = resp
                     .tool_calls
                     .iter()
@@ -1242,7 +1320,8 @@ whole context), so a batch of 4 independent calls is ~4x cheaper than 4 sequenti
                     let ms_left = budget
                         .deadline
                         .map(|d| d.saturating_duration_since(Instant::now()).as_millis() as u64);
-                    let mut left = budget.tokens_left.map(|t| t.saturating_sub(self.task_spent(&budget_root)));
+                    let parent_left = budget.tokens_left.map(|t| t.saturating_sub(self.task_spent(&budget_root)));
+                    let mut left = parent_left;
                     for (i, id) in task_ids.iter().enumerate() {
                         let toks = match left {
                             Some(l) => {
@@ -1252,7 +1331,10 @@ whole context), so a batch of 4 independent calls is ~4x cheaper than 4 sequenti
                             }
                             None => None,
                         };
-                        out.insert((*id).to_string(), (ms_left, toks, budget_root.clone()));
+                        out.insert(
+                            (*id).to_string(),
+                            BudgetSnap { ms_left, tokens_left: toks, root: budget_root.clone(), parent_left },
+                        );
                     }
                 }
                 out

@@ -1,0 +1,8 @@
+{
+ "id": "Q8-07",
+ "description": "新建 docs/self-evolution/06-编排B路径与外层文档.md：会话树只读契约、主区多窗格、call_agent + @ 的 B 路径说明",
+ "create": true,
+ "create_marker": "# 06 编排 B 路径与外层文档",
+ "content_file": "blocks/q8-doc06.md.txt",
+ "file": "docs/self-evolution/06-编排B路径与外层文档.md"
+}

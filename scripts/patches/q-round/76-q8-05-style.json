@@ -1,0 +1,7 @@
+{
+ "id": "Q8-05",
+ "description": "style.css：新增 #session-tree/.stree*（会话树）与 .workarea/.pane-split/.dock/#btn-dock.on（多窗格）样式及窄屏回落",
+ "file": "runtime/crates/host/web-dist/style.css",
+ "anchor_file": "blocks/q8-style-anchor.txt",
+ "patch_file": "blocks/q8-style-patch.txt"
+}

@@ -5,10 +5,12 @@
 //! - [`config`]：GET/PUT /api/config（llm / tools / agent 热通道 + mcp_servers 持久通道）
 //! - [`skills`]：技能 CRUD（/api/skills）与 frontmatter 校验 / origin 打标
 //! - [`misc`]：session-exists / presets / models / reveal / 多实例端点（W17）
+//! - [`groups`]：群定义 CRUD（/api/groups，P3 多智能体编排层）
 //! 本文件保留共享件：R3 附件校验（`/api/chat` 闸）。
 mod board;
 mod config;
 mod git_auth;
+mod groups;
 mod misc;
 mod profile;
 mod publish;
@@ -23,6 +25,8 @@ pub(super) use misc::{
     upstream_checkin, upstream_login, upstream_providers, upstream_start, upstream_status,
 };
 pub(super) use misc::im_sessions;
+// Q7 会话树（跨实例会话聚合）：追加在 misc 之后，保持 publish→skills 两行连续（I07-REEXPORT）。
+pub(super) use misc::{instance_sessions, sessions_overview};
 pub(super) use git_auth::get_git_auth;
 pub(super) use profile::{get_profile, post_profile};
 pub(super) use publish::{get_publish_config, post_publish_config};
@@ -34,6 +38,8 @@ pub(super) use routegroups::{
     routegroups_create, routegroups_list, routegroups_options, routegroups_rm,
     routegroups_restore, routegroups_set, routegroups_show,
 };
+// 群定义 API（P3）：同理追加在末尾——保持 publish→skills 两行连续（I07-REEXPORT 幂等判据）。
+pub(super) use groups::{groups_create, groups_delete, groups_list, groups_show};
 
 use super::bad_request;
 use serde_json::{json, Value};

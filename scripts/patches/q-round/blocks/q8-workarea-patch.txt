@@ -1,0 +1,15 @@
+  <div class="workarea" id="workarea">
+    <div id="stream">
+      <div id="lanes" hidden aria-label="车道切换"></div>
+      <div class="wrap" id="feed"></div>
+    </div>
+    <!-- Q8：主区多窗格。分隔条与停靠栏默认 hidden；文本预览在停靠栏开着时改路由到 #dock -->
+    <div class="pane-split" id="pane-split" hidden title="拖动调整停靠栏宽度"></div>
+    <aside class="dock" id="dock" hidden aria-label="停靠预览">
+      <div class="dock-head">
+        <span class="dock-title" id="dock-title">预览</span>
+        <button class="btn ghost dock-close" id="dock-close" title="收起停靠栏，回到单栏">关闭</button>
+      </div>
+      <div class="dock-body" id="dock-body"></div>
+    </aside>
+  </div>

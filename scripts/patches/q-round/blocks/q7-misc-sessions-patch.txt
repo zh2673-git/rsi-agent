@@ -1,0 +1,184 @@
+/// GET /api/instances：实例清单（扫 .instances/ + TCP 探活标注 online/offline）。
+pub(crate) async fn list_instances(stream: &mut TcpStream) -> anyhow::Result<()> {
+    let list = tokio::task::spawn_blocking(crate::instances::list_instances)
+        .await
+        .unwrap_or_default();
+    json_resp(stream, 200, json!({"ok": true, "instances": list})).await
+}
+
+/// 会话 id 的文件名口径（与 memory 插件 `[^A-Za-z0-9._-]` → `_` 同源；`main#sub-1`
+/// 落盘成 `main_sub-1.jsonl`）。traces 合并靠它判断「这条 trace 是否已有索引条目」。
+fn session_safe(id: &str) -> String {
+    id.chars()
+        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') { c } else { '_' })
+        .collect()
+}
+
+/// 会话目录 → 会话清单（只读）：`session.index.json` 的 `sessions` 为主，
+/// `traces/*.jsonl` 里索引没收的条目补在后面（索引只留最近 200 条，旧 trace 仍在盘上）。
+/// 缺文件 / 坏 JSON / 条目缺 id 一律当作「没有」，不报错——实例从未跑过对话时本就没有。
+fn sessions_in_dir(dir: &std::path::Path) -> Vec<Value> {
+    let mut rows: Vec<Value> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    if let Ok(text) = std::fs::read_to_string(dir.join("session.index.json")) {
+        if let Ok(v) = serde_json::from_str::<Value>(&text) {
+            if let Some(arr) = v.get("sessions").and_then(Value::as_array) {
+                for s in arr {
+                    let Some(id) = s.get("id").and_then(Value::as_str) else {
+                        continue;
+                    };
+                    if !seen.insert(session_safe(id)) {
+                        continue;
+                    }
+                    rows.push(json!({
+                        "id": id,
+                        "title": s.get("title").cloned().unwrap_or(json!("")),
+                        "updated_at": s.get("updated_at").cloned().unwrap_or(json!(0)),
+                        "event_count": s.get("event_count").cloned().unwrap_or(json!(0)),
+                    }));
+                }
+            }
+        }
+    }
+    // traces 补充：索引里没提到但 trace 文件还在（索引截断 / 手工清理过的盘）
+    if let Ok(rd) = std::fs::read_dir(dir.join("traces")) {
+        for entry in rd.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()) != Some("jsonl") {
+                continue;
+            }
+            let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            if stem.is_empty() || !seen.insert(stem.to_string()) {
+                continue;
+            }
+            let updated_at = std::fs::metadata(&path)
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_millis() as u64)
+                .unwrap_or(0);
+            let event_count = {
+                use std::io::BufRead;
+                std::fs::File::open(&path)
+                    .map(|f| {
+                        std::io::BufReader::new(f)
+                            .lines()
+                            .filter(|l| l.as_deref().map(|s| !s.trim().is_empty()).unwrap_or(false))
+                            .count()
+                    })
+                    .unwrap_or(0)
+            };
+            rows.push(json!({
+                "id": stem,
+                "title": "",
+                "updated_at": updated_at,
+                "event_count": event_count,
+                "trace_only": true,
+            }));
+        }
+    }
+    // 最近更新的排前面（同一时间戳按 id 稳定排序，免得两次请求顺序飘）
+    rows.sort_by(|a, b| {
+        let ka = (a.get("updated_at").and_then(Value::as_u64).unwrap_or(0), a.get("id").and_then(Value::as_str).unwrap_or("").to_string());
+        let kb = (b.get("updated_at").and_then(Value::as_u64).unwrap_or(0), b.get("id").and_then(Value::as_str).unwrap_or("").to_string());
+        kb.cmp(&ka)
+    });
+    rows
+}
+
+/// 本机会话目录：`MEMORY_DATA_DIR`，缺省 `<workspace>/plugins/memory/data`——与
+/// `files.rs::undo_dir` 同一判定口径（改一处要同改）。本机 = 自己进程，不探活。
+fn local_memory_dir() -> PathBuf {
+    match std::env::var("MEMORY_DATA_DIR") {
+        Ok(v) if !v.trim().is_empty() => PathBuf::from(v.trim()),
+        _ => config::workspace_dir().join("plugins").join("memory").join("data"),
+    }
+}
+
+/// 会话树里的一条实例记录（纯组装：读盘与探活都在外面做，才好测）。
+fn sessions_entry(name: &str, workspace: Value, online: bool, local: bool, sessions: Vec<Value>) -> Value {
+    json!({
+        "name": name,
+        "workspace": workspace,
+        "online": online,
+        "local": local,
+        "sessions": sessions,
+    })
+}
+
+/// 会话聚合本体（纯函数）：本机一条 + 每个注册实例一条，各带 workspace / online。
+/// 离线实例**仍出现在树里**（前端整组置灰，用户看得见「那台机器上还有会话」），
+/// 但 sessions 给空数组：不去读未被本进程管辖、随时在变的磁盘目录，也不替它猜。
+/// 在线实例目录缺失/坏 JSON → 也是空数组，不报错。
+fn sessions_overview_in(
+    root: &std::path::Path,
+    local_dir: &std::path::Path,
+    local_ws: &str,
+    instances: &[Value],
+) -> Vec<Value> {
+    let mut out = vec![sessions_entry(
+        "",
+        json!(local_ws),
+        true,
+        true,
+        sessions_in_dir(local_dir),
+    )];
+    for m in instances {
+        let name = m.get("name").and_then(Value::as_str).unwrap_or("");
+        // 名字要进路径：必须过同一套校验（instance.json 可被手工改过，含 `/`、`..` 一律跳过）
+        if name.is_empty() || crate::instances::validate_name(name).is_err() {
+            continue;
+        }
+        let ws = m.get("workspace").cloned().unwrap_or(Value::Null);
+        let online = m.get("online").and_then(Value::as_bool).unwrap_or(false);
+        let dir = root.join(name).join("memory");
+        let sessions = if online { sessions_in_dir(&dir) } else { Vec::new() };
+        out.push(sessions_entry(name, ws, online, false, sessions));
+    }
+    out
+}
+
+/// GET /api/sessions：跨实例会话树数据（只读）：本机 + 全部注册实例，各带
+/// workspace / online / sessions。工作区分组与离线置灰交前端。
+pub(crate) async fn sessions_overview(stream: &mut TcpStream) -> anyhow::Result<()> {
+    let list = tokio::task::spawn_blocking(|| {
+        let metas = crate::instances::list_instances();
+        sessions_overview_in(
+            &crate::instances::instances_root(),
+            &local_memory_dir(),
+            &config::workspace_root(),
+            &metas,
+        )
+    })
+    .await
+    .unwrap_or_default();
+    json_resp(stream, 200, json!({"ok": true, "instances": list})).await
+}
+
+/// GET /api/instances/<name>/sessions：单个实例的会话清单（只读）。名字非法 → 400；
+/// 身份探活失败（离线 / 未注册 / meta 坏）→ 200 + online:false + sessions:[]，
+/// 与 `GET /api/sessions` 对离线实例的口径一致（探活失败即空，不当成错误）。
+pub(crate) async fn instance_sessions(stream: &mut TcpStream, name: &str) -> anyhow::Result<()> {
+    if let Err(e) = crate::instances::validate_name(name) {
+        return json_resp(stream, 400, bad_request(e, Some("name"))).await;
+    }
+    let owned = name.to_string();
+    let probe = owned.clone();
+    let (sessions, online) = tokio::task::spawn_blocking(move || {
+        // agent_target 是「名字 → 已验证端口」的唯一入口（fail-closed，见 instances.rs）
+        let online = crate::instances::agent_target(&probe).is_ok();
+        let dir = crate::instances::instances_root().join(&probe).join("memory");
+        let rows = if online { sessions_in_dir(&dir) } else { Vec::new() };
+        (rows, online)
+    })
+    .await
+    .unwrap_or_default();
+    json_resp(
+        stream,
+        200,
+        json!({"ok": true, "name": owned, "online": online, "sessions": sessions}),
+    )
+    .await
+}

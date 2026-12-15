@@ -1,0 +1,7 @@
+{
+ "id": "Q8-02",
+ "description": "index.html：在 media-site.js 之后引入 /vendor/app-sessions.js（会话树 + 主区多窗格逻辑）",
+ "file": "runtime/crates/host/web-dist/index.html",
+ "anchor_file": "blocks/q8-index-script-anchor.txt",
+ "patch_file": "blocks/q8-index-script-patch.txt"
+}

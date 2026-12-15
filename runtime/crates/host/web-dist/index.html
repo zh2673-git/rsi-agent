@@ -40,6 +40,10 @@
        章节清单来自 .rsi/board.json 的 layout.sections（scripts/board.py layout 可读写），
        前端只认三类 kind + 封闭枚举参数——插件化指加章节不改前端，有约束指
        能加的东西是白名单，不是任意 DOM（见 docs/self-evolution/02 文档）。 -->
+  <!-- Q8：左栏首位会话树（只读视图，数据来自 GET /api/sessions）。
+       必须与 #board-sections 并列而不能放进它：app-board.js 每 20 秒把
+       #board-sections 的 innerHTML 整段重建，嵌进去的节点会被清掉。 -->
+  <div id="session-tree"></div>
   <div id="board-sections"></div>
 
   <div class="sec-foot">
@@ -56,11 +60,23 @@
     <span class="status" id="status"></span>
     <button class="treebtn" id="btn-board" title="任务看板：摊开看人财物 / 计划 / 验收 / 分解（Esc 关闭）"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M3 10h18"/></svg> 看板</button>
     <button class="treebtn" id="btn-tree" title="工作区文件树（只读预览/下载）"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg> 文件</button>
+    <button class="treebtn" id="btn-dock" title="并排预览：在主区右侧停靠一栏，与对话并排（可拖分隔条）"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg> 并排</button>
     <button class="gear" id="gear" title="配置中心：LLM / 工具 / 技能 / Agent"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2.5 12h3M18.5 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg> 设置</button>
   </header>
-  <div id="stream">
-    <div id="lanes" hidden aria-label="车道切换"></div>
-    <div class="wrap" id="feed"></div>
+  <div class="workarea" id="workarea">
+    <div id="stream">
+      <div id="lanes" hidden aria-label="车道切换"></div>
+      <div class="wrap" id="feed"></div>
+    </div>
+    <!-- Q8：主区多窗格。分隔条与停靠栏默认 hidden；文本预览在停靠栏开着时改路由到 #dock -->
+    <div class="pane-split" id="pane-split" hidden title="拖动调整停靠栏宽度"></div>
+    <aside class="dock" id="dock" hidden aria-label="停靠预览">
+      <div class="dock-head">
+        <span class="dock-title" id="dock-title">预览</span>
+        <button class="btn ghost dock-close" id="dock-close" title="收起停靠栏，回到单栏">关闭</button>
+      </div>
+      <div class="dock-body" id="dock-body"></div>
+    </aside>
   </div>
   <footer>
     <div id="queue-box" hidden>
@@ -108,6 +124,7 @@
         <button data-tab="tools"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.8-3.8a6 6 0 0 1-7.9 7.9l-6.9 6.9a2.1 2.1 0 0 1-3-3l6.9-6.9a6 6 0 0 1 7.9-7.9z"/></svg><span>工具</span></button>
         <button data-tab="skills"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/></svg><span>技能</span></button>
         <button data-tab="agent"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="8" width="16" height="12" rx="2"/><path d="M12 4v4"/><circle cx="9" cy="14" r="1"/><circle cx="15" cy="14" r="1"/></svg><span>Agent</span></button>
+        <button data-tab="groups" title="群组：一张成员名册 + 一个编排者。往里派活由编排者 agent 在自己的会话里 @ 谁"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><circle cx="17" cy="10" r="2.4"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><path d="M15.5 14.2c2.6.3 4.5 2.5 4.5 5.8"/></svg><span>群组</span></button>
         <button data-tab="memory" title="画像与记忆：agent 对「你是谁」「这个域怎么做事」的结论"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1z"/></svg><span>记忆</span></button>
         <button data-tab="im" title="手机 IM 远程控制（钉钉 / QQ）与通用外部通道配置，同属 external_channels"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/></svg><span>通道</span></button>
         <button data-tab="publish" title="内容分发：一份稿件发到小红书 / B站 / 视频号 / 公众号"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4z"/></svg><span>分发</span></button>
@@ -301,6 +318,34 @@
         <p class="hint">frontmatter 需含 name（与目录名一致）与非空 description。保存后下轮对话自动可见；模型也可在对话中用 write_file 自建技能（技能自扩展）。</p>
       </div>
     </div>
+    <div id="tab-groups" hidden>
+      <!-- 群 = 名册不是调度器（host/src/groups.rs 模块文档）。这个面板只做两件事：
+           ① 建群（先探活全部成员，离线一律拒绝）；② 列出/删除已有名册。
+           不在这里造「选任务→派给谁」的流程：派活是编排者 agent 在会话里 @ 谁，
+           由它在自己的实例里判断——搬进 UI 就长出一个看板之外的调度器。 -->
+      <p class="hint" style="margin-top:0">
+        群 = 一张<b>成员名册</b> + 一个<b>编排者</b>，不是调度器。往里派活由编排者 agent 在自己的会话里判断
+        （它 <code>@</code> 谁，谁就接活）。建群会先<b>探活全部成员</b>：离线成员一律拒绝——
+        写进名册却派不到活，错误要拖到第一次派活才暴露。群会话固定为 <code>grp-&lt;群 id&gt;</code>，
+        第一次发言时才创建；删群只删名册，不删会话历史。
+      </p>
+      <div class="poolhead collapsible"><span class="chev"></span><span class="plabel">新建群</span></div>
+      <div class="poolbody" id="sec-groups-new">
+        <div class="field"><label>群名称（展示用，可中文）</label><input id="grp-name" placeholder="审查组"></div>
+        <div class="field"><label>群 id（小写字母/数字/连字符，1-24；中文名必须显式填）</label><input id="grp-id" placeholder="review" spellcheck="false"></div>
+        <div class="field"><label>成员名册（逗号分隔的实例名，1-8 个，全部必须在线）</label><input id="grp-members" placeholder="agent-a, agent-b"></div>
+        <div class="field"><label>编排者（必须是成员之一；留空 = 名册第一位）</label><input id="grp-orchestrator" placeholder="agent-a"></div>
+        <div class="row"><button class="btn" id="grp-create">建群</button><span class="flash" id="grp-flash"></span></div>
+      </div>
+      <div class="poolhead collapsible"><span class="chev"></span><span class="plabel">已有群</span><span class="pcnt" id="grp-cnt"></span></div>
+      <div class="poolbody" id="sec-groups-list">
+        <div class="row" style="margin:0 0 10px">
+          <button class="btn ghost" id="grp-refresh" title="重新读取群名册（并刷新成员在线状态）">刷新</button>
+          <span class="hint" style="margin:0">成员在线状态在进面板与点刷新时探活，不是实时推送。</span>
+        </div>
+        <div id="groups-list"></div>
+      </div>
+    </div>
     <div id="tab-memory" hidden>
       <!-- F2：记忆页。三块自上而下 = 三层记忆的作用范围由近到远：
            ① 画像（长期结论，每轮注入）② 域（同一条结论在不同场合的不同版本）
@@ -433,5 +478,7 @@
 <script src="/vendor/app-board.js" defer></script>
 <script src="/vendor/app-update.js" defer></script>
 <script src="/vendor/media-site.js" defer></script>
+<!-- Q8：会话树 + 主区多窗格（只读视图；不改既有 7 个模块，故单列一个脚本） -->
+<script src="/vendor/app-sessions.js" defer></script>
 </body>
 </html>

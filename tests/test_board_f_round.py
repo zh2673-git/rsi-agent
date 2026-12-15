@@ -184,7 +184,10 @@ class CapabilityOverviewTest(unittest.TestCase):
         """
         man = read(SETTINGS_MANIFEST_JS)
         entries = re.findall(r'tab: "([a-z]+)"[\s\S]*?summary: (\[[^\]]*\])', man)
-        self.assertEqual(len(entries), 7, f"summary 条数不对: {[e[0] for e in entries]}")
+        tabs = re.findall(r'tab: "([a-z]+)"', man)
+        # 不写死条数：页签名单是 manifest 的事实，测试只对账「每个 tab 恰好一条 summary」。
+        self.assertEqual([e[0] for e in entries], tabs,
+                         f"summary 与页签名单不一致: tab={tabs} summary={[e[0] for e in entries]}")
         for tab, body in entries:
             rows = re.findall(r'\{[^}]*\}', body)
             self.assertTrue(rows, f"{tab} 的 summary 是空的")

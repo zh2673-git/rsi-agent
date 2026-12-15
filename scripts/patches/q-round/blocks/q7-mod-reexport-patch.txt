@@ -1,0 +1,3 @@
+pub(super) use misc::im_sessions;
+// Q7 会话树（跨实例会话聚合）：追加在 misc 之后，保持 publish→skills 两行连续（I07-REEXPORT）。
+pub(super) use misc::{instance_sessions, sessions_overview};

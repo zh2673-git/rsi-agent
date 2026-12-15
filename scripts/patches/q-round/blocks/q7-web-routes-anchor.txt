@@ -1,0 +1,1 @@
+        ("GET", "/api/instances") => api::list_instances(&mut stream).await,

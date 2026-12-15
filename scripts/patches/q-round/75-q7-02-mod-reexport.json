@@ -1,0 +1,7 @@
+{
+ "id": "Q7-02",
+ "description": "web/api/mod.rs：re-export sessions_overview / instance_sessions（追加在 misc 之后，不动 publish→skills 连续行）",
+ "file": "runtime/crates/host/src/web/api/mod.rs",
+ "anchor_file": "blocks/q7-mod-reexport-anchor.txt",
+ "patch_file": "blocks/q7-mod-reexport-patch.txt"
+}

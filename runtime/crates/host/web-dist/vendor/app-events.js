@@ -145,6 +145,18 @@ function render(ev) {
       processBody.appendChild(card);
       break;
     }
+    case "agent_call": {
+      // P2：跨实例派活的答复卡。答复发生在**另一个实例**里，本窗口收不到它的 SSE，
+      // 故 host 在派活成功后往本会话 trace 补一条 `agent_call`（正文在 `answer`）。
+      // 不用 `.ev.assistant` 之外的样式族：它和 assistant 卡一样是「一段可读的答案」，
+      // 只是来源是别的 agent，差异用 `.who` 里的 `@名字` 表达。
+      const ans = ev.answer == null ? "" : (typeof ev.answer === "string" ? ev.answer : JSON.stringify(ev.answer));
+      const secs = ev.elapsed_ms ? ` · ${(ev.elapsed_ms / 1000).toFixed(1)}s` : "";
+      const card = el(`<div class="ev assistant"><div class="card agentcall"><div class="meta"><span class="who">@${esc(ev.agent ?? "agent")}</span><span>跨实例派活${secs}</span></div><div class="md"></div></div></div>`);
+      card.querySelector(".md").innerHTML = md(ans || "（对方未返回正文）");
+      feed.appendChild(card);
+      break;
+    }
     case "error": {
       const em = ev.message;
       const emsg = typeof em === "string" ? em : (em && em.message) ? em.message : (em ? JSON.stringify(em) : "");
@@ -227,7 +239,7 @@ function connect(after, useCache) {
 }
 connect();
 // W17：实例名徽章随启动渲染（loadConfig 仅在打开设置/保存时触发，启动路径须单独补）
-api("GET", "/api/config").then((v) => showInstBadge(v.config?.instance_name ?? "")).catch(() => {});
+api("GET", "/api/config").then((v) => { instName = v.config?.instance_name ?? ""; showInstBadge(instName); }).catch(() => {});
 // W17：header 显示当前工作区文件夹名（主窗口启动即绑定工作区，选新文件夹只在「新窗口」时发生）
 api("GET", "/api/tree?limit=1").then((t) => {
   const name = String(t.root || "").replace(/\\\\\?\\/, "").replace(/[\\/]+$/, "").split(/[\\/]/).pop();
@@ -272,6 +284,98 @@ function renderAtts() {
     item.querySelector(".rm").onclick = () => { pendingAtts.splice(i, 1); renderAtts(); };
     box.appendChild(item);
   });
+}
+
+// ── P2 `@` 派活候选：composer 里打 `@` 弹已注册 agent 名 ──
+// 数据源走既有的 `GET /api/instances`（已含 name/online），不为候选列表新增路由；
+// 结果缓存 30s——实例增减不频繁，而每次按键都探活会把输入框拖卡。
+// 与 host 侧 `agents::parse_at` 严格同口径：**只有消息开头**的 `@token` 算候选
+// （一句里出现多个 `@` 时无法判断派给谁，候选弹出来只会误导）。
+let instName = ""; // 本实例名（与 W17 徽章同源）：候选里排除自己
+let atMenu = null, atItems = [], atSel = 0, atCache = { at: 0, list: [] }, atInflight = null;
+
+async function atNames() {
+  if (Date.now() - atCache.at < 30000) return atCache.list;
+  if (atInflight) return atInflight; // 并发按键只发一次请求
+  atInflight = (async () => {
+    let list = [];
+    try {
+      const v = await fetch("/api/instances").then((r) => r.json());
+      const selfPort = Number(location.port || 0);
+      list = (v.instances ?? [])
+        .filter((i) => i.name && i.name !== instName && !(selfPort && i.port === selfPort))
+        // 在线优先：离线实例派活必然失败（host 侧要过 identity_alive），
+        // 但不隐藏——用户可能刚启动它，列表刷新前先看见比看不见强。
+        .sort((a, b) => (b.online ? 1 : 0) - (a.online ? 1 : 0));
+    } catch { /* 列表拿不到就当作没有候选，不影响发送 */ }
+    atCache = { at: Date.now(), list };
+    return list;
+  })();
+  try { return await atInflight; } finally { atInflight = null; }
+}
+// 预热：实测 50+ 实例并行探活要 3s 起（离线实例每个 connect 失败退 ~1-2s），
+// 等用户打下 `@` 才开始拉会让候选菜单迟迟不出现。页面空闲时先拉一次。
+setTimeout(() => { atNames(); }, 1500);
+
+// 光标前是「可选空白 + @ + 无空白 token」→ 返回 token；否则 null。
+function atQuery() {
+  const pos = input.selectionStart ?? 0;
+  const m = input.value.slice(0, pos).match(/^(\s*)@([^\s@]*)$/);
+  return m ? m[2] : null;
+}
+
+function atClose() {
+  if (atMenu) atMenu.hidden = true;
+  atItems = [];
+}
+
+function atRender() {
+  if (!atMenu) {
+    atMenu = el(`<div class="at-menu" hidden></div>`);
+    document.body.appendChild(atMenu); // 挂 body + position:fixed：footer 会裁剪/滚动，挂里面会错位
+  }
+  const r = input.getBoundingClientRect();
+  atMenu.style.left = `${Math.round(r.left)}px`;
+  atMenu.style.width = `${Math.min(Math.round(r.width), 360)}px`;
+  atMenu.style.bottom = `${Math.round(window.innerHeight - r.top + 8)}px`;
+  atMenu.innerHTML = "";
+  atItems.forEach((it, i) => {
+    const row = el(`<div class="at-item${i === atSel ? " sel" : ""}"><span class="at-dot ${it.online ? "on" : ""}"></span><span class="at-nm">${esc(it.name)}</span></div>`);
+    // mousedown 而非 click：click 之前 textarea 已 blur，菜单会先被关掉
+    row.addEventListener("mousedown", (e) => { e.preventDefault(); atPick(i); });
+    atMenu.appendChild(row);
+  });
+  atMenu.hidden = false;
+}
+
+async function atRefresh() {
+  const q = atQuery();
+  if (q === null) return atClose();
+  // 看板引用（`@T-…` / `@I-…`）不进候选：那是本机任务上下文，不是派活
+  if (/^[TI]-/.test(q)) return atClose();
+  const all = await atNames();
+  const low = q.toLowerCase();
+  const hits = all.filter((i) => i.name.toLowerCase().includes(low));
+  if (!hits.length) return atClose();
+  atItems = hits; atSel = 0; atRender();
+}
+
+// 选中即把 `@token` 换成 `@名字 `（保留用户已打的正文）
+function atPick(i) {
+  const it = atItems[i];
+  if (!it) return atClose();
+  const pos = input.selectionStart ?? 0;
+  const before = input.value.slice(0, pos);
+  const m = before.match(/^(\s*)@([^\s@]*)$/);
+  if (!m) return atClose();
+  const at = m[1].length; // `@` 的位置（跳过前导空白）
+  const after = input.value.slice(pos).replace(/^\s+/, "");
+  input.value = `${input.value.slice(0, at)}@${it.name} ${after}`;
+  const caret = at + 1 + it.name.length + 1;
+  input.setSelectionRange(caret, caret);
+  atClose();
+  input.focus();
+  input.dispatchEvent(new Event("input")); // 触发高度自适应（不会重开候选：光标后已有空格）
 }
 
 // Q 轮：发送 = 入队 + 单消费者。运行中连发只入队、不发 fetch；每条在 drain 的
@@ -343,6 +447,21 @@ stopBtn.onclick = async () => {
   finally { stopBtn.disabled = false; }
 };
 input.addEventListener("keydown", (e) => {
+  // P2：`@` 候选打开时先吃导航键——否则 Enter 会既选候选又发送，↑↓ 会跳光标
+  if (atMenu && !atMenu.hidden && atItems.length) {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      atSel = (atSel + (e.key === "ArrowDown" ? 1 : atItems.length - 1)) % atItems.length;
+      atRender();
+      return;
+    }
+    if (e.key === "Enter" || e.key === "Tab") {
+      e.preventDefault();
+      atPick(atSel);
+      return;
+    }
+    if (e.key === "Escape") { e.preventDefault(); atClose(); return; }
+  }
   if (e.key === "Enter" && !e.shiftKey) {
     e.preventDefault();
     if (e.altKey) interruptAndSend();  // Alt+Enter：硬插队（打断当前，本条先跑，原条回头续跑）
@@ -351,6 +470,8 @@ input.addEventListener("keydown", (e) => {
     e.preventDefault(); stopBtn.onclick(); // Esc：硬中断并退回队列
   }
 });
+input.addEventListener("input", () => { atRefresh(); });
+input.addEventListener("blur", () => { setTimeout(atClose, 120); }); // 等 mousedown 先跑完
 // V15（I-20261115-04）：撤掉 composer 旁的独立「插队」键。
 // 用户原话：「不需要单独在发送旁边显示插队按钮，就是有了新任务后它会自动排队，
 // 然后在排队的哪里有插队的选项发送过去就好了。」

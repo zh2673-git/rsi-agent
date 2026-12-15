@@ -1,0 +1,7 @@
+{
+ "id": "Q7-01",
+ "description": "misc.rs：新增只读 sessions_in_dir / sessions_overview（GET /api/sessions）与 instance_sessions（GET /api/instances/<name>/sessions）",
+ "file": "runtime/crates/host/src/web/api/misc.rs",
+ "anchor_file": "blocks/q7-misc-sessions-anchor.txt",
+ "patch_file": "blocks/q7-misc-sessions-patch.txt"
+}

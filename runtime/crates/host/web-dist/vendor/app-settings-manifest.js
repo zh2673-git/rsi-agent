@@ -97,6 +97,18 @@ window.RSI_SETTINGS = [
     ],
   },
   {
+    tab: "groups", title: "群组", group: "run",
+    summary: [{ id: "ov-groups", label: "群名册", anchor: "groups-list", icon: "route" }],
+    aliases: ["群组", "群聊", "群名册", "名册", "多智能体", "协作", "编排", "派活"],
+    fields: [
+      { anchor: "grp-name", label: "群名称", aliases: ["名字", "群名", "展示名"], kind: "" },
+      { anchor: "grp-id", label: "群 id", aliases: ["标识", "短名", "编号"], kind: "" },
+      { anchor: "grp-members", label: "成员名册", aliases: ["成员", "加入", "智能体", "在线"], kind: "" },
+      { anchor: "grp-orchestrator", label: "编排者", aliases: ["负责", "主持", "派活"], kind: "" },
+      { anchor: "groups-list", label: "已有群", aliases: ["群列表", "删除", "离线"], kind: "block" },
+    ],
+  },
+  {
     tab: "memory", title: "记忆", group: "memory",
     summary: [{ id: "ov-mem", label: "画像", anchor: "mem-body", icon: "dots" }, { id: "ov-dom", label: "当前域", anchor: "mem-body", icon: "route" }],
     aliases: ["记忆", "画像", "观察", "域", "记住", "关于我"],

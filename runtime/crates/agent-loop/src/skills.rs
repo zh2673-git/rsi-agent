@@ -38,11 +38,114 @@ pub(super) fn clamp_desc(desc: &str) -> String {
     format!("{}{}", body.trim_end(), DESC_ELLIPSIS)
 }
 
+/// 技能白名单判定（四道闸门的**唯一判据**）。
+///
+/// 为什么只留一个函数：白名单必须在四个地方同时生效（目录过滤 / 加载准入 / 安装准入 /
+/// 会话重放），任何一处写成「差不多」的判断，功能就会变成假的——界面上看不见技能，
+/// 它却仍能被装载、仍能调工具、重启后还会被 trace 重放复活。四处共用同一判据是唯一
+/// 能让「四闸等价」这件事可审计的办法。
+///
+/// `None` = 不限制；`Some([])` = 一个都不许（哨兵 `-` 配置而来）。
+pub(super) fn skill_allowed(cfg: &AgentLoopConfig, name: &str) -> bool {
+    match &cfg.skills_allow {
+        None => true,
+        Some(list) => {
+            let n = name.trim();
+            !n.is_empty() && list.iter().any(|a| a == n)
+        }
+    }
+}
+
+/// 工具白名单判定（`AGENT_TOOLS_ALLOW`）——与 `skill_allowed` 同形同语义。
+///
+/// 为什么工具也要白名单：技能白名单只收窄「装哪个技能」，而一个技能装进来往往带 1-3 件
+/// 工具；此外 tools 插件本身就有 10+ 件内置工具（bash / write_file / publish ...）。
+/// 「这个 agent 只许读、不许写」这类角色约束，只能落在工具这一层。
+///
+/// 与技能白名单同一纪律：判定只写一次，清单收窄（`chat.rs`）与执行准入
+/// （`tools_exec.rs::act_exec`）共用本函数，任何一处另写判断都会让白名单变成装饰。
+pub(super) fn tool_allowed(cfg: &AgentLoopConfig, name: &str) -> bool {
+    match &cfg.tools_allow {
+        None => true,
+        Some(list) => {
+            let n = name.trim();
+            !n.is_empty() && list.iter().any(|a| a == n)
+        }
+    }
+}
+
+/// 工具白名单拒绝的确定性回喂（与 `skill_denied` 同形，只换 reason 与字段名）。
+///
+/// `details.reason` 用 `tool_not_allowed`（不是 `skill_not_allowed`）：前端与用例据此
+/// 分辨是哪一道闸拒的——两者文案相近，混用会让「技能配错了」和「工具配错了」看起来
+/// 是同一个故障。错误码沿用 `K400`，理由同 `skill_denied`。
+pub(super) fn tool_denied(name: &str, allow: &[String]) -> Value {
+    json!({
+        "ok": false,
+        "error": {
+            "code": "K400",
+            "field": name,
+            "message": format!(
+                "工具 {name:?} 不在本 agent 的白名单内，不可调用。可用工具: {}",
+                if allow.is_empty() { "（空）".to_string() } else { allow.join(", ") }
+            ),
+            "details": { "reason": "tool_not_allowed", "tool": name, "allow": allow }
+        }
+    })
+}
+
+/// 白名单拒绝的确定性回喂（闸 ②③ 共用）。
+///
+/// 用 `K400 + details.reason` 而不是新错误码：`K403` 已被占用
+/// （`lib.rs` 的取消/权限分支），另造码会让前端错误分支多一处必须同步的映射。
+/// `details` 里带上白名单本身，模型才能自己改口（改用允许的技能），而不是反复重试。
+pub(super) fn skill_denied(name: &str, allow: &[String], what: &str) -> Value {
+    json!({
+        "ok": false,
+        "error": {
+            "code": "K400",
+            "message": format!(
+                "技能 {name:?} 不在本 agent 的白名单内（{what}），不可装载。可用技能: {}",
+                if allow.is_empty() { "（空）".to_string() } else { allow.join(", ") }
+            ),
+            "details": { "reason": "skill_not_allowed", "skill": name, "allow": allow }
+        }
+    })
+}
+
 impl AgentLoopPlugin {
-    /// 提示词组装链（07 §2.1）：cfg 覆盖（env 单点解析，E3）> WORKSPACE_ROOT/SYSTEM.md > PROMPT 具名模板（assets）> 内置缺省。
+    /// 提示词组装链（07 §2.1）：cfg 覆盖（env 单点解析，E3）> 人格文件 > `role` 一句话
+    /// > WORKSPACE_ROOT/SYSTEM.md > PROMPT 具名模板（assets）> 内置缺省。
+    ///
+    /// 前三级（override / 人格文件 / role）都算「人格已钉死」：它们描述的是「这个 agent
+    /// 是谁」，与机器状态无关。多 agent 场景下同一份 `role` 必须跑在不同机器上表现一致，
+    /// 故 `chat.rs` 见到 `persona_pinned()` 就不追加看板/画像/记忆（理由见那里的长注释）。
+    ///
+    /// 人格文件读不到时**不静默**：warn 后继续往下走（回落到 role → SYSTEM.md → …）。
+    /// 静默回落是配置项最坏的失败形态——面板里写着「已配置人格」，跑起来却是缺省人格，
+    /// 而唯一的证据是一句没人看的日志。至少要让运维能凭日志找到这里。
     pub(super) async fn resolve_system_prompt(&self, src: &Envelope, cfg: &AgentLoopConfig) -> String {
         if let Some(s) = &cfg.system_prompt_override {
             return s.clone();
+        }
+        if let Some(path) = &cfg.system_prompt_file {
+            match std::fs::read_to_string(path) {
+                Ok(s) if !s.trim().is_empty() => return s,
+                Ok(_) => tracing::warn!(
+                    target: ID,
+                    "AGENT_SYSTEM_PROMPT_FILE={} 是空文件，回落到 AGENT_ROLE",
+                    path.display()
+                ),
+                Err(e) => tracing::warn!(
+                    target: ID,
+                    "AGENT_SYSTEM_PROMPT_FILE={} 读取失败（{e}），回落到 AGENT_ROLE",
+                    path.display()
+                ),
+            }
+        }
+        if let Some(role) = &cfg.role {
+            // 角色是「一句话人格」，不是整段提示词：不替用户补空行，也不包标题。
+            return role.clone();
         }
         if let Ok(ws) = std::env::var("WORKSPACE_ROOT") {
             if let Ok(s) = std::fs::read_to_string(std::path::Path::new(&ws).join("SYSTEM.md")) {
@@ -79,15 +182,16 @@ impl AgentLoopPlugin {
         want_skill_build: bool,
         want_task_plan: bool,
     ) -> String {
-        // `AGENT_SYSTEM_PROMPT` 文档写的是「整体覆盖」，但那只是 `resolve_system_prompt`
-        // 的**第一环**——本附录在 chat.rs 里是**并列拼接**的，于是「覆盖」并没有真正覆盖：
-        // 运维用该变量钉死提示词后，附录仍照旧追加，系统提示词变成「你以为的 + 你没要的」。
+        // 附录由**独立开关** `AGENT_SKILLS_APPENDIX=off` 关闭，不再靠「设了
+        // `AGENT_SYSTEM_PROMPT`」间接关闭。
         //
-        // 后果有两层：其一，语义与文档不符（用户设了覆盖却不生效）；其二，本附录随功能
-        // 增长而变长，而按预算精确断言的用例（token 闸 P7/P8 那一组，预算 301）会把
-        // 附录长度写进余量——任何新增段落都会让那组用例变红，红的原因却看不出与它有关。
-        // 覆盖态下不注入附录，既兑现文档语义，也让「钉死提示词」的用例真正可预期。
-        if cfg.system_prompt_override.is_some() {
+        // 旧实现把两件事绑在一起（`if cfg.system_prompt_override.is_some() { return
+        // String::new() }`），当时的理由是「覆盖态下不该被追加本机状态」，顺带让按预算
+        // 精确断言的用例（token 闸那一组，预算 301）可预期。但绑定带来的副作用是：
+        // 「钉死人格」与「关掉附录」无法分开。而多专业 agent 的常态恰恰是二者并存——
+        // `role` 决定人格（走 `AGENT_SYSTEM_PROMPT`），`skills_allow` 收窄技能（走附录），
+        // 谁都不想因为钉了人格就连技能列表一起丢掉。故此处解耦，语义各自独立。
+        if cfg.skills_appendix_off {
             return String::new();
         }
         // G 段（I-20261114-05）：技能注册表拿不到 **≠** 整段提示词都别要了。
@@ -101,7 +205,7 @@ impl AgentLoopPlugin {
         //
         // 判据：技能段的失败只该让**技能段**退化（不注入 Available skills），其余
         // 能力照旧。看板是用户唯一的进度视图，它的可用性不能挂在技能注册表上。
-        let (skills_root, skills): (String, Vec<Value>) = match self
+        let (skills_root, mut skills): (String, Vec<Value>) = match self
             .call(src, CAP_ASSETS, json!({"op": "skills.list"}), ASSETS_DEADLINE)
             .await
         {
@@ -123,6 +227,28 @@ impl AgentLoopPlugin {
             }
         };
         let mut lines = vec![String::new()];
+        // 闸 ①（目录过滤）：白名单之外的技能**不进提示词**。这是四道闸门里唯一影响
+        // 「模型是否知道该技能存在」的一道——过滤放在渲染之前，`## Available skills`
+        // 段本身也要随之消失（列表空则不渲染段头，见下）。
+        if let Some(allow) = &cfg.skills_allow {
+            let before = skills.len();
+            let kept: Vec<Value> = skills
+                .into_iter()
+                .filter(|s| {
+                    let name = s.get("name").and_then(Value::as_str).unwrap_or("");
+                    allow.iter().any(|a| a == name.trim())
+                })
+                .collect();
+            if before != kept.len() {
+                tracing::debug!(
+                    target: ID,
+                    "技能白名单收窄：{before} → {}（被过滤 {}）",
+                    kept.len(),
+                    before - kept.len()
+                );
+            }
+            skills = kept;
+        }
         if !skills.is_empty() {
             lines.push("## Available skills".into());
             lines.push(
@@ -463,6 +589,19 @@ impl AgentLoopPlugin {
         if name.trim().is_empty() {
             return json!({"ok": false, "error": {"code": "K400", "field": "name",
                 "message": "skill_install 需非空参数 {\"name\": str}（技能名）"}});
+        }
+        // 闸 ③（安装准入）：白名单外的技能不许进池。放在最前——先于 assets 往返，
+        // 也先于任何 trace 事件：拒绝不该在会话里留下「装过一半」的痕迹。
+        let cfg = AgentLoopConfig::from_env(self.max_rounds);
+        if !skill_allowed(&cfg, name) {
+            let allow = cfg.skills_allow.clone().unwrap_or_default();
+            self.trace(
+                env,
+                session_id,
+                json!({"type": "skill_denied", "skill": name.trim(), "gate": "install", "allow": allow}),
+            )
+            .await;
+            return skill_denied(name.trim(), &allow, "安装准入");
         }
         // ① 注册表取声明（unknown skill → 错误 payload 原样回喂）
         let loaded = match self

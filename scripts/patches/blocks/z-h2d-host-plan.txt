@@ -148,7 +148,7 @@ fail-closed 同一取向）；`../../etc/passwd` → `K400 非法技能名`。
 
 | 想法 | 不做的理由 |
 |---|---|
-| 把「插件/技能/MCP 市场」做成侧栏再加一个 tab | 7 个页签已挤在 419px（`index.html` L86-88 注释自证），第 8 个只剩图标。改用全屏弹窗（照 `#board-win` 先例） |
+| 把「插件/技能/MCP 市场」做成侧栏再加一个 tab | 页签条已挤在 419px（`index.html` L86-88 注释自证；2026-12-15 起共 8 个页签，第 8 个就是 groups）。改用全屏弹窗（照 `#board-win` 先例） |
 | 把技能/MCP/环境注册成 kernel 插件 | 会把热生效变冷生效；它们是数据不是插件代码 |
 | 在 UI 里直接写任务 | 任务归 agent（`board.py`），UI 只读任务 + 写灵感，`app-board.js` 有断言守着 |
 | 给 `index.html` 引新脚本文件 | `web_dist_file` 白名单只有 `index.html/style.css/app.js` + `vendor/*`，新增顶层 js 必须改 Rust |
@@ -159,7 +159,7 @@ fail-closed 同一取向）；`../../etc/passwd` → `K400 非法技能名`。
 - **P（能跑）**：`python scripts/apply-tool-patches.py --dry-run` 三条补丁 `DRY` 且无 FAIL；
   实跑后 `--dry-run` 再跑一遍应全部 `OK 已应用过/已修复`（幂等）。
 - **Q（对）**：`pytest tests/test_static_structure.py` 全绿；`test_board_f_round.py` 的
-  `test_all_tab_containers_intact` 通过；祖先链机检七个面板同父；全量 pytest 失败数 ≤ 基线 6。
+  `test_all_tab_containers_intact` 通过；祖先链机检八个面板同父（含 2026-12-15 新增的 tab-groups）；全量 pytest 失败数 ≤ 基线 6。
 - **I（像）**：刷新页面点「Agent」能看到 max_rounds…system_prompt 一组参数并可保存；
   点「记忆」只显示一份记忆面板；看板弹窗只有一个。
 

@@ -67,19 +67,41 @@ pub fn recall_workspace() -> Option<String> {
 
 /// 实例名规则：1-32 字符，不含路径/Windows 非法字符与控制字符，不为 `.`/`..`，首尾无空格/点
 /// （= Windows 目录名安全子集；允许中文等 Unicode——实例名自动取工作区文件夹名）。
+///
+/// 额外拒绝 `T-` / `I-` 前缀（大小写不敏感）：这两个前缀是**看板引用的命名空间**
+/// （`@T-20261215-06` / `@I-...`）。群聊里的 `@名字` 要按「先认看板引用、再认 agent 名」
+/// 消歧，若允许 agent 叫 `T-xxx`，同一个 `@T-xxx` 就同时是两种东西，消歧规则立刻退化成
+/// 玄学——而这类歧义只会在用户真打出 `@` 之后才暴露。故在入口就把该命名空间留给看板。
+///
+/// 大小写不敏感是刻意的：用户不会关心 `@t-1` 与 `@T-1` 的区别，消歧侧也必须同样宽松，
+/// 否则「大写拒绝、小写放过、消歧又不认小写」= 造出一个能建出来但永远 @ 不到的 agent。
 pub fn validate_name(name: &str) -> Result<(), String> {
+    if name_is_valid(name) {
+        return Ok(());
+    }
+    let head = name.chars().take(2).collect::<String>().to_ascii_uppercase();
+    if head == "T-" || head == "I-" {
+        Err("实例名不得以 T- 或 I- 开头（该前缀是看板任务/灵感引用，@ 消歧会歧义）".into())
+    } else {
+        Err("实例名需 1-32 字符，不含 / \\ : * ? \" < > | 与控制字符，首尾无空格/点".into())
+    }
+}
+
+/// 名字合法性判定（纯函数，无副作用）：`validate_name` 的判据本体，测试与消歧侧共用。
+fn name_is_valid(name: &str) -> bool {
     let invalid = |c: char| matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control();
-    let ok = !name.is_empty()
+    // 看板引用前缀（`T-` / `I-`）保留给看板，agent 名不得占用。
+    let reserved_prefix = {
+        let head = name.chars().take(2).collect::<String>().to_ascii_uppercase();
+        head == "T-" || head == "I-"
+    };
+    !name.is_empty()
         && name.chars().count() <= 32
         && name != "." && name != ".."
         && !name.starts_with([' ', '.'])
         && !name.ends_with([' ', '.'])
-        && !name.chars().any(invalid);
-    if ok {
-        Ok(())
-    } else {
-        Err("实例名需 1-32 字符，不含 / \\ : * ? \" < > | 与控制字符，首尾无空格/点".into())
-    }
+        && !name.chars().any(invalid)
+        && !reserved_prefix
 }
 
 /// 实例名自动派生：取工作区文件夹名（路径末段），替换非法字符，空则回退 `ws`（超长截 32）。
@@ -147,20 +169,78 @@ fn identity_alive(port: u16, expect_name: &str) -> bool {
     String::from_utf8_lossy(&buf).contains(&format!("\"instance_name\":\"{expect_name}\""))
 }
 
+/// 解析一个 agent 实例的网络目标（端口）——`@名字` 派活与 `agents.call` 的唯一入口。
+///
+/// 为什么暴露这个窄口而不是让调用方自己读 `instance.json` + 探活：`identity_alive` 是
+/// 「这个端口背后是不是那个 agent」的唯一判据（仅测端口连通会探到别人家，见其文档）。
+/// 抄第二份 = 第二个 bug 源，故这里只暴露「名字 → 已验证的端口」。
+///
+/// fail-closed：名字非法 / 无注册目录 / meta 坏 / 自述名不符 / 端口为 0 / 身份探活不过，
+/// 全部 Err（调用方据此回 K404，不猜端口、不退化成「随便连一个」）。
+pub fn agent_target(name: &str) -> Result<u16, String> {
+    validate_name(name)?;
+    let dir = instance_dir(name);
+    let meta = read_instance_meta(&dir)
+        .ok_or_else(|| format!("未找到实例 {name}（.instances/{name}/instance.json 不存在或非法）"))?;
+    // 自述名必须与请求名一致：目录名与 meta.name 不符说明注册表被手工改过，
+    // 此时按目录名派活会打到「另一个 agent」上——比报错更难查。
+    let meta_name = meta.get("name").and_then(Value::as_str).unwrap_or("");
+    if meta_name != name {
+        return Err(format!("实例注册信息自述名 {meta_name:?} 与请求名 {name:?} 不一致"));
+    }
+    let raw = meta.get("port").and_then(Value::as_u64).unwrap_or(0);
+    if raw == 0 || raw > u16::MAX as u64 {
+        return Err(format!("实例 {name} 的端口无效（{raw}）"));
+    }
+    let port = raw as u16;
+    if !identity_alive(port, name) {
+        return Err(format!("实例 {name} 未在线（端口 {port} 身份探活失败）"));
+    }
+    Ok(port)
+}
+
 /// 工作区路径规范化比较（casefold + 尾部斜杠归一；仅用于同名冲突判定，不做文件操作）。
 fn same_workspace(a: &str, b: &str) -> bool {
     let norm = |s: &str| s.trim_end_matches(['/', '\\']).to_lowercase();
     norm(a) == norm(b)
 }
 
-/// spawn 自身 exe 为子实例（env 继承后覆盖 7 项，见 create_instance 文档）。返回 pid。
+/// spawn 自身 exe 为子实例（env 继承后覆盖 7 项 + agent 身份若干，见 create_instance 文档）。
+/// 返回 pid。
 /// 首建与复活（create_instance 的同工作区离线路径）共用：实例目录/config 由调用方准备
 /// （复活保留旧 config/会话），meta 落盘亦归调用方（两者 meta 字段口径不同）。
-fn spawn_self(dir: &Path, name: &str, workspace: &str, port: u16) -> Result<u64, String> {
+///
+/// `agent` 由调用方传入而非在此读 instance.json：首次建窗时 `instance.json` 还没写
+/// （meta 要等 pid 才能落盘），此处若回头读文件只会读到上一轮的旧身份——新建的 agent 会
+/// 悄悄继承前一个实例的人格。故身份从参数进，落盘顺序与 spawn 顺序解耦。
+fn spawn_self(
+    dir: &Path,
+    name: &str,
+    workspace: &str,
+    port: u16,
+    agent: Option<&crate::agent_identity::AgentProfile>,
+) -> Result<u64, String> {
+    let mut cmd = self_command(dir, name, workspace, port, agent)?;
+    let child = cmd
+        .spawn()
+        .map_err(|e| format!("spawn 实例进程失败: {e}"))?;
+    Ok(u64::from(child.id()))
+}
+
+/// 构造「spawn 自身」的 Command（不 spawn）：env 覆盖全在这里，便于用例直接检视
+/// `get_envs()`——断言「注入了什么、**没有**注入什么」才可能被验证。只探 `to_env()` 的返回
+/// 值是不够的：漏传 SKILLS_DIR 这类约束一旦被写进 spawn 现场，就再也测不到了。
+fn self_command(
+    dir: &Path,
+    name: &str,
+    workspace: &str,
+    port: u16,
+    agent: Option<&crate::agent_identity::AgentProfile>,
+) -> Result<std::process::Command, String> {
     let ws = PathBuf::from(workspace);
     let exe = std::env::current_exe().map_err(|e| format!("定位自身 exe 失败: {e}"))?;
-    let child = std::process::Command::new(&exe)
-        .env("REACT_FRONTEND", "web")
+    let mut cmd = std::process::Command::new(&exe);
+    cmd.env("REACT_FRONTEND", "web")
         .env("WORKSPACE_ROOT", ws.canonicalize().unwrap_or(ws))
         .env("WEB_ADDR", format!("127.0.0.1:{port}"))
         .env("MEMORY_DATA_DIR", dir.join("memory"))
@@ -171,10 +251,24 @@ fn spawn_self(dir: &Path, name: &str, workspace: &str, port: u16) -> Result<u64,
         // 「新窗口」的全部意义），而看板/画像 CLI 住在代码根——不显式传，三处门控
         // 会在项目目录里找不到 scripts/board.py，于是提示词里看板段整段消失、
         // CLI 也调不到：子窗口的看板永远收不到任务。显式给代码根，与主窗口同源。
-        .env("RSI_HOME", crate::config::rsi_home())
-        .spawn()
-        .map_err(|e| format!("spawn 实例进程失败: {e}"))?;
-    Ok(u64::from(child.id()))
+        .env("RSI_HOME", crate::config::rsi_home());
+    // P1 多专业 agent：身份三件套（role / 人格文件 / 附录开关）+ 能力收窄两件套
+    // （skills_allow / tools_allow）由 AgentProfile 统一给，此处不拼字符串。
+    //
+    // 注意这里**不传** `SKILLS_DIR`：技能池全局共享一份，agent 之间的差异是「挂其中哪几个」
+    // （白名单收窄视图），不是各带一套目录。按 agent 分发 SKILLS_DIR 会让池分叉——同一个
+    // 技能在每个实例各存一份，更新一个漏一个，而用户以为自己在管理一个池。父进程的
+    // SKILLS_DIR 靠**继承**落到子进程，这正是「共享一份」的实现方式，故不得覆盖。
+    //
+    // 也**不传** `LLM_MODEL`：子实例启动时 `apply_config_file_to_env` 会用自己的
+    // config.json 覆盖它，靠 env 定模型会被静默顶掉。模型走落盘（见 create_instance）。
+    if let Some(p) = agent.filter(|p| !p.is_empty()) {
+        for (k, v) in p.to_env() {
+            cmd.env(k, v);
+        }
+        tracing::info!("实例 {name} 携带 agent 身份: {}", p.summary());
+    }
+    Ok(cmd)
 }
 
 /// 建实例并 spawn 自身（`name` 传 None → 自动取工作区文件夹名）。同步实现（含就绪等待，
@@ -192,6 +286,29 @@ fn spawn_self(dir: &Path, name: &str, workspace: &str, port: u16) -> Result<u64,
 /// AGENT_STREAM_DIR / CONFIG_FILE / REACT_INSTANCE_NAME / REACT_FRONTEND。
 /// 其余（LLM_*、SEARCH_* 等）照常继承——子实例默认同模型配置（config.json 亦复制）。
 pub fn create_instance(name: Option<&str>, workspace: &str) -> Result<Value, String> {
+    create_instance_with_agent(name, workspace, None)
+}
+
+/// 建实例并带上专业 agent 身份（P1）。`agent` 为 None/全空时与 [`create_instance`] 逐项相同。
+///
+/// 身份的两条投递通道是分开的，别混：
+/// - **env**（`AGENT_ROLE` / `AGENT_SYSTEM_PROMPT_FILE` / `AGENT_SKILLS_APPENDIX` /
+///   `AGENT_SKILLS_ALLOW` / `AGENT_TOOLS_ALLOW`）由 `spawn_self` 注入，agent-loop 作为
+///   InProcess 插件直接读宿主 env；
+/// - **落盘**（`model`）写进子实例的 `config.json`，**不能**走 env：子进程启动时
+///   `apply_config_file_to_env` 无条件用自己的 config 覆盖 `LLM_MODEL`，靠 env 定模型会被
+///   静默顶掉，症状是「我指定了模型，跑的还是父进程那个」。
+///
+/// `SKILLS_DIR` 一律不传：技能池全局共享一份，agent 只挂其中几个。
+pub fn create_instance_with_agent(
+    name: Option<&str>,
+    workspace: &str,
+    agent: Option<&crate::agent_identity::AgentProfile>,
+) -> Result<Value, String> {
+    let agent = agent.filter(|p| !p.is_empty());
+    if let Some(p) = agent {
+        p.validate()?;
+    }
     let ws = PathBuf::from(workspace);
     if !ws.is_dir() {
         return Err(format!("工作区路径不存在或不是目录: {workspace}"));
@@ -248,8 +365,31 @@ pub fn create_instance(name: Option<&str>, workspace: &str) -> Result<Value, Str
             std::fs::copy(&main_cfg, &cfg).map_err(|e| format!("复制主 config 失败: {e}"))?;
         }
     }
-    let pid = spawn_self(&dir, &name, workspace, port)?;
-    let meta = json!({
+    let pid = spawn_self(&dir, &name, workspace, port, agent)?;
+    // 模型落盘（不进 env，见 create_instance_with_agent 文档）：只改本实例 config.json 的
+    // llm.model，其余键原样保留。读不到/坏 JSON 时**不覆盖**（宁可用主配置，也不要把用户的
+    // config 写坏）；写失败直接报错——静默失败会让「指定了模型却跑父进程那个」再现。
+    if let Some(model) = agent.and_then(|p| p.model.as_deref()) {
+        let mut cfgv: Value = match std::fs::read_to_string(&cfg) {
+            Ok(s) => serde_json::from_str(&s).map_err(|e| format!("实例 config.json 非法: {e}"))?,
+            Err(_) => json!({}),
+        };
+        if !cfgv.is_object() {
+            cfgv = json!({});
+        }
+        let llm = cfgv
+            .as_object_mut()
+            .unwrap()
+            .entry("llm")
+            .or_insert_with(|| json!({}));
+        if !llm.is_object() {
+            *llm = json!({});
+        }
+        llm.as_object_mut().unwrap().insert("model".into(), json!(model));
+        std::fs::write(&cfg, serde_json::to_string_pretty(&cfgv).unwrap())
+            .map_err(|e| format!("写实例 config.json 失败: {e}"))?;
+    }
+    let mut meta = json!({
         "name": name,
         "pid": pid,
         "port": port,
@@ -257,6 +397,12 @@ pub fn create_instance(name: Option<&str>, workspace: &str) -> Result<Value, Str
         "created_at": std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
     });
+    // agent 段只在真有身份时写：存量实例无此键 = 全 None = 行为与改造前逐项相同。
+    if let Some(p) = agent {
+        meta.as_object_mut()
+            .unwrap()
+            .insert("agent".into(), p.to_meta());
+    }
     std::fs::write(dir.join("instance.json"), serde_json::to_string_pretty(&meta).unwrap())
         .map_err(|e| format!("写 instance.json 失败: {e}"))?;
     remember_workspace(workspace); // 下次主实例启动默认恢复该工作区
@@ -382,6 +528,8 @@ pub fn list_instances() -> Vec<Value> {
             "stopped": meta.get("stopped").cloned().unwrap_or(json!(false)),
             "pid": meta.get("pid").cloned().unwrap_or(json!(0)),
             "created_at": meta.get("created_at").cloned().unwrap_or(json!(0)),
+            // 身份回显（P1）：列表要能显示「这个窗口是谁」。无 agent 段 = null（存量实例）。
+            "agent": meta.get("agent").cloned().unwrap_or(Value::Null),
         }));
     }
     // online = 身份探活（端口连通且 /api/config 回显的实例名一致）——仅测端口会
@@ -511,5 +659,93 @@ mod tests {
         assert!(!identity_alive(port, "ws-a"));
         assert!(!identity_alive(0, "ws-a")); // port=0 卫语句
         assert!(!identity_alive(port, "")); // 空名卫语句
+    }
+
+    /// 看板命名空间（`T-` / `I-`）必须留给看板：群聊 `@名字` 要先认看板引用再认 agent 名，
+    /// 若 agent 能叫 `T-20261215-06`，同一个 `@T-...` 就是两种东西，消歧规则退化成玄学。
+    #[test]
+    fn agent名拒绝看板前缀() {
+        for bad in ["T-1", "t-1", "I-9", "i-abc", "T-", "I-"] {
+            assert!(validate_name(bad).is_err(), "{bad} 应被拒绝");
+        }
+        // 报错要说明原因（不是笼统的字符集错误），否则用户只会看到一句莫名的话
+        assert!(validate_name("T-1").unwrap_err().contains("T- 或 I-"));
+        // 只是「以 T-/I- 开头」被拒，其它位置不受影响
+        for ok in ["T1", "IT-x", "my-T-1", "数据分析"] {
+            assert!(validate_name(ok).is_ok(), "{ok} 应通过");
+        }
+    }
+
+    /// 实例列表回显 agent 段（P1）：无 agent 段 = null，不能是 `{}`——前端据此区分
+    /// 「普通窗口」与「有身份的 agent」，写 `{}` 会让两者长得一样。
+    #[test]
+    fn agent段往返与列表回显() {
+        use crate::agent_identity::AgentProfile;
+        let p = AgentProfile {
+            role: Some("数据分析".into()),
+            model: Some("deepseek-v4.1-flash".into()),
+            system_prompt_file: None,
+            appendix: Some("off".into()),
+            skills_allow: Some(vec!["deep-research".into()]),
+            tools_allow: Some(vec![]),
+        };
+        let back = AgentProfile::from_meta(Some(&p.to_meta())).unwrap();
+        assert_eq!(p, back);
+        // 空 profile 的 to_meta 是 {}，但落盘路径根本不会写这一键（is_empty 过滤），
+        // 所以「存量实例 → agent:null」这条路径成立。
+        assert!(AgentProfile::default().to_meta().as_object().unwrap().is_empty());
+        assert_eq!(AgentProfile::default(), AgentProfile::from_meta(None).unwrap());
+    }
+
+    /// spawn 现场断言：agent 身份进 env，但 `SKILLS_DIR` / `LLM_MODEL` 绝不进。
+    ///
+    /// 这是 P1 唯一的「实现级」守卫——技能池共享不是靠文档约定的，是靠这条 env 列表没有
+    /// 那一行。改 `self_command` 时若顺手加了 `SKILLS_DIR`（为了「让每个 agent 有自己的
+    /// 技能」），本用例立刻红。
+    #[test]
+    fn spawn_self_passes_agent_env_not_skills_dir() {
+        use crate::agent_identity::AgentProfile;
+        let dir = std::env::temp_dir().join("ra-instance-spawn-env");
+        let _ = std::fs::create_dir_all(&dir);
+        let ws = dir.to_string_lossy().to_string();
+        let p = AgentProfile {
+            role: Some("数据分析".into()),
+            model: Some("m1".into()),
+            system_prompt_file: None,
+            appendix: Some("off".into()),
+            skills_allow: Some(vec!["a".into(), "b".into()]),
+            tools_allow: Some(vec![]),
+        };
+        let cmd = self_command(&dir, "ws-a", &ws, 8799, Some(&p)).unwrap();
+        let env: Vec<(String, String)> = cmd
+            .get_envs()
+            .filter_map(|(k, v)| {
+                Some((k.to_string_lossy().into_owned(), v?.to_string_lossy().into_owned()))
+            })
+            .collect();
+        let get = |k: &str| env.iter().find(|(kk, _)| kk == k).map(|(_, v)| v.clone());
+        assert_eq!(get("AGENT_ROLE").as_deref(), Some("数据分析"));
+        assert_eq!(get("AGENT_SKILLS_APPENDIX").as_deref(), Some("off"));
+        assert_eq!(get("AGENT_SKILLS_ALLOW").as_deref(), Some("a,b"));
+        assert_eq!(get("AGENT_TOOLS_ALLOW").as_deref(), Some("-"), "空集必须落哨兵");
+        assert_eq!(get("REACT_INSTANCE_NAME").as_deref(), Some("ws-a"));
+        // 硬约束：这两项不出现
+        assert!(get("SKILLS_DIR").is_none(), "技能池必须共享一份: {env:?}");
+        assert!(get("LLM_MODEL").is_none(), "模型走落盘，走 env 会被子实例 config 顶掉: {env:?}");
+        // 无身份时不得注入身份五项（注意 `AGENT_STREAM_DIR` 是基础 env，不在此列）
+        let cmd = self_command(&dir, "ws-a", &ws, 8799, None).unwrap();
+        let identity_keys = [
+            "AGENT_ROLE",
+            "AGENT_SYSTEM_PROMPT_FILE",
+            "AGENT_SKILLS_APPENDIX",
+            "AGENT_SKILLS_ALLOW",
+            "AGENT_TOOLS_ALLOW",
+        ];
+        let leaked: Vec<String> = cmd
+            .get_envs()
+            .map(|(k, _)| k.to_string_lossy().into_owned())
+            .filter(|k| identity_keys.contains(&k.as_str()))
+            .collect();
+        assert!(leaked.is_empty(), "无 agent 身份时不得注入身份 env: {leaked:?}");
     }
 }

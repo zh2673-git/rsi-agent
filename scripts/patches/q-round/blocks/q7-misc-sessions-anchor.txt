@@ -1,0 +1,7 @@
+/// GET /api/instances：实例清单（扫 .instances/ + TCP 探活标注 online/offline）。
+pub(crate) async fn list_instances(stream: &mut TcpStream) -> anyhow::Result<()> {
+    let list = tokio::task::spawn_blocking(crate::instances::list_instances)
+        .await
+        .unwrap_or_default();
+    json_resp(stream, 200, json!({"ok": true, "instances": list})).await
+}

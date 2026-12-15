@@ -1,0 +1,7 @@
+{
+ "id": "Q7-04",
+ "description": "misc.rs：末尾追加 #[cfg(test)] 会话树用例（读盘容错 / trace 补齐 / 离线实例空列表 / 非法名拒）",
+ "file": "runtime/crates/host/src/web/api/misc.rs",
+ "anchor_file": "blocks/q7-misc-tests-anchor.txt",
+ "patch_file": "blocks/q7-misc-tests-patch.txt"
+}

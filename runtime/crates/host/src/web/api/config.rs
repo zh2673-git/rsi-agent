@@ -25,12 +25,33 @@ const AGENT_NUMERIC_KEYS: &[&str] = &[
 
 /// agent 段设置热应用（P5/E1）：逐键 set env（agent-loop InProcess 在本进程自读，
 /// 下轮对话即生效；MAX_ROUNDS 每轮读取，同样热生效）。返回应用的键数。
+///
+/// P1 起数组型键（`skills_allow` / `tools_allow`）也在此处理：它们**不能**走
+/// `AGENT_ENV_MAP` 的标量通道（数组会被 `to_string()` 变成 `["a","b"]` 文本），
+/// 故单独走 [`config::agent_list_env_value`] —— 与启动时持久通道同一归一化函数。
 fn apply_agent_to_env(agent: &Value) -> Result<usize, String> {
     let Some(obj) = agent.as_object() else {
         return Err("agent 需为对象".into());
     };
     let mut n = 0;
     for (k, v) in obj {
+        // 数组型键先处理。null = 「不修改」（与下面落盘 merge 的 `if !v.is_null()` 同一条
+        // 规则）：若此处把 null 当「清除 env」而落盘却保留旧值，就会出现「面板提交后收窄
+        // 解除、重启后又回来」的分裂状态——比任一单一语义都糟。真正想清空就提交 `[]`
+        // （= 一个都不挂，落哨兵），想回到「不设限」请编辑 config.json 删掉该键。
+        if let Some((_, env)) = config::AGENT_LIST_ENV_MAP.iter().find(|(k2, _)| k2 == k) {
+            if v.is_null() {
+                continue;
+            }
+            let Some(s) = config::agent_list_env_value(v) else {
+                // 非数组非 null：报错而不是静默忽略——面板提交错类型时，「设置了没反应」
+                // 比一句 400 难查得多。
+                return Err(format!("{k} 需为字符串数组"));
+            };
+            std::env::set_var(env, s);
+            n += 1;
+            continue;
+        }
         if v.is_null() {
             continue;
         }
@@ -59,6 +80,19 @@ fn agent_config_view() -> Value {
     fn env_num(k: &str, d: i64) -> i64 {
         std::env::var(k).ok().and_then(|v| v.trim().parse().ok()).unwrap_or(d)
     }
+    // 名单回显：env 缺失 → null（= 未配置 = 不设限）；哨兵 `"-"` → []（= 一个都不挂）。
+    // 这两种状态在面板上必须长得不一样，否则用户看不出「我把技能全关了」和「我什么都没配」。
+    fn env_list(k: &str) -> Value {
+        match std::env::var(k) {
+            Err(_) => Value::Null,
+            Ok(v) if v.trim() == crate::agent_identity::EMPTY_SENTINEL => json!([]),
+            Ok(v) => json!(v
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()),
+        }
+    }
     json!({
         "max_rounds": env_num("MAX_ROUNDS", 8),
         "system_prompt": std::env::var("AGENT_SYSTEM_PROMPT").unwrap_or_default(),
@@ -73,6 +107,12 @@ fn agent_config_view() -> Value {
         "retry_base_ms": env_num("LLM_RETRY_BASE_MS", 500),
         "llm_context_tokens": env_num("LLM_CONTEXT_TOKENS", 0),
         "no_progress_repeat_limit": env_num("NO_PROGRESS_REPEAT_LIMIT", 0),
+        // 多专业 agent（P1）：人格与能力收窄视图。空字符串 → null，语义与名单一致。
+        "role": std::env::var("AGENT_ROLE").ok().filter(|s| !s.trim().is_empty()),
+        "system_prompt_file": std::env::var("AGENT_SYSTEM_PROMPT_FILE").ok().filter(|s| !s.trim().is_empty()),
+        "appendix": std::env::var("AGENT_SKILLS_APPENDIX").ok().filter(|s| !s.trim().is_empty()),
+        "skills_allow": env_list("AGENT_SKILLS_ALLOW"),
+        "tools_allow": env_list("AGENT_TOOLS_ALLOW"),
     })
 }
 
@@ -613,6 +653,90 @@ pub(crate) async fn put_config(stream: &mut TcpStream, kernel: &Kernel, body: &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// P1 热通道三态：数组 → 逗号串；空数组 → 哨兵；null → 不修改（与落盘 merge 同规则）。
+    ///
+    /// 为什么值得一条用例：`apply_agent_to_env` 若把数组交给标量通道的 `to_string()`，
+    /// env 会变成字面量 `["a","b"]`，消费方切出来是 `["a"` 和 `"b"]` 两个不存在的名字——
+    /// 白名单「生效了」却把所有技能挡掉，且没有任何报错。这条断言直接盯住那个形态。
+    #[test]
+    fn agent_list_env_three_states() {
+        let _guard = crate::config::env_lock();
+        let saved: Vec<(String, Option<String>)> = ["AGENT_SKILLS_ALLOW", "AGENT_TOOLS_ALLOW"]
+            .iter()
+            .map(|k| (k.to_string(), std::env::var(k).ok()))
+            .collect();
+
+        // ① 有值 → 逗号串，元素 trim / 丢空串 / 去重
+        let n = apply_agent_to_env(&json!({
+            "skills_allow": ["  deep-research ", "x", "", "x"],
+            "tools_allow": ["read_file", "act_exec"],
+        }))
+        .unwrap();
+        assert_eq!(n, 2);
+        assert_eq!(std::env::var("AGENT_SKILLS_ALLOW").unwrap(), "deep-research,x");
+        assert_eq!(std::env::var("AGENT_TOOLS_ALLOW").unwrap(), "read_file,act_exec");
+
+        // ② 空数组 → 哨兵（= 一个都不挂，与「未配置」必须可区分）
+        apply_agent_to_env(&json!({"skills_allow": []})).unwrap();
+        assert_eq!(std::env::var("AGENT_SKILLS_ALLOW").unwrap(), "-");
+
+        // ③ null → 不修改（env 保持哨兵；落盘侧同样跳过 null，两边语义一致）
+        apply_agent_to_env(&json!({"skills_allow": null})).unwrap();
+        assert_eq!(std::env::var("AGENT_SKILLS_ALLOW").unwrap(), "-");
+
+        // ④ 类型错 → 报错点名（不静默忽略）
+        let err = apply_agent_to_env(&json!({"skills_allow": "a,b"})).unwrap_err();
+        assert!(err.contains("skills_allow"), "{err}");
+        // 标量键照旧
+        apply_agent_to_env(&json!({"role": "数据分析", "appendix": "off"})).unwrap();
+        assert_eq!(std::env::var("AGENT_ROLE").unwrap(), "数据分析");
+        assert_eq!(std::env::var("AGENT_SKILLS_APPENDIX").unwrap(), "off");
+
+        for (k, v) in saved {
+            match v {
+                Some(val) => std::env::set_var(k, val),
+                None => std::env::remove_var(k),
+            }
+        }
+    }
+
+    /// 回显三态：未配置 → null；哨兵 → []；有值 → 数组。面板据此区分「全关」与「没配」。
+    #[test]
+    fn agent_view_distinguishes_unset_and_empty() {
+        let _guard = crate::config::env_lock();
+        let keys = [
+            "AGENT_SKILLS_ALLOW",
+            "AGENT_TOOLS_ALLOW",
+            "AGENT_ROLE",
+            "AGENT_SYSTEM_PROMPT_FILE",
+            "AGENT_SKILLS_APPENDIX",
+        ];
+        let saved: Vec<(String, Option<String>)> =
+            keys.iter().map(|k| (k.to_string(), std::env::var(k).ok())).collect();
+        for k in keys {
+            std::env::remove_var(k);
+        }
+        let v = agent_config_view();
+        assert!(v["skills_allow"].is_null(), "未配置必须回 null，不能回 []: {v}");
+        assert!(v["tools_allow"].is_null());
+        assert!(v["role"].is_null());
+
+        std::env::set_var("AGENT_SKILLS_ALLOW", "-");
+        std::env::set_var("AGENT_TOOLS_ALLOW", "read_file, act_exec");
+        std::env::set_var("AGENT_ROLE", "数据分析");
+        let v = agent_config_view();
+        assert_eq!(v["skills_allow"], json!([]), "哨兵必须回空数组");
+        assert_eq!(v["tools_allow"], json!(["read_file", "act_exec"]));
+        assert_eq!(v["role"], "数据分析");
+
+        for (k, v) in saved {
+            match v {
+                Some(val) => std::env::set_var(k, val),
+                None => std::env::remove_var(k),
+            }
+        }
+    }
 
     #[test]
     fn external_channels_view_redacts_secrets_only() {

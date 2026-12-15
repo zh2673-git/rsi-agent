@@ -141,18 +141,42 @@ impl AgentLoopPlugin {
     /// 其余走 tools.exec。失败合成 ok:false 结果回喂（不中断循环）。
     /// 不含事件发射——并行执行时事件顺序由 chat_body 统一编排（声明顺序，稳定）。
     /// 返回 (工具结果, 耗时ms)。`depth` 为当前链上的委派深度（0=顶层，随链传播）；
-    /// `budget_snap` 为传给子代理的预算快照 `(剩余ms, 剩余token, 任务根会话id)`（T4 + P4b：
-    /// 剩余 token 已是按本批派发个数切分后的额度，任务根让子链把用量写进同一本花费账）。
+    /// `budget_snap` 为传给子代理的预算快照（T4 + P4b：剩余 token 已是按本批派发个数
+    /// 切分后的额度，任务根让子链把用量写进同一本花费账；P4 另带切分前的父剩余，
+    /// 供 `run_subagent` 做第二道钳制）。
     pub(super) async fn act_exec(
         &self,
         src: &Envelope,
         session_id: &str,
         depth: u32,
         tc: &ToolCall,
-        budget_snap: Option<(Option<u64>, Option<u64>, String)>,
+        budget_snap: Option<super::subagent::BudgetSnap>,
         deferred: &[String],
     ) -> (Value, u64) {
         let started = Instant::now();
+        // 闸⑤（工具白名单 `AGENT_TOOLS_ALLOW`）：白名单外的工具**不许执行**，不只是不许看见。
+        //
+        // 与技能白名单同一教训（`skills.rs` 的四闸）：`chat.rs` 里对下发清单做的收窄只决定
+        // 「模型看得见什么」。会话历史里可能已经有这个名字（白名单改窄之前用过）、
+        // deferred 报名（`load_tools`）也可能把它重新并进清单——只挡清单等于白名单是装饰。
+        //
+        // 保留工具（`task` / `load_skill` / `skill_install` / `load_tools` / `ask_user`）
+        // **同样受约束**：委派与装载本身就是最强的能力，不该被悄悄豁免；profile 想给就该
+        // 显式列出。这条取舍的代价是「收窄的工具白名单必须把保留工具也写进去」，
+        // 换来的是「白名单就是全部可调工具」这一个可验证的语义。
+        let gate_cfg = AgentLoopConfig::from_env(self.max_rounds);
+        if !super::skills::tool_allowed(&gate_cfg, &tc.name) {
+            let allow = gate_cfg.tools_allow.clone().unwrap_or_default();
+            self.trace(
+                src,
+                session_id,
+                json!({"type": "tool_denied", "tool": tc.name.trim(), "gate": "exec", "allow": allow}),
+            )
+            .await;
+            let mut denied = super::skills::tool_denied(tc.name.trim(), &allow);
+            super::secrets::scrub_value(&mut denied);
+            return (denied, started.elapsed().as_millis() as u64);
+        }
         let result = if tc.name == RESERVED_ASK_USER {
             // G 轮：向用户提问并暂停回合。此处只**校验并回显**问题文本——真正的
             // 暂停由 chat 侧在波次末判定（act_exec 单条工具不知道本轮还有没有别
@@ -176,8 +200,18 @@ impl AgentLoopPlugin {
             if task_text.trim().is_empty() {
                 json!({"ok": false, "error": {"code": "K400", "field": "task", "message": "task 工具需非空参数 {\"task\": str}（子任务自包含描述）"}})
             } else {
-                self.run_subagent(src, session_id, task_text, depth, budget_snap).await
+                // P4 交接单：可选。空白 = 没给（模型常把可选参数填成 ""），
+                // 由 `run_subagent` 统一 trim 后再判空——判空只放一处，避免「这里当空、
+                // 那里当非空」两套语义。
+                let handoff = tc.arguments.get("handoff").and_then(Value::as_str);
+                self.run_subagent(src, session_id, task_text, handoff, depth, budget_snap).await
             }
+        } else if tc.name == RESERVED_CALL_AGENT {
+            // P2 跨 agent 派活：交给另一个 agent 实例。与 task 的差别（同一 agent-loop
+            // vs 另一个窗口的人格/模型/技能集）见 call_agent.rs 头注释。
+            // 预算：不随链衰减——对面的墙钟预算由 timeout_ms 表达（对面是独立进程，
+            // 有自己的 env 预算），把本会话的 token 余额搬过去没有意义。
+            self.run_call_agent(src, session_id, depth, tc).await
         } else if tc.name == RESERVED_SKILL_INSTALL {
             // R9 技能安装编排（不进 tools 分发）
             let name = tc.arguments.get("name").and_then(Value::as_str).unwrap_or("");
@@ -188,6 +222,22 @@ impl AgentLoopPlugin {
             // 模型按习惯只调 load_skill 时工具永不进池（媒体生成不可见的根因），故在此合并；
             // preset 装载即启用，下一轮起并入会话清单。
             let name = tc.arguments.get("name").and_then(Value::as_str).unwrap_or("");
+            // 闸 ②（加载准入）：白名单外的技能既不许读正文，也不许装工具。
+            // 必须挡在 assets 往返**之前**——`skills.load` 的返回体里带技能正文，
+            // 「先读回来再丢掉」等于把白名单变成了只遮 UI 的装饰。
+            let cfg = AgentLoopConfig::from_env(self.max_rounds);
+            if !super::skills::skill_allowed(&cfg, name) {
+                let allow = cfg.skills_allow.clone().unwrap_or_default();
+                self.trace(
+                    src,
+                    session_id,
+                    json!({"type": "skill_denied", "skill": name.trim(), "gate": "load", "allow": allow}),
+                )
+                .await;
+                let mut denied = super::skills::skill_denied(name.trim(), &allow, "加载准入");
+                super::secrets::scrub_value(&mut denied);
+                return (denied, started.elapsed().as_millis() as u64);
+            }
             let mut v = match self
                 .call(src, CAP_ASSETS, json!({"op": "skills.load", "name": name}), ASSETS_DEADLINE)
                 .await

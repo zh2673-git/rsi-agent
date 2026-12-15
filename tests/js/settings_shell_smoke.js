@@ -50,7 +50,7 @@ function mk(id, cls, attrs) {
 const drawer = mk("drawer", "");
 const rail = mk("set-rail", "tabs drail");
 const TABS = [
-  ["llm", "LLM"], ["tools", "工具"], ["skills", "技能"], ["agent", "Agent"],
+  ["llm", "LLM"], ["tools", "工具"], ["skills", "技能"], ["agent", "Agent"], ["groups", "群组"],
   ["memory", "记忆"], ["im", "通道"], ["publish", "分发"],
 ];
 TABS.forEach(([t]) => {

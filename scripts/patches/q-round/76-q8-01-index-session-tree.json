@@ -1,0 +1,7 @@
+{
+ "id": "Q8-01",
+ "description": "index.html：左侧栏首位新增 #session-tree 挂载点（与 #board-sections 并列的前一个兄弟，只读视图）",
+ "file": "runtime/crates/host/web-dist/index.html",
+ "anchor_file": "blocks/q8-sidebar-tree-anchor.txt",
+ "patch_file": "blocks/q8-sidebar-tree-patch.txt"
+}

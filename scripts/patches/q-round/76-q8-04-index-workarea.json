@@ -1,0 +1,7 @@
+{
+ "id": "Q8-04",
+ "description": "index.html：主区新增 .workarea 包住 #stream，追加 #pane-split 分隔条与 #dock 停靠栏（#lanes/#feed 顺序不动）",
+ "file": "runtime/crates/host/web-dist/index.html",
+ "anchor_file": "blocks/q8-workarea-anchor.txt",
+ "patch_file": "blocks/q8-workarea-patch.txt"
+}

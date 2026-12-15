@@ -6,7 +6,7 @@
 //!   bash 沙箱 fail-closed）原样保留；
 //! - 不新增运行时概念：发行形态（rsi-agent）只需构造自己的 spec，不复制宿主。
 
-use crate::{config, config::HostConfig, manifests, spawn};
+use crate::{agents, config, config::HostConfig, manifests, spawn};
 use agent_kernel_kernel::Kernel;
 use agent_kernel_sdk::{Envelope, Manifest, PluginId};
 use futures::future::join_all;
@@ -248,6 +248,16 @@ pub async fn assemble_with(kernel: &Kernel, spec: &HostSpec) -> anyhow::Result<(
         spec.loop_policy.contract_first,
         spec.loop_policy.verify_before_final
     );
+
+    // P2：跨实例 agent 派活（`agents.call`）。注册在 agent-loop 之后——agent-loop 声明
+    // 三条硬依赖（memory.session / llm.chat / tools.exec）但不依赖 agents.call，
+    // 所以先后不影响依赖解析；放这里读起来是「主循环先立，再挂派活通道」。
+    //
+    // 为什么必须在宿主进程里注册一个插件而不是只加一个 web 路由：模型侧的 `call_agent`
+    // 保留工具需要「名字 → 端口」的能力寻址，agent-loop 自己没有端口表。落在能力层，
+    // 前端 `@名字` 与模型工具两个入口共用同一份实现（见 `agents.rs` 头注释）。
+    kernel.register(Arc::new(agents::AgentsPlugin::new())).await;
+    tracing::info!("agents registered (capability {})", agents::CAP_AGENTS);
     Ok(())
 }
 

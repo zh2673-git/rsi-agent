@@ -97,52 +97,74 @@
 - `python -m unittest discover -s tests -t . -p "test_board_c_round.py"`：**27 passed**。
 - `python -m unittest discover -s tests -t . -p "test_bash_overflow.py"`：**5 passed**。
 - `python scripts/skill_validate.py --all --mode full`（repo 与安装根各一次）：均 `ok: true`。
-- `python scripts/apply-tool-patches.py --dry-run`：**509 行 / 19 FAIL**（详见下节）。
+- `python scripts/apply-tool-patches.py --dry-run`（真仓库口径，2026-12-15）：**512 行 / 21 FAIL / 11 DRY / 460 OK**（详见下节）。
 
-## 范围外：既有的 19 条补丁 FAIL（只记录，本轮不修）
+## 范围外：既有的 21 条补丁 FAIL（只记录，本轮不修）
 
-`--dry-run` 的 19 条 FAIL 全部落在 `runtime/crates/host/web-dist/`、`host/src/web/api/misc.rs`
-与 `runtime/Cargo.toml`，与 I 轮五个改动无关（I 轮只动 agent-loop / tools / scripts）：
+`--dry-run`（真仓库口径，2026-12-15）：**512 行 / 21 FAIL / 11 DRY / 460 OK**。这 21 条全部落在
+`runtime/crates/host/web-dist/`、`host/src/web/api/misc.rs`、`runtime/plugins/llm_adapter/presets.py`
+与 `runtime/Cargo.toml`，与本轮（多智能体编排层 P0–P4 + 群面板前端）的改动无交集：
 
 ```
-D14-INDEX-HEAD, D16-INDEX-SCRIPTS, D20-INDEX-QHEAD, F3-MEM-TAB, F3-MEM-JS, F3-CAP-CSS,
-F4-TREND-CSS, G5-OUTCOME-CSS, I07-UI-TAB, P7B, P7K, D8-INSP-ROW-ED, T13-GIT-AUTH-HTML,
-T13-GIT-AUTH-JS, UPD-BANNER-JS, P1B-A, UPD-ZIP-SKIPBUILD, V14-FE-CSS-WIN-FOLD, k7m-version-bump
+D14-INDEX-HEAD, D16-INDEX-SCRIPTS, D20-INDEX-QHEAD, D8-INSP-ROW-ED, F3-CAP-CSS, F3-MEM-JS,
+F3-MEM-TAB, F4-TREND-CSS, G5-OUTCOME-CSS, IMUI3-TOGGLE, MAGPIE-CHECKIN-F9, P1B-A,
+Q2-PRESET-ASCII-KEY, T13-GIT-AUTH-HTML, T13-GIT-AUTH-JS, UPD-BANNER-JS, UPD-ZIP-SKIPBUILD,
+V14-FE-CSS-WIN-FOLD, k7m-version-bump, P7B, P7K
 ```
 
-- 前 17 条都是「锚点未命中（源码已漂移）」：`web-dist/` 的 `index.html`、`style.css`、
-  `vendor/app-board.js`、`vendor/app-settings.js`、`vendor/app-update.js` 是 G/H 轮大改的
-  文件，这些补丁的锚点写的是更早版本的原文。修法只有一个方向：按**当前**源码重新切片取
-  锚点（`PLAN.md:60` 的纪律），属于独立的一轮工作。
-- `UPD-BANNER-JS` 是「目标文件已存在且内容不同（不覆盖）」：`create` 类补丁撞上已有文件，
-  同属漂移，不是本轮引入。
-- 本轮确实动过两条与此相关的补丁配置，都记在这里以免下次误判成回归：
-  - `NW7d`（`nw7d-skills-nolink.json`，**LF** 不是 CRLF）：repair 锚点在树上已不存在，
-    因为意图已由产物兑现——`skills.rs:117-123` 的 `Err` 分支现在只 `tracing::warn!` +
-    返回空技能表，不再连坐看板/分解/并行段。按「锚点不存在 = 已修好」不修锚点，只补
-    `"applied_marker": "skills.list 失败，技能段降级"`。补后由 510 行/20 FAIL → 509 行/19 FAIL。
-  - `p6-tools-plan-doc-1`（`create: true` 类）：它的 `create_marker` 原本写
-    `"P6 Tools/bash"`，而该串在 `blocks/p6-tools-plan.md` 里**根本不存在**，于是文件早已
-    建好却每次 dry-run 都报「目标文件已存在且内容不同」。改判据为块内真实存在的小节标题
-    `"P6-1 \`_scan_zone\` 改 \`os.scandir\`"` 后转 `OK 已创建（幂等跳过）`。
-    —— 这是「幂等判据本身写错」，不是源码漂移，值得单独记一笔。
-
-## 范围外：既有的 6 失败 + 1 错误（只记录，不当作本轮回归）
-
-I 轮改动**之前**先量的基线：**444 个测试，6 failures + 1 error**，全部在 `web-dist` /
-补丁契约一侧，与本轮五个改动无交集：
-
-- `test_board_f_round.MemoryPageContractTest.test_no_add_input_in_memory_page`（ERROR，
-  需要 `id="tab-agent"`）、`…test_all_tab_containers_intact`
-- `test_board_contract.PatchSetTest.test_b_round_patches_well_formed`
-  （`h2b-boot-field-js.json` 缺 `create_marker`，断言在 `tests/test_board_contract.py:78`）
-- `test_patch_idempotency.DistStyleRulesNotDuplicated.test_no_duplicate_selector_rule`
-- `test_skill_sync.LiveRepoTest.test_registered_skills_have_no_drift`（`tests/test_skill_sync.py:166`）
-- `test_static_structure…test_no_duplicate_id`（`:79`）、`…test_tabs_are_siblings`（`:96`）
-
-本轮新增两个测试文件（`test_bash_overflow.py` 5 例、`test_board_c_round.py` +7 例），
-合计 **456** 个测试；两个文件单独跑都全绿。**没有**为「让总数变绿」去改这些既有断言——
-它们是同一批 `web-dist` 漂移的另一种表现，与上面 19 条 FAIL 同源。
+- 20 条是「锚点未命中（源码已漂移）」，`UPD-BANNER-JS` 是「目标文件已存在且内容不同（不覆盖）」：
+  逐条比对 HEAD 与工作区（`.scratch/chk22.py` 口径：anchor / patch / marker 三者在两处**都不命中**），
+  全是既有漂移。修法只有一个方向：按**当前**源码重新切片取锚点（`PLAN.md:60` 的纪律），
+  属于独立的一轮工作，本轮不做。
+- 本轮确实改过 `web-dist/` 的 `index.html`、`style.css`、`vendor/app-settings.js`（群面板），
+  其中 15 条 FAIL 落在这三个文件上（index.html 6：`D14-INDEX-HEAD`、`D16-INDEX-SCRIPTS`、
+  `D20-INDEX-QHEAD`、`F3-MEM-TAB`、`T13-GIT-AUTH-HTML`、`P7B`；style.css：`F3-CAP-CSS`、
+  `F4-TREND-CSS`、`G5-OUTCOME-CSS`、`V14-FE-CSS-WIN-FOLD`；app-settings.js：`F3-MEM-JS`、
+  `T13-GIT-AUTH-JS`、`P7K`、`IMUI3-TOGGLE`、`MAGPIE-CHECKIN-F9`）。按 HEAD 比对它们**在改动前
+  就已不命中** → 不是本轮引入的回归，也不是「已应用型」（patch 不在源码里）。
+- `D8-INSP-ROW-ED`（`vendor/app-board.js`）、`Q2-PRESET-ASCII-KEY`（`plugins/llm_adapter/presets.py`）、
+  `k7m-version-bump`（`runtime/Cargo.toml`）三条的目标文件本轮 `git status` 干净（未改），
+  更直接地说明是既有漂移。
+- 上轮（I 轮）记在这里的两条补丁配置（`NW7d` 补 `applied_marker`、`p6-tools-plan-doc-1` 改
+  `create_marker`）仍有效，本轮未再动；`I07-UI-TAB` 本轮实测已转 `OK 已应用过（幂等跳过）`
+  （旧 19 条清单里的这一条消失）。
+- **P4B 五条已退役（2026-12-15，本轮）**：`p4b-chat-snap.json`（`P4B-CHAT-FAIRSHARE-1`）、
+  `p4b-texec-sig.json`（`P4B-TEXEC-SIG-1`）、`p4b-sub-sig.json`（`P4B-SUB-SIG-1`）、
+  `p4b-sub-payload.json`（`P4B-SUB-PAYLOAD-1`）、`p4b-sub-deadline.json`（`P4B-SUB-DEADLINE-1`）
+  已移入 `scripts/patches/retired/*.json.retired`（退役 ≠ 删除，见
+  `tests/test_board_f_round.py::test_retired_patches_are_archived_not_deleted`）。
+  取证：这五条的 anchor / patch / applied_marker 在现源码**全不命中**，而语义已由新代码兑现——
+  - `agent-loop/src/chat.rs:1303` `let budget_snaps: std::collections::HashMap<String, BudgetSnap> = {`、
+    `:1336` `BudgetSnap { ms_left, tokens_left: toks, root: budget_root.clone(), parent_left }`
+    （旧补丁要改的 `(ms, tokens)` 元组已不存在）
+  - `agent-loop/src/subagent.rs:101/109` `pub(super) struct BudgetSnap { … pub parent_left: Option<u64> }`、
+    `:197` `clamp_tokens(snap.tokens_left, snap.parent_left)`（旧签名 `run_subagent(…, ms, tokens)`
+    已被 `budget_snap: Option<BudgetSnap>` 取代）
+  - `agent-loop/src/subagent.rs:201` `payload["budget_root"] = json!(snap.root);`、
+    `:211` `if let Some(Some(ms)) = budget_snap.as_ref().map(|s| s.ms_left)`
+  - `agent-loop/src/tools_exec.rs:153` `budget_snap: Option<super::subagent::BudgetSnap>,`
+  即「意图已兑现、补丁已吸收」：留着等于下次 `apply-tool-patches.py` 试图往回改。
+  退役后 dry-run 由 30 FAIL → 25 FAIL（526 行 → 516 行）。
+- **四条「已应用但缺 `applied_marker`」本轮补齐（同属意图已兑现，不是源码漂移）**：
+  补后 25 FAIL → 21 FAIL、516 行 → 512 行（`dry6.log` → `dry7.log` 实测这四条由 FAIL 转 OK，
+  且无新增 FAIL）。四条都是 HEAD 里 patch 本体已在、本轮因锚点/终态文本变化而报 FAIL：
+  - `G17-CHAT-MEMORY-CTX-WIRE`：patch 本体早在 `36b3fd5` 已落；本轮把该分支改成
+    `persona_pinned()` 形态（`chat.rs:729` `let override_on = cfg.persona_pinned();`、
+    `:746` `super::memory_ctx::memory_context(),`、`:749-755` `format!("{}{}{}{}{}", … memory_ctx)`
+    无尾逗号），旧 `applied_marker` `"memory_ctx,\n        );"` 不再是终态 → 改写为
+    `"super::memory_ctx::memory_context(),"`（现源码命中 1 次）。
+  - `P0C-TRIM-TESTS-3`：三个 `fn trim_workset_*` 已在 `agent-loop/src/lib.rs:1322-1389`；
+    锚点因上一测试的收尾漂移 → 补 `"applied_marker":
+    "fn trim_workset_bounds_tokens_and_keeps_system_head() {"`（实测 1 次）。
+  - `P0E-NUMCTX-FIXTURE-1`：`agent-loop/tests/react_mocks.rs:2198-2217` 已有 SYS 钉死段
+    （`AGENT_SYSTEM_PROMPT`、`AGENT_SKILLS_APPENDIX` 入 `EnvGuard` + `set_var("AGENT_SYSTEM_PROMPT","SYS")`）；
+    锚点是 3 行 `EnvGuard`、因多出两行漂移 → 补 `applied_marker` 取 `react_mocks.rs:2208-2213`
+    那段五行 `EnvGuard`（实测 1 次）。
+  - `NW2-INSTANCES-RSI-HOME`：意图已在 `host/src/instances.rs:254`
+    `.env("RSI_HOME", crate::config::rsi_home());`；anchor 是
+    `.env("REACT_INSTANCE_NAME", name)\n        .spawn()`（中间已插行）→
+    `blocks/nw2-spawn-absorbed-marker.txt` 原文少了结尾分号
+    （`.env("RSI_HOME", crate::config::rsi_home())\n` ≠ 源码 `…rsi_home());`）→ 补上分号（实测 1 次）。
 
 ## 已知不一致：仓库与安装副本的字节不同（不是漂移，是「仓库在前」）
 

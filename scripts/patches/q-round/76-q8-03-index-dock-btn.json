@@ -1,0 +1,7 @@
+{
+ "id": "Q8-03",
+ "description": "index.html：header 在 btn-tree 之后新增 #btn-dock（并排预览开关，沿用 .treebtn 样式族）",
+ "file": "runtime/crates/host/web-dist/index.html",
+ "anchor_file": "blocks/q8-dock-btn-anchor.txt",
+ "patch_file": "blocks/q8-dock-btn-patch.txt"
+}

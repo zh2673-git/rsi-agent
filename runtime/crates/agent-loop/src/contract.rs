@@ -138,6 +138,17 @@ pub struct ChatReq {
     /// 兼容所有既有调用方（host / e2e 无需携带）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub budget_root: Option<String>,
+    /// P4 交接单：父代理交代给子代理、但 `user_text` 里没写的那部分（验收标准/硬约束/
+    /// 已定决策/不要重做的部分）。由父侧 `run_subagent` 透传，子侧拼进 system **尾部**。
+    ///
+    /// 为什么不复用 `user_text`：`user_text` 会进 memory 作为一条 user 消息，且用户在前端
+    /// 能看到它；交接单是 agent 之间的元信息，混进对话历史会污染「这轮用户说了什么」的
+    /// 语义（回放/压缩摘要都会把它当用户意图）。放 system 尾部则既不进历史，又天然
+    /// 带 recency 权重。
+    ///
+    /// 缺省 None 向后兼容所有既有调用方（host / e2e / 顶层 chat 都不携带）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handoff: Option<String>,
     /// R3 用户附件（可选）：host 已做形状/条数/体量校验，此处仅透传。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attachments: Option<Vec<Attachment>>,

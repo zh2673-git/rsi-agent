@@ -1,0 +1,107 @@
+fn chrono_now() -> String {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+        .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sandbox(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("rsi-misc-sessions-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn write_index(dir: &std::path::Path, body: &str) {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join("session.index.json"), body).unwrap();
+    }
+
+    /// 会话读盘：缺文件 / 坏 JSON / 缺 id 的条目都是「没有」，不是错误；
+    /// 索引没收的 trace 文件（索引只留 200 条）要补出来，且已收的不重复列。
+    #[test]
+    fn sessions_in_dir_reads_index_and_fills_from_traces() {
+        let d = sandbox("index");
+        assert!(sessions_in_dir(&d).is_empty(), "目录在但无 session.index.json → 空列表");
+        write_index(&d, "{not json");
+        assert!(sessions_in_dir(&d).is_empty(), "坏 JSON → 空列表（不 panic、不报错）");
+
+        write_index(
+            &d,
+            r#"{"sessions":[{"id":"main#sub-1","title":"","updated_at":7,"event_count":12,"last_cursor":12},{"title":"缺 id"}]}"#,
+        );
+        // main#sub-1 落盘叫 main_sub-1.jsonl：已收的不该再以 trace 身份列一遍
+        std::fs::create_dir_all(d.join("traces")).unwrap();
+        std::fs::write(d.join("traces").join("main_sub-1.jsonl"), "{}\n{}\n").unwrap();
+        std::fs::write(d.join("traces").join("old-chat.jsonl"), "{}\n{}\n{}\n").unwrap();
+        std::fs::write(d.join("traces").join("notes.txt"), "ignore").unwrap();
+
+        let v = sessions_in_dir(&d);
+        assert_eq!(v.len(), 2, "索引 1 条 + trace 补 1 条；缺 id 的不进树");
+        let sub = v.iter().find(|r| r["id"] == json!("main#sub-1")).unwrap();
+        assert_eq!(sub["event_count"], json!(12), "索引条目的字段原样带出");
+        assert_eq!(sub["updated_at"], json!(7));
+        assert!(sub.get("trace_only").is_none());
+        let old = v.iter().find(|r| r["id"] == json!("old-chat")).unwrap();
+        assert_eq!(old["trace_only"], json!(true));
+        assert_eq!(old["event_count"], json!(3), "trace 条目按非空行数计");
+        assert!(v.iter().position(|r| r["id"] == json!("main#sub-1")).unwrap()
+            <= 60, "排序后可枚举");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// 聚合：本机一条 + 每个注册实例一条；**离线实例仍在树里但 sessions 为空**
+    /// （前端据此整组置灰）；在线实例目录缺失 → 空数组；名字非法的实例不进树。
+    #[test]
+    fn sessions_overview_offline_instance_returns_empty_list() {
+        let root = sandbox("overview");
+        let local = root.join("local");
+        write_index(&local, r#"{"sessions":[{"id":"main","updated_at":1,"event_count":3}]}"#);
+        let on = root.join("1125");
+        write_index(&on.join("memory"), r#"{"sessions":[{"id":"main","updated_at":2,"event_count":9}]}"#);
+        let off = root.join("1108");
+        write_index(&off.join("memory"), r#"{"sessions":[{"id":"main","updated_at":3,"event_count":5}]}"#);
+        let metas = vec![
+            json!({"name": "1125", "workspace": "D:\\ws\\1125", "online": true}),
+            json!({"name": "1108", "workspace": "D:\\ws\\1108", "online": false}),
+            json!({"name": "missing", "workspace": "D:\\ws\\missing", "online": true}),
+            json!({"name": "../evil", "workspace": "x", "online": true}),
+        ];
+        let rows = sessions_overview_in(&root, &local, "D:\\ws\\main", &metas);
+        assert_eq!(rows.len(), 4, "本机 + 三个合法实例；非法名不进树");
+        assert_eq!(rows[0]["local"], json!(true));
+        assert_eq!(rows[0]["online"], json!(true));
+        assert_eq!(rows[0]["workspace"], json!("D:\\ws\\main"));
+        assert_eq!(rows[0]["sessions"][0]["id"], json!("main"));
+        let online_row = rows.iter().find(|r| r["name"] == json!("1125")).unwrap();
+        assert_eq!(online_row["online"], json!(true));
+        assert_eq!(online_row["sessions"][0]["event_count"], json!(9), "在线实例照读它的盘");
+        let offline_row = rows.iter().find(|r| r["name"] == json!("1108")).unwrap();
+        assert_eq!(offline_row["online"], json!(false), "离线实例仍在树里（前端整组置灰）");
+        assert_eq!(offline_row["sessions"], json!([]), "离线实例 → 空列表，不读它盘上的旧数据");
+        let missing_row = rows.iter().find(|r| r["name"] == json!("missing")).unwrap();
+        assert_eq!(missing_row["sessions"], json!([]), "在线但目录缺失 → 空列表不报错");
+        // 本机数据目录整个不存在（全新安装）→ 也是空数组而不是 null
+        let rows = sessions_overview_in(&root, &root.join("nope"), "D:\\ws\\main", &[]);
+        assert_eq!(rows[0]["sessions"], json!([]));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// 单实例入口的名字闸门：与 instances.rs 同一套 validate_name（非法名在前端就 400，
+    /// 不落到「拼路径再探活」那段）；中文名是合法实例名（工作区文件夹名自动取）。
+    #[test]
+    fn instance_sessions_name_gate_matches_instances_validate_name() {
+        for bad in ["", "../x", "a/b", "T-1", "i-2", "a:b"] {
+            assert!(crate::instances::validate_name(bad).is_err(), "{bad:?} 应被拒");
+        }
+        for good in ["1125", "1104转格式", "ws-a"] {
+            assert!(crate::instances::validate_name(good).is_ok(), "{good:?} 应通过");
+        }
+        assert!(session_safe("main#sub-1") == "main_sub-1", "trace 文件名口径");
+    }
+}

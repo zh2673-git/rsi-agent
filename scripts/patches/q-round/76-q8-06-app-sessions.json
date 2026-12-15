@@ -1,0 +1,8 @@
+{
+ "id": "Q8-06",
+ "description": "新建 runtime/crates/host/web-dist/vendor/app-sessions.js：左栏会话树（GET /api/sessions，只读）+ 主区停靠预览/分隔条拖拽",
+ "create": true,
+ "create_marker": "function refreshSessionTree(",
+ "content_file": "blocks/q8-app-sessions.js.txt",
+ "file": "runtime/crates/host/web-dist/vendor/app-sessions.js"
+}

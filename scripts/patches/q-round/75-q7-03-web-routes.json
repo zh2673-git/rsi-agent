@@ -1,0 +1,7 @@
+{
+ "id": "Q7-03",
+ "description": "web/mod.rs：新增 GET /api/sessions 与 GET /api/instances/<name>/sessions 路由（名字 percent_decode 后进 validate_name）",
+ "file": "runtime/crates/host/src/web/mod.rs",
+ "anchor_file": "blocks/q7-web-routes-anchor.txt",
+ "patch_file": "blocks/q7-web-routes-patch.txt"
+}

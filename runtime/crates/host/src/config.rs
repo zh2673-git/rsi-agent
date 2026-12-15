@@ -164,6 +164,19 @@ impl HostConfig {
             "AGENT_SYSTEM_PROMPT",
             "PROMPT",
             "HISTORY_LIMIT",
+            // 多专业 agent（P0/P1）：人格与能力收窄三件套。
+            //
+            // 这三组键**必须**在这里登记，理由不是「顺手透传」，而是它们的消费方
+            // 决定的：`AGENT_SKILLS_ALLOW` 的判据落在 agent-loop 内（`skill_allowed`），
+            // 而 agent-loop 是 InProcess 插件、直接读宿主进程 env；可 `AGENT_SKILLS_APPENDIX`
+            // 影响的是 assets 段渲染（技能目录过滤），`AGENT_ROLE`/`AGENT_SYSTEM_PROMPT_FILE`
+            // 又要能被 WSL/远程形态的子进程看到。少登记一个，症状是「设置了没反应」，
+            // 且没有任何报错——这类静默失效比报错难查得多。
+            "AGENT_SKILLS_ALLOW",
+            "AGENT_SKILLS_APPENDIX",
+            "AGENT_TOOLS_ALLOW",
+            "AGENT_ROLE",
+            "AGENT_SYSTEM_PROMPT_FILE",
             // embedding（B 通道）：技能脚本不经 agent loop，直接读 env 打 /embeddings。
             // 与 MEDIA_* 同款持久通道语义——改后需重启 host。
             "EMBEDDING_BASE_URL",
@@ -369,7 +382,50 @@ pub const AGENT_ENV_MAP: &[(&str, &str)] = &[
     ("max_total_inflight", "AGENT_MAX_TOTAL_INFLIGHT"),
     // P4c：无进展同参重复熔断阈值（缺省 0=禁用；>=4 启用）。设置面板走此映射落 env。
     ("no_progress_repeat_limit", "NO_PROGRESS_REPEAT_LIMIT"),
+    // 多专业 agent（P1）：人格与附录开关是**标量**，可以走这张表。
+    // `skills_allow` / `tools_allow` 是数组，**不得**进这里（见 AGENT_LIST_ENV_MAP 的注释）。
+    ("role", "AGENT_ROLE"),
+    ("system_prompt_file", "AGENT_SYSTEM_PROMPT_FILE"),
+    ("appendix", "AGENT_SKILLS_APPENDIX"),
 ];
+
+/// agent 段的**数组型**键 → env（P1）：`skills_allow` / `tools_allow`。
+///
+/// 为什么必须与 [`AGENT_ENV_MAP`] 分开：那张表是标量通道，兜底分支 `other.to_string()`
+/// 会把数组变成字面量文本 `["a","b"]`，消费方按逗号切出来是 `["a"` 与 `"b"]` 两个不存在
+/// 的名字——白名单「生效了」却把东西全挡掉，且没有任何报错。故数组型键单独成表，并且
+/// **只有一个归一化入口** [`agent_list_env_value`]：持久通道（启动 apply）与热通道
+/// （`PUT /api/config`）都调它，两边不可能给出不同口径。
+pub const AGENT_LIST_ENV_MAP: &[(&str, &str)] = &[
+    ("skills_allow", "AGENT_SKILLS_ALLOW"),
+    ("tools_allow", "AGENT_TOOLS_ALLOW"),
+];
+
+/// 数组型 agent 键归一化为 env 值。
+///
+/// 三态语义（与 agent-loop 的 `parse_name_list` 严格对齐）：
+/// - 非数组（含 null）→ `None`：调用方不落 env，等于「未配置」= 不设限；
+/// - 空数组（或全是空串）→ `Some("-")`：哨兵 = 「一个都不挂」，与「未配置」必须可区分，
+///   否则「收窄到零」会静默退化成「不设限」；
+/// - 有值 → `Some("a,b")`，元素 trim、丢空串、去重（`join` 后会被逗号切回来）。
+pub fn agent_list_env_value(v: &Value) -> Option<String> {
+    let arr = v.as_array()?;
+    let mut names: Vec<&str> = Vec::new();
+    for it in arr {
+        let Some(s) = it.as_str() else {
+            continue;
+        };
+        let s = s.trim();
+        if !s.is_empty() && !names.contains(&s) {
+            names.push(s);
+        }
+    }
+    Some(if names.is_empty() {
+        crate::agent_identity::EMPTY_SENTINEL.to_string()
+    } else {
+        names.join(",")
+    })
+}
 
 /// 启动时把 config.json 应用为 env（spawn 下发走既有机制）。返回应用的键数。
 pub fn apply_config_file_to_env() -> usize {
@@ -408,6 +464,23 @@ pub fn apply_config_file_to_env() -> usize {
         let names: Vec<&str> = enabled.iter().filter_map(Value::as_str).collect();
         if !names.is_empty() {
             set("TOOLS_ENABLED", names.join(","));
+        }
+    }
+    // 多专业 agent 能力收窄（P0/P1）：`agent.skills_allow` / `agent.tools_allow` 是**字符串
+    // 数组**，而 agent 段的通用循环（下面 `AGENT_ENV_MAP` 那段）用 `other => other.to_string()`
+    // 兜底，数组会变成字面量 `["a","b"]` 文本——消费方按逗号切，拿到的是 `["a"` 和 `"b"]`
+    // 两个不存在的名字，于是白名单「生效了」却把**所有**技能/工具都挡掉。
+    // 这与 `tools.enabled`（上一段）是同一个坑，故统一走 `agent_list_env_value`：
+    // 数组 → 逗号串；空数组 → 哨兵 `"-"`（= 一个都不挂，与「没写这个键」= 不设限可区分）。
+    //
+    // 反向约束：这两个键**不得**加进 `AGENT_ENV_MAP`——那里是标量通道，数组会重新变成文本。
+    if let Some(agent) = cfg.get("agent") {
+        for (key, env) in AGENT_LIST_ENV_MAP {
+            if let Some(v) = agent.get(*key) {
+                if let Some(s) = agent_list_env_value(v) {
+                    set(env, s);
+                }
+            }
         }
     }
     // 核心写保护逃生舱（v6 自扩展安全边界）：默认关（核心路径写拒绝），显式开才放行。
@@ -680,5 +753,134 @@ mod tests {
             }
         }
         let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn skills_allow_joins_with_comma() {
+        // P0：`agent.skills_allow`（字符串数组）必须落成逗号串，不能落成 JSON 字面量。
+        // 这条断言直接盯住「数组变 `["a","b"]` 文本」那个坑：一旦有人把它塞进
+        // `AGENT_ENV_MAP` 走通用循环，这里就会红，而不会等线上技能全被挡掉才发现。
+        let _guard = crate::config::env_lock();
+        let tmp = std::env::temp_dir().join("ra-skills-allow-test.json");
+        std::fs::write(
+            &tmp,
+            r#"{"agent":{"skills_allow":["  deep-research ","remotion-vinyl-player","",  "  "]}}"#,
+        )
+        .unwrap();
+        let keys = ["AGENT_SKILLS_ALLOW", "CONFIG_FILE"];
+        let saved: Vec<(String, Option<String>)> = keys.iter().map(|k| (k.to_string(), std::env::var(k).ok())).collect();
+        std::env::set_var("CONFIG_FILE", &tmp);
+        std::env::remove_var("AGENT_SKILLS_ALLOW");
+
+        let _ = apply_config_file_to_env();
+
+        // 首尾空白被裁、空串被丢弃——否则 agent-loop 侧按逗号切出来的是 `"  deep-research "`，
+        // 与技能名不相等，白名单会静默失效（症状：明明配了却一个技能都看不到）。
+        assert_eq!(std::env::var("AGENT_SKILLS_ALLOW").unwrap(), "deep-research,remotion-vinyl-player");
+
+        for (k, v) in saved {
+            match v {
+                Some(val) => std::env::set_var(k, val),
+                None => std::env::remove_var(k),
+            }
+        }
+        let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn skills_allow_empty_vec_uses_sentinel() {
+        // 空数组 = 「一个技能都不挂」，与「没写这个键」= 全池可见，语义必须可区分。
+        // 用哨兵 `"-"`（agent-loop 的 parse_skills_allow 认它），而不是干脆不落 env
+        // ——不落 env 就等于「未配置」，收窄到零会静默退化成不设限。
+        let _guard = crate::config::env_lock();
+        let tmp = std::env::temp_dir().join("ra-skills-allow-empty-test.json");
+        std::fs::write(&tmp, r#"{"agent":{"skills_allow":[]}}"#).unwrap();
+        let keys = ["AGENT_SKILLS_ALLOW", "CONFIG_FILE"];
+        let saved: Vec<(String, Option<String>)> = keys.iter().map(|k| (k.to_string(), std::env::var(k).ok())).collect();
+        std::env::set_var("CONFIG_FILE", &tmp);
+        std::env::set_var("AGENT_SKILLS_ALLOW", "preset-skill");
+
+        let _ = apply_config_file_to_env();
+
+        assert_eq!(std::env::var("AGENT_SKILLS_ALLOW").unwrap(), "-");
+
+        for (k, v) in saved {
+            match v {
+                Some(val) => std::env::set_var(k, val),
+                None => std::env::remove_var(k),
+            }
+        }
+        let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn tools_allow_joins_with_comma_and_sentinel() {
+        // P1：`tools_allow` 与 `skills_allow` 同语义（同一归一化函数）。两者分开测是因为
+        // 它们各自是一条独立的 env 通道，漏一条的后果不同：漏 skills 是「技能看不见」，
+        // 漏 tools 是「工具白名单根本没生效」——模型照旧能调被禁的工具。
+        let _guard = crate::config::env_lock();
+        let tmp = std::env::temp_dir().join("ra-tools-allow-test.json");
+        std::fs::write(&tmp, r#"{"agent":{"tools_allow":[" act_exec ","read_file"]}}"#).unwrap();
+        let keys = ["AGENT_TOOLS_ALLOW", "AGENT_ROLE", "AGENT_SKILLS_APPENDIX", "CONFIG_FILE"];
+        let saved: Vec<(String, Option<String>)> = keys.iter().map(|k| (k.to_string(), std::env::var(k).ok())).collect();
+        std::env::set_var("CONFIG_FILE", &tmp);
+        std::env::remove_var("AGENT_TOOLS_ALLOW");
+        std::env::remove_var("AGENT_ROLE");
+
+        let _ = apply_config_file_to_env();
+        assert_eq!(std::env::var("AGENT_TOOLS_ALLOW").unwrap(), "act_exec,read_file");
+
+        // 标量三键（role / system_prompt_file / appendix）走 AGENT_ENV_MAP
+        std::fs::write(&tmp, r#"{"agent":{"role":"数据分析","appendix":"off"}}"#).unwrap();
+        let _ = apply_config_file_to_env();
+        assert_eq!(std::env::var("AGENT_ROLE").unwrap(), "数据分析");
+        assert_eq!(std::env::var("AGENT_SKILLS_APPENDIX").unwrap(), "off");
+
+        // 空数组 → 哨兵
+        std::fs::write(&tmp, r#"{"agent":{"tools_allow":[]}}"#).unwrap();
+        let _ = apply_config_file_to_env();
+        assert_eq!(std::env::var("AGENT_TOOLS_ALLOW").unwrap(), "-");
+
+        for (k, v) in saved {
+            match v {
+                Some(val) => std::env::set_var(k, val),
+                None => std::env::remove_var(k),
+            }
+        }
+        let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn agent_env_passthrough_registered() {
+        // 登记在 passthrough_env 里的键，值要真的透传给 guest。
+        // 为什么值得一条用例：漏登记的症状是「设置了没反应」且无任何报错——
+        // 多专业 agent 的人格/技能收窄全靠这几个键，静默丢失等于功能是假的。
+        let _guard = crate::config::env_lock();
+        let keys = [
+            "AGENT_SKILLS_ALLOW",
+            "AGENT_SKILLS_APPENDIX",
+            "AGENT_TOOLS_ALLOW",
+            "AGENT_ROLE",
+            "AGENT_SYSTEM_PROMPT_FILE",
+        ];
+        let saved: Vec<(String, Option<String>)> = keys.iter().map(|k| (k.to_string(), std::env::var(k).ok())).collect();
+        for k in keys {
+            std::env::set_var(k, format!("v-{k}"));
+        }
+
+        let cfg = HostConfig::from_env();
+        let passed = cfg.passthrough_env();
+
+        for k in keys {
+            let got = passed.iter().find(|(key, _)| key == k).map(|(_, v)| v.as_str());
+            assert_eq!(got, Some(format!("v-{k}").as_str()), "{k} 未在 passthrough_env 中透传");
+        }
+
+        for (k, v) in saved {
+            match v {
+                Some(val) => std::env::set_var(k, val),
+                None => std::env::remove_var(k),
+            }
+        }
     }
 }

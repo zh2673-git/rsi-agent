@@ -1,0 +1,5 @@
+  <!-- Q8：左栏首位会话树（只读视图，数据来自 GET /api/sessions）。
+       必须与 #board-sections 并列而不能放进它：app-board.js 每 20 秒把
+       #board-sections 的 innerHTML 整段重建，嵌进去的节点会被清掉。 -->
+  <div id="session-tree"></div>
+  <div id="board-sections"></div>

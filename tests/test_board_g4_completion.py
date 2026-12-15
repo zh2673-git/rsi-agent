@@ -152,34 +152,67 @@ class InspOpsNoDuplicateTest(unittest.TestCase):
 
 
 class PromptOverrideIsTotalTest(unittest.TestCase):
-    """`AGENT_SYSTEM_PROMPT` 文档承诺「整体覆盖」，实现必须真的整体。
+    """`AGENT_SYSTEM_PROMPT` / 角色文件 / role 任一存在 → 人格已定，三样本机状态必须清空。
 
-    这条不只是语义洁癖：三段附录的内容取决于**本机状态**（画像里有几条观察、
-    手上在办几个任务）。若覆盖态仍拼接，按预算精确断言的用例就随本机文件内容
-    变红/变绿——红的原因还看不出与画像有关。实测踩过这个坑，故留断言。
+    判定口径是 `cfg.persona_pinned()`，**不是** `system_prompt_override.is_some()`：
+    `AGENT_SYSTEM_PROMPT_FILE` 与 `AGENT_ROLE` 同样在回答「这个 agent 是谁」。只认
+    override 会让配了 role 的多专业 agent 继续被追加本机状态——同一份 role 在不同
+    机器上表现不同，正是这套机制要解决的问题（见 `config.rs::persona_pinned`）。
+
+    技能附录**不在**清空名单内：它有独立开关 `AGENT_SKILLS_APPENDIX=off`。多专业
+    agent 的常态是「role 定人格（走 persona）+ skills_allow 收窄技能（走附录）」，
+    把附录继续挂在人格判定上，等于钉人格就把技能列表一起丢掉。故两个臂分开断言。
+
+    实现注意：断言必须落在 `if override_on {` 之后的那段元组内容上。整块开头那行
+    `let (skills_apx, board_ctx, profile_ctx, memory_ctx) = …` 里出现的是**变量名**，
+    拿它判「board_ctx 是否被透传」会永远命中——这是第一版写成 head 的翻车点。
     """
 
-    def test_override_blanks_all_three_appendices(self):
+    def _arms(self):
+        """返回 (人格已定臂, 非人格臂) 的元组内容文本。"""
         rs = read("runtime/crates/agent-loop/src/chat.rs")
-        m = re.search(r"let override_on = cfg\.system_prompt_override\.is_some\(\);.*?;", rs, re.S)
-        self.assertIsNotNone(m, "找不到 override 判定")
-        block = m.group(0)
-        # 三样都必须被置空：技能附录 / 看板上下文 / 习惯画像
-        self.assertIn("String::new()", block)
-        self.assertIn("skills_appendix", block)
-        self.assertIn("board_ctx", block)
-        self.assertIn("profile_ctx", block)
+        m = re.search(r"let override_on = cfg\.persona_pinned\(\);[\s\S]*?\n        \};", rs)
+        self.assertIsNotNone(m, "chat.rs 里找不到 persona_pinned 判定后的四段构造块")
+        block = m.group(0).replace("\r\n", "\n")
+        self.assertIn("if override_on {", block, "四段构造必须按 if override_on 分流")
+        rest = block.split("if override_on {", 1)[1]
+        # 按**缩进**切两臂：裸的 `} else {` 会先命中内层 `if cfg.skills_appendix_off`
+        # 的 else —— 8 空格缩进的那一个才是元组两臂的分界。
+        pinned, sep, free = rest.partition("\n        } else {")
+        self.assertTrue(sep, "四段构造缺 else 分支")
+        return pinned, free
+
+    def test_persona_state_blanks_all_three_machine_contexts(self):
+        """人格已定 → 看板引用 / 习惯画像 / 记忆时间轴三样本机状态必须为空。"""
+        pinned, _ = self._arms()
+        self.assertEqual(pinned.count("String::new(),"), 3,
+                         "人格已定臂应把看板 / 画像 / 记忆三样都换成 String::new()")
+        for key in ("board_ctx", "profile_ctx", "memory_ctx::memory_context()"):
+            self.assertNotIn(key, pinned, f"人格已定臂仍在读 {key}（本机状态不该被追加）")
+
+    def test_skills_appendix_is_not_tied_to_persona(self):
+        """附录只受 AGENT_SKILLS_APPENDIX 约束——人格态下仍要照常构建。"""
+        pinned, _ = self._arms()
+        self.assertIn("skills_appendix_off", pinned,
+                      "人格已定臂必须由 AGENT_SKILLS_APPENDIX 决定附录去留")
+        self.assertIn("self.skills_appendix(", pinned,
+                      "人格已定臂仍要照常构建技能附录（除非显式关掉）")
 
     def test_appendices_still_injected_without_override(self):
-        """不能在「覆盖态置空」时把非覆盖态也一起关掉——那是把功能删了。"""
-        rs = read("runtime/crates/agent-loop/src/chat.rs")
-        m = re.search(r"let override_on = cfg\.system_prompt_override\.is_some\(\);.*?\);", rs, re.S)
-        else_branch = m.group(0).split("} else {")[1]
-        self.assertIn("skills_appendix", else_branch, "非覆盖态必须照旧注入技能附录")
-        self.assertIn("board_ctx", else_branch)
-        self.assertIn("profile_ctx", else_branch)
+        """非人格态必须照常注入四段——否则等于把功能删了。"""
+        _, free = self._arms()
+        for key in ("skills_appendix", "board_ctx", "profile_ctx", "memory_context()"):
+            self.assertIn(key, free, f"非人格臂缺 {key}")
+        self.assertNotIn("String::new(),", free, "非人格臂不得把任何一段清空")
 
-
+    def test_persona_pinned_covers_override_file_role(self):
+        """口径本身要锁住：override / 人格文件 / role 三者任一即「人格已定」。"""
+        cfg = read("runtime/crates/agent-loop/src/config.rs")
+        m = re.search(r"pub fn persona_pinned\(&self\) -> bool \{[\s\S]*?\n    \}", cfg)
+        self.assertIsNotNone(m, "config.rs 里找不到 persona_pinned")
+        body = m.group(0)
+        for field in ("system_prompt_override", "system_prompt_file", "role"):
+            self.assertIn(field, body, f"persona_pinned 必须把 {field} 也算作「人格已定」")
 
 if __name__ == "__main__":
     unittest.main()

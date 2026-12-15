@@ -1,0 +1,53 @@
+@media (max-width: 720px) {
+  .vgrid { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); }
+}
+
+/* ── Q8 左栏首位：会话树（只读视图，数据来自 GET /api/sessions）。
+   挂载点 #session-tree 是 #board-sections 的前一个兄弟：任务看板那段每 20 秒整段
+   重建 innerHTML，嵌进去的节点会被清掉，所以必须并列而不是嵌套。 */
+#session-tree { display: flex; flex-direction: column; gap: 8px; min-height: 0; flex: 0 0 auto; max-height: 44vh; overflow-y: auto; overflow-x: hidden; padding: 0 2px 2px; }
+.stree-head { display: flex; align-items: center; gap: 6px; padding: 6px 6px 2px; color: var(--faint); font-size: 11px; letter-spacing: .3px; }
+.stree-title { font-weight: 600; }
+.stree-count { margin-left: auto; }
+.stree-group { display: flex; flex-direction: column; gap: 2px; margin-bottom: 4px; }
+.stree-group.off { opacity: .58; }
+.stree-ws { display: flex; align-items: center; gap: 6px; padding: 4px 6px; color: var(--muted); font-size: 11.5px; font-weight: 600; }
+.stree-ws-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stree-body { display: flex; flex-direction: column; gap: 1px; padding-left: 4px; }
+.stree-inst { display: flex; align-items: center; gap: 6px; padding: 3px 6px; color: var(--faint); font-size: 11px; }
+.stree-inst-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stree-badge { display: inline-flex; align-items: center; gap: 3px; font-size: 10.5px; white-space: nowrap; }
+.stree-badge .ico { width: 11px; height: 11px; }
+.stree-on { color: var(--ok); }
+.stree-off { color: var(--warn); }
+.stree-group.off .stree-ws .stree-off { color: var(--faint); }
+.stree-row { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 8px; color: var(--muted); cursor: pointer; }
+.stree-row:hover { background: var(--card); color: var(--text); }
+.stree-row.active { background: var(--card-2); color: var(--text); font-weight: 600; }
+.stree-row.off { cursor: default; opacity: .6; }
+.stree-row.off:hover { background: none; color: var(--muted); }
+.stree-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; }
+.stree-meta { flex: 0 0 auto; color: var(--faint); font-size: 10.5px; font-variant-numeric: tabular-nums; }
+.stree-empty { color: var(--faint); font-size: 11.5px; padding: 4px 8px; line-height: 1.5; }
+
+/* ── Q8 主区多窗格：chat(#stream) + 分隔条(#pane-split) + 停靠预览(#dock)。
+   [hidden] 必须显式 display:none：下面的 display:flex 会覆盖 UA 的 [hidden] 默认值
+   （与 .modal-mask[hidden] 同一个坑），否则停靠栏视觉上永远关不掉。 */
+.workarea { flex: 1; display: flex; min-height: 0; min-width: 0; overflow: hidden; }
+.workarea #stream { min-width: 0; }
+.pane-split { flex: 0 0 6px; cursor: col-resize; background: transparent; border-left: 1px solid var(--border-soft); transition: background .15s; }
+.pane-split:hover { background: var(--accent-soft); }
+.dock { flex: 0 0 420px; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--paper); border-left: 1px solid var(--border-soft); }
+.dock[hidden], .pane-split[hidden] { display: none; }
+.dock-head { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--border-soft); }
+.dock-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 600; color: var(--text); }
+.dock-body { flex: 1; min-height: 0; overflow: auto; padding: 14px 16px; }
+.dock-body pre { white-space: pre-wrap; word-break: break-word; font-size: 12.5px; margin: 0; }
+#btn-dock.on { border-color: var(--accent); color: var(--text); background: var(--card-2); }
+
+@media (max-width: 900px) {
+  .workarea { flex-direction: column; }
+  .dock { flex: 0 0 40vh; border-left: 0; border-top: 1px solid var(--border-soft); }
+  .pane-split { display: none; }
+  #session-tree { max-height: 30vh; }
+}
