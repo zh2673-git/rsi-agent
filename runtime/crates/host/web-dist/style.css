@@ -3208,3 +3208,163 @@ pre.code ::selection, .md .result-pre::selection, .tooldetail .tparams::selectio
   .pane-split { display: none; }
   #session-tree { max-height: 30vh; }
 }
+
+/* ── L7 左栏观感：彩色章节图标 / 可折叠章节头 / 会话树折叠 / 品牌 logo 提亮 ──────
+   本轮只做「观感 + 默认折叠」：左栏默认只露章节头（彩色图标 + 标题 + 计数 + 折叠钮），
+   不默认露出任何一条具体事项。展开态由 app-board.js 的 secOpen / app-sessions.js 的
+   streeOpen 记在 localStorage；这里只管样子，一律写成文件末尾的后覆盖块。 */
+
+.sec-head {
+  cursor: pointer;
+  border-radius: 8px;
+  padding: 6px 6px 6px 2px;
+  transition: background-color .12s ease, color .12s ease;
+}
+.sec-head:hover {
+  background: rgba(217, 119, 87, .07);
+  color: var(--muted);
+}
+.sec-head.shut {
+  padding: 9px 6px 9px 2px;
+  color: var(--muted);
+}
+.sec-head .sec-ico {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  flex: 0 0 auto;
+  border-radius: 7px;
+  color: #fbf7ef;
+  box-shadow: 0 1px 3px rgba(38, 37, 30, .18), inset 0 1px 0 rgba(255, 255, 255, .32);
+}
+.sec-head .sec-ico .ico {
+  width: 12px;
+  height: 12px;
+  vertical-align: 0;
+  stroke-width: 2.1;
+}
+.sec-head .sec-ico.k-tasks {
+  background: linear-gradient(140deg, #e6906c, #d97757 58%, #b0563a);
+}
+.sec-head .sec-ico.k-metrics {
+  background: linear-gradient(140deg, #6fa3c9, #3f7fa8 58%, #2c5f80);
+}
+.sec-head .sec-ico.k-inspirations {
+  background: linear-gradient(140deg, #cdb06a, #a8862f 58%, #7f6320);
+}
+.sec-head .sec-count {
+  font-size: 10.5px;
+  color: var(--faint);
+  background: var(--card);
+  border: 1px solid var(--border-soft);
+  border-radius: 999px;
+  padding: 0 7px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+.sec-head .sec-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+}
+.sec-head .sec-btn:hover {
+  background: var(--card-2);
+}
+.sec-head .sec-chev,
+.stree-head .stree-chev {
+  display: inline-block;
+  width: 0;
+  height: 0;
+  margin-left: 2px;
+  flex: 0 0 auto;
+  border-left: 4.5px solid currentColor;
+  border-top: 3.5px solid transparent;
+  border-bottom: 3.5px solid transparent;
+  transition: transform .15s ease;
+}
+.sec-head:not(.shut) .sec-chev,
+.stree-head:not(.shut) .stree-chev {
+  transform: rotate(90deg);
+}
+
+.stree-head {
+  cursor: pointer;
+  border-radius: 8px;
+  padding: 6px 6px 6px 2px;
+  transition: background-color .12s ease, color .12s ease;
+}
+.stree-head:hover {
+  background: rgba(217, 119, 87, .07);
+  color: var(--muted);
+}
+.stree-head.shut {
+  padding: 9px 6px 9px 2px;
+  color: var(--faint);
+}
+.stree-head .stree-ico {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  flex: 0 0 auto;
+  border-radius: 7px;
+  color: #fbf7ef;
+  background: linear-gradient(140deg, #93a0d8, #6371b3 58%, #46508c);
+  box-shadow: 0 1px 3px rgba(38, 37, 30, .18), inset 0 1px 0 rgba(255, 255, 255, .32);
+}
+.stree-head .stree-ico .ico {
+  width: 12px;
+  height: 12px;
+  vertical-align: 0;
+  stroke-width: 2.1;
+}
+.stree-head .stree-count {
+  font-size: 10.5px;
+  color: var(--faint);
+  background: var(--card);
+  border: 1px solid var(--border-soft);
+  border-radius: 999px;
+  padding: 0 7px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+/* 品牌区：徽章加一圈浅环 + 内高光，字标走珊瑚渐变（仅在支持 background-clip 时启用） */
+.sidebar .brand {
+  padding: 10px 10px 12px;
+  letter-spacing: .4px;
+  font-size: 15px;
+}
+.sidebar .brand .logo {
+  position: relative;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, .85),
+    0 0 0 3px rgba(217, 119, 87, .22),
+    0 3px 10px rgba(217, 119, 87, .34),
+    inset 0 1px 0 rgba(255, 255, 255, .45);
+}
+.sidebar .brand .logo::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: radial-gradient(120% 90% at 28% 20%, rgba(255, 255, 255, .5), transparent 60%);
+  pointer-events: none;
+}
+@supports ((-webkit-background-clip: text) or (background-clip: text)) {
+  .sidebar .brand > span:not(.logo):not(.inst-badge) {
+    background: linear-gradient(96deg, #26251e 0%, #7c3f26 55%, #d97757 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+}

@@ -240,20 +240,59 @@ function el(tag, cls, html) {
   return n;
 }
 
+// ── L7：章节级折叠（默认全折叠）────────────────────────────────────────────────
+// 左栏默认只露章节头（彩色图标 + 标题 + 计数 + 折叠钮），不默认露出任何一条具体事项。
+// 状态记「用户显式展开的 sec.id」，缺省 = 全折叠。**必须记在模块变量里，不能写进 DOM**：
+// refreshSections() 每轮轮询都 root.innerHTML = "" 整段重建，挂在 DOM 上的展开态会被
+// 下一次重建抹掉——20 秒后自己折回去，像坏了一样。
+const SECOPEN_KEY = "ra.secopen";
+let secOpen = {};
+try {
+  const rawOpen = JSON.parse(localStorage.getItem(SECOPEN_KEY) || "{}");
+  if (rawOpen && typeof rawOpen === "object" && !Array.isArray(rawOpen)) secOpen = rawOpen;
+} catch { secOpen = {}; /* 隐私模式/坏值：按全折叠处理，不阻断渲染 */ }
+function secIsOpen(secId) { return !!secOpen[secId]; }
+function setSecOpen(secId, open) {
+  if (open) secOpen[secId] = true;
+  else delete secOpen[secId];
+  try { localStorage.setItem(SECOPEN_KEY, JSON.stringify(secOpen)); } catch { /* 隐私模式：忽略 */ }
+}
+
+// L7：章节彩色图标（三个 kind 各一枚；底色由 style.css 的 .sec-ico.k-* 给）。
+// path 就写在本文件，不依赖 ICO 里没有的键。
+const KIND_ICO = {
+  tasks: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h11"/><path d="M2 6h.01M2 12h.01M2 18h.01"/></svg>',
+  metrics: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V11M10 20V5M16 20v-7M3 20h18"/></svg>',
+  inspirations: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 18h5M10.5 21h3"/><path d="M12 3a6 6 0 0 0-3.4 10.9c.6.4.9 1.1.9 1.8v.3h5v-.3c0-.7.3-1.4.9-1.8A6 6 0 0 0 12 3z"/></svg>',
+};
+
 function sectionHead(sec, countText, withRefresh) {
-  const head = el("div", "sec-head");
+  const open = secIsOpen(sec.id);
+  const head = el("div", open ? "sec-head" : "sec-head shut");
+  head.dataset.sec = sec.id;
+  head.title = open ? "收起这一节" : "展开这一节";
+  const ico = el("span", `sec-ico k-${sec.kind}`);
+  ico.innerHTML = KIND_ICO[sec.kind] || KIND_ICO.tasks;
   const title = el("span", "sec-title");
   title.textContent = sec.title || KIND_LABEL[sec.kind] || sec.id;
   const count = el("span", "sec-count");
   count.textContent = countText ?? "";
-  head.append(title, count);
+  head.append(ico, title, count);
   if (withRefresh) {
     const btn = el("button", "sec-btn");
     btn.title = "重新读取看板（.rsi/board.json）";
     btn.textContent = "⟳";
-    btn.onclick = () => refreshBoard();
+    // 刷新归刷新：不拦冒泡的话点⟳会顺带把整节折起来。
+    btn.onclick = (e) => { e.stopPropagation(); refreshBoard(); };
     head.appendChild(btn);
   }
+  const chev = el("span", "sec-chev");
+  chev.title = open ? "收起" : "展开";
+  head.appendChild(chev);
+  head.onclick = () => {
+    setSecOpen(sec.id, !secIsOpen(sec.id));
+    refreshSections();
+  };
   return head;
 }
 
@@ -307,6 +346,8 @@ function renderTasksSection(sec) {
   const bs = sum?.by_status ?? {};
   const openN = (bs.planning ?? 0) + (bs.doing ?? 0) + (bs.verifying ?? 0);
   wrap.appendChild(sectionHead(sec, `${openN} 进行中 / ${sum?.total ?? 0}`, true));
+  // L7：章节折叠——折叠时只留章节头，档位条 / 筛选条 / 正文一概不 append。
+  if (!secIsOpen(sec.id)) return wrap;
 
   // v12：档位开关。放在状态筛选条之前——它决定「哪些条目进入这一章」，
   // 状态筛选决定「进去之后怎么切」，顺序与语义一致。
@@ -626,6 +667,7 @@ function renderMetricsSection(sec) {
   wrap.dataset.sec = sec.id;
   const tasks = boardData?.board?.tasks ?? [];
   wrap.appendChild(sectionHead(sec, tasks.length ? `${tasks.length} 个任务` : "", false));
+  if (!secIsOpen(sec.id)) return wrap;   // L7：折叠时只留章节头
   const body = el("div", "sec-body metrics");
   body.id = `sec-${sec.id}-body`;
   wrap.appendChild(body);
@@ -678,6 +720,7 @@ function renderInspSection(sec) {
   wrap.dataset.sec = sec.id;
   const items = deriveInspState(boardData?.board?.inspirations ?? []).filter(scopeVisible);
   wrap.appendChild(sectionHead(sec, `${items.filter((i) => i.status === "open").length} 待议 / ${items.length}`, false));
+  if (!secIsOpen(sec.id)) return wrap;   // L7：折叠时只留章节头
   // v12：灵感侧也要档位开关——用户在自己项目窗口记的灵感，就该在本项目视图里看得见。
   wrap.appendChild(scopeBar());
 

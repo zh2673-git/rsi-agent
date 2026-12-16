@@ -104,17 +104,37 @@ function streeRow(it, s) {
   return row;
 }
 
+// ── L7：会话树折叠（默认折叠）───────────────────────────────────────────────
+// 会话树是只读视图，此前摊在左栏首位却「没什么用」——默认折成一行标题
+// （彩色图标 + 计数 + 折叠钮），想看时点开。状态记 localStorage，缺省折叠。
+const STREE_OPEN_KEY = "ra.streeopen";
+let streeOpen = false;
+try { streeOpen = localStorage.getItem(STREE_OPEN_KEY) === "1"; } catch { streeOpen = false; }
+function setStreeOpen(v) {
+  streeOpen = !!v;
+  try { localStorage.setItem(STREE_OPEN_KEY, streeOpen ? "1" : "0"); } catch { /* 隐私模式：忽略 */ }
+}
+
 function renderSessionTree() {
   const box = $("session-tree");
   if (!box) return;
   try {
     box.textContent = "";
     const head = document.createElement("div");
-    head.className = "stree-head";
-    head.innerHTML = '<span class="stree-title">会话</span><span class="stree-count"></span>';
+    head.className = "stree-head" + (streeOpen ? "" : " shut");
+    head.title = streeOpen ? "收起会话树" : "展开会话树";
+    head.innerHTML = `<span class="stree-ico">${ICO.message}</span><span class="stree-title">会话</span><span class="stree-count"></span><span class="stree-chev"></span>`;
+    head.onclick = () => { setStreeOpen(!streeOpen); renderSessionTree(); };
     box.appendChild(head);
+    const groups = streeGroups(streeData);
     let n = 0;
-    for (const g of streeGroups(streeData)) {
+    for (const g of groups) for (const it of g.items) n += (it.sessions || []).length;
+    // 计数在折叠早退前就算好：折叠态也看得到总条数，点开才知道是什么。
+    const c = box.querySelector(".stree-count");
+    if (c) c.textContent = n ? String(n) : "";
+    if (!streeOpen) return;   // L7：折叠 = 只留标题行，不铺开任何一条会话
+    let shown = 0;
+    for (const g of groups) {
       const wrap = document.createElement("div");
       wrap.className = "stree-group" + (g.online ? "" : " off");
       const gh = document.createElement("div");
@@ -141,21 +161,19 @@ function renderSessionTree() {
         }
         for (const s of rows) {
           body.appendChild(streeRow(it, s));
-          n++;
+          shown++;
         }
       }
       wrap.appendChild(gh);
       wrap.appendChild(body);
       box.appendChild(wrap);
     }
-    if (!n) {
+    if (!shown) {
       const em = document.createElement("div");
       em.className = "stree-empty";
       em.textContent = streeBad ? "会话列表暂不可用（" + streeBad + "）" : "暂无会话";
       box.appendChild(em);
     }
-    const c = box.querySelector(".stree-count");
-    if (c) c.textContent = n ? String(n) : "";
   } catch (e) {
     // 会话树只是只读视图：渲染失败不能打断对话主流程
     try { setStatus("会话树渲染失败: " + (e && e.message ? e.message : e)); } catch (_) {}
