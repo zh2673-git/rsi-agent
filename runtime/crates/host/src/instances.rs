@@ -150,10 +150,16 @@ fn main_config_file() -> PathBuf {
 /// 同一条理由）。主窗一旦钉了调度人格（「你不是干活的人」），不摘的话每个新窗口开出来
 /// 都是调度台——派出去的活没人干，而且没有任何报错。`system_prompt` 同理（整段覆盖，
 /// 优先级最高）。
+///
+/// `prompt`（PROMPT 具名模板）是最容易被漏掉的一个：它**不在** `persona_pinned()` 里
+/// （这正是选它的理由——看板/画像/记忆注入不会被清空），所以谁也不会因为它「钉了人格」
+/// 而想起来摘。漏了以后子窗自己的 config 明明没写 prompt，却从父进程 env 继承到
+/// `PROMPT=调度台…`，症状与上面逐字相同：新窗口全是调度台，没有一个字报错。
 const AGENT_IDENTITY_KEYS: &[&str] = &[
     "role",
     "system_prompt",
     "system_prompt_file",
+    "prompt",
     "appendix",
     "skills_allow",
     "tools_allow",
@@ -164,6 +170,7 @@ const AGENT_IDENTITY_ENV: &[&str] = &[
     "AGENT_ROLE",
     "AGENT_SYSTEM_PROMPT",
     "AGENT_SYSTEM_PROMPT_FILE",
+    "PROMPT",
     "AGENT_SKILLS_APPENDIX",
     "AGENT_SKILLS_ALLOW",
     "AGENT_TOOLS_ALLOW",
@@ -895,13 +902,8 @@ mod tests {
         assert!(get("LLM_MODEL").is_none(), "模型走落盘，走 env 会被子实例 config 顶掉: {env:?}");
         // 无身份时不得注入身份五项（注意 `AGENT_STREAM_DIR` 是基础 env，不在此列）
         let cmd = self_command(&dir, "ws-a", &ws, 8799, None).unwrap();
-        let identity_keys = [
-            "AGENT_ROLE",
-            "AGENT_SYSTEM_PROMPT_FILE",
-            "AGENT_SKILLS_APPENDIX",
-            "AGENT_SKILLS_ALLOW",
-            "AGENT_TOOLS_ALLOW",
-        ];
+        // 直接复用实现里的常量：手抄一份名单，加键时必然漏（`prompt` 就是这么漏掉的）。
+        let identity_keys: &[&str] = AGENT_IDENTITY_ENV;
         // `env_remove` 会在 get_envs() 里留下 (k, None)——只把**真有值**的算泄漏，
         // 摘除条目本身就是我们想要的（父进程带身份时子窗不得继承）。
         let leaked: Vec<String> = cmd
@@ -978,6 +980,7 @@ mod tests {
                     "role": "调度台",
                     "system_prompt": "整段覆盖",
                     "system_prompt_file": "D:\\p\\dispatch-chief.md",
+                    "prompt": "调度台（Dispatch Chief）",
                     "appendix": "off",
                     "skills_allow": ["a"],
                     "tools_allow": [],

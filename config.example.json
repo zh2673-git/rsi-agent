@@ -33,6 +33,7 @@
     "retry_attempts": 1,
     "retry_base_ms": 500,
     "role": null,
-    "system_prompt_file": null
+    "system_prompt_file": null,
+    "prompt": "调度台（Dispatch Chief）"
   }
 }

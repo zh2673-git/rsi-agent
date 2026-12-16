@@ -429,4 +429,46 @@ mod tests {
             None => std::env::remove_var("NO_PROGRESS_REPEAT_LIMIT"),
         }
     }
+
+    /// `agent.prompt`（PROMPT 具名模板）**不是**人格钉死项——这是选它做「随包调度人格」
+    /// 的唯一理由，也是最容易被后人「顺手补全」改坏的一条：
+    ///
+    /// `persona_pinned()` 为真时 `chat.rs` 会清空看板引用 / 习惯画像 / 记忆时间轴
+    /// （那三段是本机状态，钉了人格就不该追加）。如果把 `prompt_template` 也归进
+    /// 「这个 agent 是谁」，随包发的调度人格会让**每个**装机的窗口都丢掉看板注入——
+    /// 而调度台恰恰是最需要看板的那一个（它靠看板回答「我的活办到哪了」）。
+    #[test]
+    fn prompt模板不算人格钉死() {
+        let _g = env_lock().lock().unwrap();
+        let keys = ["PROMPT", "AGENT_ROLE", "AGENT_SYSTEM_PROMPT", "AGENT_SYSTEM_PROMPT_FILE"];
+        let saved: Vec<(&str, Option<String>)> =
+            keys.iter().map(|k| (*k, std::env::var(k).ok())).collect();
+        for k in keys {
+            std::env::remove_var(k);
+        }
+
+        // 只有具名模板：读到了模板名，但人格未钉死 → 看板/画像/记忆注入照常
+        std::env::set_var("PROMPT", "调度台（Dispatch Chief）");
+        let cfg = AgentLoopConfig::from_env(8);
+        assert_eq!(cfg.prompt_template.as_deref(), Some("调度台（Dispatch Chief）"), "全角括号与空格必须原样保留");
+        assert!(!cfg.persona_pinned(), "prompt 模板不得算钉死人格");
+
+        // 三档钉死项逐个确认仍然生效（防止有人为了让上面那条过而把整个判定删掉）
+        for k in ["AGENT_ROLE", "AGENT_SYSTEM_PROMPT", "AGENT_SYSTEM_PROMPT_FILE"] {
+            std::env::set_var(k, "x");
+            assert!(AgentLoopConfig::from_env(8).persona_pinned(), "{k} 必须钉死人格");
+            std::env::remove_var(k);
+        }
+
+        // 空串按「未配置」：面板清空后不得残留上一份模板名
+        std::env::set_var("PROMPT", "  ");
+        assert!(AgentLoopConfig::from_env(8).prompt_template.is_none(), "空白串=未配置");
+
+        for (k, v) in saved {
+            match v {
+                Some(val) => std::env::set_var(k, val),
+                None => std::env::remove_var(k),
+            }
+        }
+    }
 }

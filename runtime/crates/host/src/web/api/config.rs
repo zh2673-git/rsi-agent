@@ -75,7 +75,8 @@ fn apply_agent_to_env(agent: &Value) -> Result<usize, String> {
 }
 
 /// agent 段回显视图（P5/E1）：env 当前值（含缺省语义）。system_prompt 在面板编辑；
-/// PROMPT 具名模板仍由 REPL /prompt 管理，不在此回显。
+/// `prompt`（PROMPT 具名模板）**只回显不编辑**：面板没有对应字段，但「随包发的调度人格
+/// 到底生效了没」只能从这里看出来——装完查 `/api/config` 是唯一的验收手段。
 fn agent_config_view() -> Value {
     fn env_num(k: &str, d: i64) -> i64 {
         std::env::var(k).ok().and_then(|v| v.trim().parse().ok()).unwrap_or(d)
@@ -110,6 +111,8 @@ fn agent_config_view() -> Value {
         // 多专业 agent（P1）：人格与能力收窄视图。空字符串 → null，语义与名单一致。
         "role": std::env::var("AGENT_ROLE").ok().filter(|s| !s.trim().is_empty()),
         "system_prompt_file": std::env::var("AGENT_SYSTEM_PROMPT_FILE").ok().filter(|s| !s.trim().is_empty()),
+        // 具名模板名（assets prompts 的首行 `# name`），不是文件路径也不是正文。
+        "prompt": std::env::var("PROMPT").ok().filter(|s| !s.trim().is_empty()),
         "appendix": std::env::var("AGENT_SKILLS_APPENDIX").ok().filter(|s| !s.trim().is_empty()),
         "skills_allow": env_list("AGENT_SKILLS_ALLOW"),
         "tools_allow": env_list("AGENT_TOOLS_ALLOW"),
@@ -711,6 +714,9 @@ mod tests {
             "AGENT_ROLE",
             "AGENT_SYSTEM_PROMPT_FILE",
             "AGENT_SKILLS_APPENDIX",
+            // PROMPT 是本机 cmd 的提示符变量（缺省 `$P$G`）：不清掉的话本用例在 Windows
+            // 上永远拿到一个非空值，「未配置 → null」这条断言就成了环境依赖。
+            "PROMPT",
         ];
         let saved: Vec<(String, Option<String>)> =
             keys.iter().map(|k| (k.to_string(), std::env::var(k).ok())).collect();
@@ -721,14 +727,19 @@ mod tests {
         assert!(v["skills_allow"].is_null(), "未配置必须回 null，不能回 []: {v}");
         assert!(v["tools_allow"].is_null());
         assert!(v["role"].is_null());
+        // 随包调度人格走 `agent.prompt`：面板没有编辑框，但 /api/config 必须回显，
+        // 否则「装完到底生效了没」在界面上无从验收。
+        assert!(v["prompt"].is_null(), "未配置必须回 null: {v}");
 
         std::env::set_var("AGENT_SKILLS_ALLOW", "-");
         std::env::set_var("AGENT_TOOLS_ALLOW", "read_file, act_exec");
         std::env::set_var("AGENT_ROLE", "数据分析");
+        std::env::set_var("PROMPT", "调度台（Dispatch Chief）");
         let v = agent_config_view();
         assert_eq!(v["skills_allow"], json!([]), "哨兵必须回空数组");
         assert_eq!(v["tools_allow"], json!(["read_file", "act_exec"]));
         assert_eq!(v["role"], "数据分析");
+        assert_eq!(v["prompt"], "调度台（Dispatch Chief）", "具名模板名要原样回显（含全角括号）");
 
         for (k, v) in saved {
             match v {
