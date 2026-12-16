@@ -199,6 +199,60 @@ pub fn agent_target(name: &str) -> Result<u16, String> {
     Ok(port)
 }
 
+/// 按**工作区**找已在线实例（S 轮 `dispatch` 的唯一入口）：`workspace → (name, port)`。
+///
+/// 与 `agent_target`（名字 → 端口）互补：调度 agent 只知道「活要派到哪个目录」，
+/// 不知道那个目录的实例叫什么（名字由 `derive_name` 从文件夹名派生，用户可能手改过）。
+///
+/// 判据与 `list_instances` 逐项相同——**只认身份探活**（端口连通且 `/api/config` 回显的
+/// 实例名一致），否则重启后端口被复用时会把活派到别人家。故这里复用同一对私有函数
+/// （`read_instance_meta` / `identity_alive` / `same_workspace`），不另写一份比较逻辑。
+///
+/// 同名多实例（`foo` / `foo-2` 同工作区）时取**名字排序最前**的一个：`foo` < `foo-2`，
+/// 即基名优先。返回 `None` = 该工作区当前没有在线实例，调用方据此回 K404 + hint
+/// 指向 `ensure_instance`（**不猜端口、不回落本机**）。
+pub fn find_online_by_workspace(workspace: &str) -> Option<(String, u16)> {
+    if workspace.trim().is_empty() {
+        return None;
+    }
+    let Ok(rd) = std::fs::read_dir(instances_root()) else {
+        return None;
+    };
+    let mut hits: Vec<(String, u16)> = Vec::new();
+    for entry in rd.flatten() {
+        if !entry.path().is_dir() {
+            continue;
+        }
+        let Some(meta) = read_instance_meta(&entry.path()) else {
+            continue;
+        };
+        let name = meta.get("name").and_then(Value::as_str).unwrap_or("");
+        if !name_is_valid(name) {
+            continue;
+        }
+        // 目录名与自述名必须一致（与 agent_target 同一 fail-closed 判据）：
+        // 注册表被手工改过时，按目录名派活会打到「另一个 agent」上。
+        if entry.file_name().to_str() != Some(name) {
+            continue;
+        }
+        let ws = meta.get("workspace").and_then(Value::as_str).unwrap_or("");
+        if !same_workspace(ws, workspace) {
+            continue;
+        }
+        let raw = meta.get("port").and_then(Value::as_u64).unwrap_or(0);
+        if raw == 0 || raw > u16::MAX as u64 {
+            continue;
+        }
+        hits.push((name.to_string(), raw as u16));
+    }
+    hits.sort_by(|a, b| a.0.cmp(&b.0));
+    // 探活放在排序之后：只为**最终会返回**的候选付 1.5s 读超时的代价。
+    // 同名多实例的常见情形是「基名在线、后缀是历史残留」，先试基名即命中，
+    // 不会因为一个离线残留多等一轮。
+    hits.into_iter()
+        .find(|(name, port)| identity_alive(*port, name))
+}
+
 /// 工作区路径规范化比较（casefold + 尾部斜杠归一；仅用于同名冲突判定，不做文件操作）。
 fn same_workspace(a: &str, b: &str) -> bool {
     let norm = |s: &str| s.trim_end_matches(['/', '\\']).to_lowercase();

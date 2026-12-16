@@ -108,7 +108,7 @@ impl AgentsPlugin {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_string)
-            .unwrap_or_else(|| format!("{}#to-{name}", local_name()));
+            .unwrap_or_else(|| to_session(&name));
         let timeout_ms = payload
             .get("timeout_ms")
             .and_then(Value::as_u64)
@@ -136,6 +136,179 @@ impl AgentsPlugin {
         match joined {
             Ok(v) => v,
             Err(e) => err("K500", &format!("agents.call 任务失败: {e}"), None),
+        }
+    }
+
+    /// S 轮：**异步**派活（`dispatch` op）。校验 → 解析目标 → 登记 → 起投递 → **立即返回**。
+    ///
+    /// 与 [`Self::call_agent`] 的分工：那条路是同步的（调用方这一轮被对面跑完之前一直挂着，
+    /// 见 PLAN.md §8.2 断链 1），这条路返回 `delivery_id` 就结束；真正的往返与回执在
+    /// `crate::dispatch::start` 里，收尾时往发起方会话 trace 写一条 `dispatch_receipt`
+    /// 并 `queue/enqueue` 唤醒调度 agent（断链 2）。
+    ///
+    /// 目标解析**当场做**（`workspace` → 在线实例），失败即 `K404` + `hint`——需求 5
+    /// 「投递失败当场告知，不许悄悄改成本机对话」的落点。只有解析成功才登记，
+    /// 所以左栏不会出现「派不出去的卡片」。
+    async fn dispatch_op(&self, payload: &Value) -> Value {
+        let workspace = payload
+            .get("workspace")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if workspace.is_empty() {
+            return err(
+                "K400",
+                "dispatch 需非空参数 {workspace}（目标工作区的绝对路径）",
+                Some("workspace"),
+            );
+        }
+        let message = payload.get("message").and_then(Value::as_str).unwrap_or("");
+        if message.trim().is_empty() {
+            return err("K400", "dispatch 需非空参数 {message}", Some("message"));
+        }
+        let message = message.to_string();
+        // `name` 给了就按名字（与 `call` 同一条 fail-closed 判据），没给就按工作区找。
+        let want_name = payload
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        // origin：发起方（调度 agent 所在实例 + 会话）。实例缺省取本进程名；
+        // 会话缺省为**空** = 不写回执——宁可只登记，也不要往一个猜出来的会话里塞消息。
+        let origin = payload.get("origin").cloned().unwrap_or(Value::Null);
+        let origin_instance = origin
+            .get("instance")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(local_name);
+        let origin_session = origin
+            .get("session")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("")
+            .to_string();
+        // 预算比 `call` 宽得多：异步投递没有人等它，短预算只会把「对面还在干活」误报成
+        // 失败（需求 5：超时只是状态）。仍设上限，理由见 `MAX_DISPATCH_TIMEOUT_MS`。
+        let timeout_ms = payload
+            .get("timeout_ms")
+            .and_then(Value::as_u64)
+            .unwrap_or(crate::dispatch::DEFAULT_DISPATCH_TIMEOUT_MS)
+            .clamp(1_000, crate::dispatch::MAX_DISPATCH_TIMEOUT_MS);
+
+        // 目标解析含 1.5s 身份探活（阻塞 TCP）→ spawn_blocking，不钉 tokio worker。
+        let ws = workspace.clone();
+        let by_name = want_name.clone();
+        let resolved = tokio::task::spawn_blocking(move || -> Result<(String, u16), String> {
+            match by_name {
+                Some(n) => crate::instances::agent_target(&n).map(|port| (n, port)),
+                None => crate::instances::find_online_by_workspace(&ws)
+                    .ok_or_else(|| format!("工作区 {ws} 当前没有在线实例（.instances 下无该工作区的在线实例）")),
+            }
+        })
+        .await;
+        let (agent, port) = match resolved {
+            Ok(Ok(v)) => v,
+            // 字段名跟着寻址方式走：按名字找失败是 name 的问题，按工作区找失败是 workspace 的。
+            Ok(Err(e)) => {
+                let field = if want_name.is_some() { "name" } else { "workspace" };
+                return dispatch_k404(&e, field);
+            }
+            Err(e) => return err("K500", &format!("dispatch 目标解析任务失败: {e}"), None),
+        };
+
+        let session_id = payload
+            .get("session_id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| to_session(&agent));
+        let plan = crate::dispatch::DispatchPlan {
+            port,
+            agent: agent.clone(),
+            session_id: session_id.clone(),
+            message,
+            timeout_ms,
+            workspace: workspace.clone(),
+            origin_instance,
+            origin_session,
+        };
+        let delivery_id = crate::dispatch::begin(&plan);
+        // host 拿不到（插件未 init）时只登记不唤醒：少一次唤醒好过凭空造一条假回执。
+        crate::dispatch::start(self.host.get().cloned(), delivery_id.clone(), plan);
+        json!({
+            "ok": true,
+            "dispatched_to": agent,
+            "session_id": session_id,
+            "delivery_id": delivery_id,
+            "workspace": workspace,
+            "timeout_ms": timeout_ms,
+        })
+    }
+
+    /// S 轮：在办/刚结束的单子（`inflight` op）。只读登记表，**不探活、不发请求**——
+    /// 用户「随时问进度」不能干扰任务 agent 正常运转（需求 8）。
+    fn inflight_op(payload: &Value) -> Value {
+        let origin = payload
+            .get("origin_session")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        // limit 缺省 50：左栏一屏够用；上限 200 防「一次拉几千条」把前端拖住。
+        let limit = payload
+            .get("limit")
+            .and_then(Value::as_u64)
+            .unwrap_or(50)
+            .clamp(1, 200) as usize;
+        json!({ "ok": true, "items": crate::dispatch::snapshot(Some(origin), limit) })
+    }
+
+    /// S 轮：幂等拉起/复用目标工作区的实例（`ensure_instance` op）。
+    ///
+    /// 内部含「spawn 子进程 + 就绪等待 150×100ms」，故整段进 `spawn_blocking`；
+    /// 幂等性由 `create_instance_with_agent` 保证（同工作区在线→复用、离线→复活、无→新建），
+    /// 这里只把它的返回重排成本 op 的契约形状（补上调用方给的 `workspace`）。
+    async fn ensure_instance_op(&self, payload: &Value) -> Value {
+        let workspace = payload
+            .get("workspace")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if workspace.is_empty() {
+            return err(
+                "K400",
+                "ensure_instance 需非空参数 {workspace}（要拉起实例的工作区绝对路径）",
+                Some("workspace"),
+            );
+        }
+        let name = payload
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let ws = workspace.clone();
+        let joined = tokio::task::spawn_blocking(move || {
+            crate::instances::create_instance_with_agent(name.as_deref(), &ws, None)
+        })
+        .await;
+        match joined {
+            Ok(Ok(v)) => json!({
+                "ok": true,
+                "name": v.get("name").cloned().unwrap_or(Value::Null),
+                "port": v.get("port").cloned().unwrap_or(Value::Null),
+                "url": v.get("url").cloned().unwrap_or(Value::Null),
+                "workspace": workspace,
+                // 复用/复活/新建三条路径里只有「复用」带 reused:true，缺省即 false。
+                "reused": v.get("reused").cloned().unwrap_or(json!(false)),
+            }),
+            Ok(Err(e)) => err("K400", &e, None),
+            Err(e) => err("K500", &format!("ensure_instance 任务失败: {e}"), None),
         }
     }
 }
@@ -166,12 +339,18 @@ impl Plugin for AgentsPlugin {
         match op {
             // 派活：唯一 op。
             "call" => Ok(self.call_agent(&env.payload, deadline).await),
+            // S 轮三个新 op（纯追加；`call`/`list` 行为逐字不变）。
+            "dispatch" => Ok(self.dispatch_op(&env.payload).await),
+            "inflight" => Ok(Self::inflight_op(&env.payload)),
+            "ensure_instance" => Ok(self.ensure_instance_op(&env.payload).await),
             // 目标清单：前端「@ 候选」与运维排查用（只读，不探活——探活很慢，
             // 列表页每帧都探会把界面拖死；online 标注走既有的 /api/instances）。
             "list" => Ok(json!({ "ok": true, "agents": agent_names() })),
             other => Ok(err(
                 "K400",
-                &format!("agents 未知 op {other:?}（可用：call / list）"),
+                // 文案必须保留 `call` 子串：`unknown_op_lists_available_ops` 断言它，
+                // 而模型也靠这一行知道「派活走 call 家族」（PLAN.md §8.3）。
+                &format!("agents 未知 op {other:?}（可用：call / dispatch / inflight / ensure_instance / list）"),
                 Some("op"),
             )),
         }
@@ -186,6 +365,21 @@ impl Plugin for AgentsPlugin {
 /// 本实例名（`REACT_INSTANCE_NAME`，主实例未设 → 空串）。
 fn local_name() -> String {
     std::env::var("REACT_INSTANCE_NAME").unwrap_or_default()
+}
+
+/// 对面会话键的缺省值：`<本实例>#to-<目标>`，主实例无名时退化成 `to-<目标>`。
+///
+/// 不能直接 `format!("{}#to-{name}", local_name())`：主实例没有 `REACT_INSTANCE_NAME`，
+/// 拼出来是 `"#to-fake-worker"` —— 以 `#` 开头既不像会话名，也会在 trace/前端里被当成
+/// 分隔符解析成「空实例名」。冒烟实测踩过这个坑（`session_id: "#to-fake-worker"`）。
+fn to_session(target: &str) -> String {
+    let me = local_name();
+    let me = me.trim();
+    if me.is_empty() {
+        format!("to-{target}")
+    } else {
+        format!("{me}#to-{target}")
+    }
 }
 
 /// 已注册的 agent 名清单（目录名即注册表；坏 meta 跳过）。
@@ -214,8 +408,24 @@ fn err(code: &str, message: &str, field: Option<&str>) -> Value {
     json!({ "ok": false, "error": error })
 }
 
+/// `dispatch` 的目标解析失败：在标准错误形状上补一个 `hint`（PLAN.md §8.3 的契约字段）。
+///
+/// 为什么非要有 `hint`：调度 agent 只知道自己填的工作区，不知道「要先建实例」这件事；
+/// 只回「工作区没有在线实例」它会换个措辞再派一次。给一条可执行的下一条指令，
+/// 它才会去 `ensure_instance` 而不是原地重试。
+fn dispatch_k404(message: &str, field: &str) -> Value {
+    let mut v = err("K404", message, Some(field));
+    v["hint"] = json!(
+        "目标工作区当前没有在线实例：先调 agents.call 的 ensure_instance op（传同一个 workspace）把它拉起来，再重新 dispatch；不要退回本机对话"
+    );
+    v
+}
+
 /// `POST /api/chat` → 取 `answer`。同步实现（读超时 = 本次派活额度）。
-fn post_chat(port: u16, name: &str, session_id: &str, message: &str, timeout_ms: u64) -> Value {
+///
+/// `pub(crate)`：`dispatch.rs` 的异步投递**复用这一份**（PLAN.md §8.4「同一件事只写一处」）。
+/// 抄第二份 TCP 就是第二套超时/解析/错误形状——`instances::agent_target` 的文档已钉过这条。
+pub(crate) fn post_chat(port: u16, name: &str, session_id: &str, message: &str, timeout_ms: u64) -> Value {
     let started = Instant::now();
     let body = json!({ "session_id": session_id, "message": message }).to_string();
     let req = format!(
@@ -493,6 +703,66 @@ mod tests {
         v.iter().map(|s| s.to_string()).collect()
     }
 
+    /// S 轮：三个新 op 的**参数校验**必须点名缺哪个字段（模型据此改参数）。
+    /// 走 `on_event` 而不是直接调私有方法：op 分发本身也是契约的一部分
+    /// （`dispatch` 拼错成 `dispatch2` 时，模型会看到「可用：call / dispatch / …」）。
+    #[test]
+    fn dispatch_ops_validate_required_fields() {
+        let p = AgentsPlugin::new();
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let call = |payload: Value| {
+            rt.block_on(p.on_event(Envelope::new(PluginId::new(ID), payload)))
+                .unwrap()
+        };
+        // 缺 workspace：按字段名报，不是笼统「参数错误」。
+        let v = call(json!({"op": "dispatch", "message": "hi"}));
+        assert_eq!(v["error"]["code"], json!("K400"));
+        assert_eq!(v["error"]["field"], json!("workspace"));
+        // 有 workspace 缺 message：换一个字段名。
+        let v = call(json!({"op": "dispatch", "workspace": "D:/ws"}));
+        assert_eq!(v["error"]["field"], json!("message"));
+        // 纯空白 message 按空处理（与 `call` 同口径）。
+        let v = call(json!({"op": "dispatch", "workspace": "D:/ws", "message": "   "}));
+        assert_eq!(v["error"]["field"], json!("message"));
+        // ensure_instance 只要求 workspace。
+        let v = call(json!({"op": "ensure_instance"}));
+        assert_eq!(v["error"]["field"], json!("workspace"));
+        // inflight 无必填：不传参也必须是 ok（前端轮询不该被 400 打断）。
+        let v = call(json!({"op": "inflight"}));
+        assert_eq!(v["ok"], json!(true));
+        assert!(v["items"].is_array());
+    }
+
+    /// 未知 op 的文案必须**仍含 `call`**（既有单测 `unknown_op_lists_available_ops` 断言它），
+    /// 同时要能列出新增的三个 op——否则模型只知道 `call`，异步派活永远用不上。
+    #[test]
+    fn unknown_op_keeps_call_substring_and_lists_new_ops() {
+        let p = AgentsPlugin::new();
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let v = rt
+            .block_on(p.on_event(Envelope::new(PluginId::new(ID), json!({"op": "nope"}))))
+            .unwrap();
+        let msg = v["error"]["message"].as_str().unwrap_or("");
+        assert!(msg.contains("call"), "既有断言要求含 call: {msg}");
+        for op in ["dispatch", "inflight", "ensure_instance"] {
+            assert!(msg.contains(op), "文案要列出 {op}: {msg}");
+        }
+    }
+
+    /// K404 + hint 的形状：调度 agent 靠 `hint` 知道下一步是 `ensure_instance`，
+    /// 而不是原地换个措辞再派一次（PLAN.md §8.3）。
+    #[test]
+    fn dispatch_k404_carries_actionable_hint() {
+        let v = dispatch_k404("工作区 D:/ws 当前没有在线实例", "workspace");
+        assert_eq!(v["ok"], json!(false));
+        assert_eq!(v["error"]["code"], json!("K404"));
+        assert_eq!(v["error"]["field"], json!("workspace"));
+        assert!(
+            v["hint"].as_str().unwrap_or("").contains("ensure_instance"),
+            "hint 必须指向 ensure_instance: {v}"
+        );
+    }
+
     #[test]
     fn 看板引用形状与extract_refs一致() {
         assert!(looks_like_board_ref("T-20261215-06"));
@@ -563,5 +833,16 @@ mod tests {
             AtDispatch::Unknown { name } => assert_eq!(name, "所有人"),
             _ => panic!("合法名字应得 Unknown"),
         }
+    }
+
+    #[test]
+    fn 对面会话键不带前导井号() {
+        // 冒烟实测：主实例没有 REACT_INSTANCE_NAME，旧写法拼出 `"#to-fake-worker"`。
+        // 这里只断言不变量（两种环境都可能跑：单测进程常无该 env，也可能被外层设上）。
+        let sid = to_session("fake-worker");
+        assert!(sid.ends_with("#to-fake-worker") || sid == "to-fake-worker", "{}", sid);
+        assert!(!sid.starts_with('#'), "会话键不得以 # 开头：{}", sid);
+        assert!(!sid.starts_with("to-") || sid == "to-fake-worker", "无名实例才退化成 to-<目标>：{}", sid);
+        assert_eq!(sid.split('#').filter(|s| s.is_empty()).count(), 0, "不得出现空段：{}", sid);
     }
 }

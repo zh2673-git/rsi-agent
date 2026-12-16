@@ -85,6 +85,55 @@ pub fn isolate_turns_dir() {
 }
 
 
+/// 进程级 env 闸（跨用例互斥）。
+///
+/// 为什么需要：e2e 用例直接调 host 的库函数（`config::load_config` / `config_file` /
+/// `serve_workspace_file` / `get_config` 的 env 回落），它们读的是**宿主测试进程**的
+/// env，而 `cargo test` 会继承运行者的 shell 环境。实测（本轮）：宿主 shell 里
+/// `WORKSPACE_ROOT=D:\software\rsi-agent`、`LLM_PROVIDER=openai`，于是
+/// `/files/<temp探针>` 404、`GET /api/config` 的 provider 回成 `openai` —— 同一份代码
+/// 在干净 shell 里全绿，在带 env 的 shell 里红，这不是用例逻辑错，是 env 泄漏。
+/// env 是进程全局的，故同一测试二进制内的用例必须串行持有这把锁。
+pub fn env_guard() -> std::sync::MutexGuard<'static, ()> {
+    static GUARD: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    GUARD.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// 把一组 env 钉住（`None` = 移除该变量），`Drop` 时逐项恢复原值（原无则删除）。
+///
+/// 用法：`let _env = EnvPin::new(&[("WORKSPACE_ROOT", Some(dir)), ("LLM_PROVIDER", None)]);`
+/// 守卫持有到作用域结束，期间该进程内的 env 读取都是确定值。
+pub struct EnvPin {
+    _guard: std::sync::MutexGuard<'static, ()>,
+    saved: Vec<(&'static str, Option<std::ffi::OsString>)>,
+}
+
+impl EnvPin {
+    pub fn new(vars: &[(&'static str, Option<String>)]) -> Self {
+        let guard = env_guard();
+        let mut saved = Vec::with_capacity(vars.len());
+        for (k, v) in vars {
+            saved.push((*k, std::env::var_os(k)));
+            match v {
+                Some(v) => std::env::set_var(k, v),
+                None => std::env::remove_var(k),
+            }
+        }
+        Self { _guard: guard, saved }
+    }
+}
+
+impl Drop for EnvPin {
+    fn drop(&mut self) {
+        for (k, v) in self.saved.drain(..) {
+            match v {
+                Some(v) => std::env::set_var(k, v),
+                None => std::env::remove_var(k),
+            }
+        }
+    }
+}
+
 pub fn find_interpreter() -> Option<&'static str> {
     for name in ["python", "python3"] {
         if works(name, &["--version"]) {

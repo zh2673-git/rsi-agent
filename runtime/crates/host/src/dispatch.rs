@@ -1,0 +1,525 @@
+//! 调度台（S 轮）：**在办登记表** + **异步投递** + **回执唤醒**。
+//!
+//! 解决的问题（PLAN.md §8.2 三条断链之二）：调度 agent 派活给任务 agent 后，
+//! 对面这一轮跑完 / 出错，**只会发生在对面的 trace 里**——调度会话这边什么都不会发生。
+//! 用户要的「各工作区任务/进展/完成情况自动回馈到本会话」就缺这一段。
+//!
+//! 本模块只做三件事，边界写死：
+//!
+//! 1. **登记**：`begin()` 落一条 `pending`，`set_status()` 推进到 `running/done/failed/timeout`。
+//!    登记表是**进程内存**（`OnceLock<Mutex<HashMap>>`）——秒级状态，不落盘、不进看板
+//!    （看板是人写的任务账，见 §8.5 最后一行）。
+//! 2. **投递**：`start()` 起一个 `tokio::spawn`，里面 `spawn_blocking` 复用
+//!    `agents::post_chat`（**同一个 TCP 实现，不抄第二份**——抄第二份就是第二个 bug 源，
+//!    与 `instances::agent_target` 的取舍一致）。
+//! 3. **回执**：投递结束后往**发起方会话**的 trace 写一条 `dispatch_receipt` 事件，
+//!    再 `queue/enqueue`（`target: followup`）唤醒调度 agent 跑一轮汇总转告。
+//!
+//! ★ 为什么回执之后**不能**直接发 `op:"chat"`：调度会话若正好有在途 chat，
+//! `chat.rs::chat_body` 的 `session_chats.try_lock` 必返 `K409`，回执会被静默丢掉。
+//! 必须走队列 + pump 串行唤醒（`queue.rs::try_spawn` / `spawn_pump` 已有的语义），
+//! 这也是 §8.5 里「已评估不做」那一条的由来。
+//!
+//! ★ 超时是**状态**不是失败：`post_chat` 一个字节都没收到时返回 `unknown:true`（对面
+//! 可能仍在跑），本模块据此记 `timeout`，回执里写明「不重试、不重派、不回落本机」。
+//! 这是需求 5 的落点，改这一行之前先读 PLAN.md §8.3。
+
+use agent_kernel_sdk::{Envelope, HostApi, PluginId};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+/// 缺省投递预算：30 分钟。
+///
+/// 与 `call_agent` 的 120s 不同：那条路是**同步**的，调用方这一轮被挂住，短预算才是
+/// 保护；投递是异步的，没有人等它，短预算只会把「对面还在干活」误报成失败（需求 5）。
+pub(crate) const DEFAULT_DISPATCH_TIMEOUT_MS: u64 = 1_800_000;
+
+/// 投递预算上限：6 小时。仍需上限——每次投递占一条 TCP 与对面一个在途许可，
+/// 无上限 = 一个写错的调用可以永久占位（与 `agents::MAX_TIMEOUT_MS` 同一理由，只是更宽）。
+pub(crate) const MAX_DISPATCH_TIMEOUT_MS: u64 = 21_600_000;
+
+/// 已结束条目保留条数（超出按创建时间淘汰最旧）。在办条目**永不**淘汰。
+const KEEP_FINISHED: usize = 200;
+
+/// 回执里带多少答复正文（完整答复在目标会话的 trace 里，这里只放摘要）。
+const ANSWER_PREVIEW_CHARS: usize = 800;
+
+/// 一条投递的生命周期状态。字符串口径与 PLAN.md §8.3 的契约逐字一致
+/// （`pending/running/done/failed/timeout`），前端按它上色。
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Status {
+    Pending,
+    Running,
+    Done,
+    Failed,
+    Timeout,
+}
+
+impl Status {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Status::Pending => "pending",
+            Status::Running => "running",
+            Status::Done => "done",
+            Status::Failed => "failed",
+            Status::Timeout => "timeout",
+        }
+    }
+
+    /// 未收尾（还在办）——左栏据此决定「在办」还是「已回执」。
+    fn is_open(self) -> bool {
+        matches!(self, Status::Pending | Status::Running)
+    }
+}
+
+/// 一次投递的登记内容。`workspace` / `origin` 都留着：左栏要显示「派给谁 / 哪个工作区」，
+/// 而目标会话里没有工作区概念（那是实例属性）。
+struct Delivery {
+    delivery_id: String,
+    agent: String,
+    session_id: String,
+    workspace: String,
+    origin_instance: String,
+    origin_session: String,
+    status: Status,
+    created_ms: u64,
+    started: Instant,
+    finished: Option<Instant>,
+    error: Option<Value>,
+    answer: Option<String>,
+}
+
+impl Delivery {
+    fn elapsed_ms(&self) -> u64 {
+        let d = match self.finished {
+            Some(f) => f.saturating_duration_since(self.started),
+            None => self.started.elapsed(),
+        };
+        d.as_millis() as u64
+    }
+
+    fn to_json(&self) -> Value {
+        let mut v = json!({
+            "delivery_id": self.delivery_id,
+            "agent": self.agent,
+            "session_id": self.session_id,
+            "workspace": self.workspace,
+            "status": self.status.as_str(),
+            "elapsed_ms": self.elapsed_ms(),
+            "created_ms": self.created_ms,
+            // origin 形状与 `dispatch` 入参的 `origin{instance,session}` 对齐，
+            // 使「同一个对象进、同一个对象出」——前端不必记两套字段名。
+            "origin": { "instance": self.origin_instance, "session": self.origin_session },
+        });
+        if let Some(e) = &self.error {
+            v["error"] = e.clone();
+        }
+        if let Some(a) = &self.answer {
+            v["answer_preview"] = json!(truncate(a, ANSWER_PREVIEW_CHARS));
+        }
+        v
+    }
+}
+
+/// 投递计划：`agents.rs` 校验完参数、解析完端口后交给本模块的**自包含**快照。
+///
+/// 为什么不让本模块自己去 `instances::agent_target` 再解析一次：解析要探活（1.5s 读超时），
+/// 而 `dispatch` 必须**当场**告诉调用方「目标在线与否」（K404 + hint）。解析在调用方做一次，
+/// 这里只拿结果，避免同一件事两处判据。
+pub(crate) struct DispatchPlan {
+    pub port: u16,
+    pub agent: String,
+    pub session_id: String,
+    pub message: String,
+    pub timeout_ms: u64,
+    pub workspace: String,
+    pub origin_instance: String,
+    pub origin_session: String,
+}
+
+fn registry() -> &'static Mutex<HashMap<String, Delivery>> {
+    static REG: OnceLock<Mutex<HashMap<String, Delivery>>> = OnceLock::new();
+    REG.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// `dlv-<毫秒>-<序号>`：毫秒段让人一眼看出派活时刻（左栏「已 N 分钟」的口径来源），
+/// 序号段保证同一毫秒内的并发投递不撞号。
+fn next_delivery_id() -> String {
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    format!("dlv-{}-{}", now_ms(), SEQ.fetch_add(1, Ordering::Relaxed))
+}
+
+/// 字符级截断（不按字节切，避免把多字节字符切成乱码）。
+fn truncate(s: &str, max_chars: usize) -> String {
+    if s.chars().count() <= max_chars {
+        return s.to_string();
+    }
+    let mut out: String = s.chars().take(max_chars).collect();
+    out.push('…');
+    out
+}
+
+/// 落一条 `pending` 登记，返回 `delivery_id`（`dispatch` 的响应体里要用）。
+pub(crate) fn begin(plan: &DispatchPlan) -> String {
+    let delivery_id = next_delivery_id();
+    let d = Delivery {
+        delivery_id: delivery_id.clone(),
+        agent: plan.agent.clone(),
+        session_id: plan.session_id.clone(),
+        workspace: plan.workspace.clone(),
+        origin_instance: plan.origin_instance.clone(),
+        origin_session: plan.origin_session.clone(),
+        status: Status::Pending,
+        created_ms: now_ms(),
+        started: Instant::now(),
+        finished: None,
+        error: None,
+        answer: None,
+    };
+    if let Ok(mut map) = registry().lock() {
+        map.insert(delivery_id.clone(), d);
+    }
+    delivery_id
+}
+
+/// 推进状态。**未知 id 静默忽略**——投递是异步的，一个已经被淘汰/从未登记的 id
+/// 不该让 spawned 任务 panic（panic 会把回执整段丢掉，用户以为没派活）。
+pub(crate) fn set_status(
+    delivery_id: &str,
+    status: Status,
+    error: Option<Value>,
+    answer: Option<String>,
+) {
+    let Ok(mut map) = registry().lock() else {
+        return;
+    };
+    let Some(d) = map.get_mut(delivery_id) else {
+        return;
+    };
+    d.status = status;
+    if let Some(e) = error {
+        d.error = Some(e);
+    }
+    if let Some(a) = answer {
+        d.answer = Some(a);
+    }
+    if !status.is_open() {
+        d.finished = Some(Instant::now());
+    }
+    // 淘汰最旧的已结束条目；在办条目一条都不动（否则用户看不到正在跑的活）。
+    let mut closed: Vec<(u64, String)> = map
+        .values()
+        .filter(|d| !d.status.is_open())
+        .map(|d| (d.created_ms, d.delivery_id.clone()))
+        .collect();
+    if closed.len() > KEEP_FINISHED {
+        closed.sort();
+        let drop_n = closed.len() - KEEP_FINISHED;
+        for (_, id) in closed.into_iter().take(drop_n) {
+            map.remove(&id);
+        }
+    }
+}
+
+/// 在办快照（`inflight` op 与 `GET /api/dispatch` 的唯一数据源）。
+///
+/// 排序：**在办的排前面**（用户最关心还在跑的），同组内按创建时间**倒序**（新的在上）。
+/// 这个顺序是前端「在办区块」的显示顺序，不在这里排的话前端还得排第二遍。
+pub(crate) fn snapshot(origin_session: Option<&str>, limit: usize) -> Vec<Value> {
+    let Ok(map) = registry().lock() else {
+        return Vec::new();
+    };
+    let mut items: Vec<&Delivery> = map
+        .values()
+        .filter(|d| match origin_session {
+            // 空串 = 不过滤（`inflight` 不带参数时列全部在办）。
+            Some(s) if !s.trim().is_empty() => d.origin_session == s,
+            _ => true,
+        })
+        .collect();
+    items.sort_by(|a, b| {
+        let key = |d: &Delivery| (d.status.is_open(), d.created_ms);
+        // open=true 排前面 → 用 reverse 比较实现「true 优先」。
+        key(b).cmp(&key(a))
+    });
+    items.into_iter().take(limit.max(1)).map(Delivery::to_json).collect()
+}
+
+/// 起投递任务：**立即返回**，真正往返在 `tokio::spawn` 里。
+///
+/// `host` 用于回执写 trace 与唤醒队列；拿不到 `host` 时（插件未 init）只登记不唤醒——
+/// 宁可少一次唤醒，也不要凭空造一条「看起来跑完了」的回执。
+pub(crate) fn start(host: Option<Arc<dyn HostApi>>, delivery_id: String, plan: DispatchPlan) {
+    tokio::spawn(async move {
+        set_status(&delivery_id, Status::Running, None, None);
+        let DispatchPlan {
+            port,
+            agent,
+            session_id,
+            message,
+            timeout_ms,
+            origin_session,
+            ..
+        } = plan;
+        let agent_for_io = agent.clone();
+        let sid_for_io = session_id.clone();
+        // 复用 agents.rs 的 post_chat：同一份 TCP/解析/错误形状，不抄第二份。
+        let joined = tokio::task::spawn_blocking(move || {
+            crate::agents::post_chat(port, &agent_for_io, &sid_for_io, &message, timeout_ms)
+        })
+        .await;
+        // 三种结局的判据全部来自 post_chat 的既有字段，不新增协议：
+        // ok:true → done；unknown:true（一个字节都没收到）→ timeout；其余 → failed。
+        let (status, error, answer) = match joined {
+            Ok(v) if v.get("ok") == Some(&json!(true)) => (
+                Status::Done,
+                None,
+                v.get("answer").and_then(Value::as_str).map(str::to_string),
+            ),
+            Ok(v) if v.get("unknown") == Some(&json!(true)) => (
+                Status::Timeout,
+                Some(json!({
+                    "code": "K504",
+                    "message": format!(
+                        "目标 {agent} 在 {timeout_ms}ms 内无任何响应；对面可能仍在运行（不重试、不重派、不回落本机）"
+                    ),
+                })),
+                None,
+            ),
+            Ok(v) => (
+                Status::Failed,
+                Some(v.get("error").cloned().unwrap_or_else(|| {
+                    json!({ "code": "K502", "message": "目标返回失败但未带 error 字段" })
+                })),
+                None,
+            ),
+            Err(e) => (
+                Status::Failed,
+                Some(json!({ "code": "K500", "message": format!("投递任务失败: {e}") })),
+                None,
+            ),
+        };
+        set_status(&delivery_id, status, error, answer);
+        // 回执：先取快照（此时状态已落定，elapsed 也停了），再写 trace + 唤醒。
+        let item = snapshot(Some(&origin_session), KEEP_FINISHED)
+            .into_iter()
+            .find(|v| v.get("delivery_id").and_then(Value::as_str) == Some(delivery_id.as_str()))
+            .unwrap_or_else(|| json!({ "delivery_id": delivery_id }));
+        if let Some(h) = host {
+            notify_origin(&h, &origin_session, &item).await;
+        }
+    });
+}
+
+/// 回执两步：① 写发起方会话 trace（前端 SSE 自动显示）；② `queue/enqueue` 唤醒调度 agent。
+///
+/// 两步都**不重试**：trace 写失败只是少一条气泡（`tracing::warn` 留痕），
+/// 队列写失败说明 agent-loop 不可用，重试也只会堆更多失败——把原因留在日志里比静默重试好查。
+async fn notify_origin(host: &Arc<dyn HostApi>, origin_session: &str, item: &Value) {
+    if origin_session.trim().is_empty() {
+        return;
+    }
+    let event = json!({
+        "type": "dispatch_receipt",
+        "delivery_id": item.get("delivery_id").cloned().unwrap_or(Value::Null),
+        "agent": item.get("agent").cloned().unwrap_or(Value::Null),
+        "session_id": item.get("session_id").cloned().unwrap_or(Value::Null),
+        "status": item.get("status").cloned().unwrap_or(Value::Null),
+        "elapsed_ms": item.get("elapsed_ms").cloned().unwrap_or(Value::Null),
+        "answer_preview": item.get("answer_preview").cloned().unwrap_or(Value::Null),
+        "error": item.get("error").cloned().unwrap_or(Value::Null),
+    });
+    if let Err(e) = host
+        .call_plugin(Envelope::new(
+            PluginId::new("memory"),
+            json!({ "op": "trace.append", "session_id": origin_session, "events": [event] }),
+        ))
+        .await
+    {
+        tracing::warn!("回执写入调度会话 trace 失败（会话 {origin_session}）: {e}");
+    }
+    if let Err(e) = host
+        .call_plugin(Envelope::new(
+            PluginId::new("agent-loop"),
+            json!({
+                "op": "queue/enqueue",
+                "session_id": origin_session,
+                "user_text": wake_text(item),
+                "target": "followup",
+            }),
+        ))
+        .await
+    {
+        tracing::warn!("回执唤醒调度会话失败（会话 {origin_session}）: {e}");
+    }
+}
+
+/// 唤醒文本：给调度 agent 的**一轮输入**，不是给用户看的通知。
+///
+/// 必须自带三条指令（与系统提示词一致，但这里再说一遍——队列消息可能跨很多轮之后才被消费，
+/// 那时的上下文里未必还留着「怎么处理回执」这段）：能自行拍板就继续、要用户拍板才提问、
+/// 给最终结果前先跟目标 agent 核对用户初始需求（需求 6/7）。
+fn wake_text(item: &Value) -> String {
+    let s = |k: &str| item.get(k).and_then(Value::as_str).unwrap_or("-").to_string();
+    let elapsed = item.get("elapsed_ms").and_then(Value::as_u64).unwrap_or(0);
+    let mut text = format!(
+        "[派活回执] {}｜目标 {}（会话 {}）｜状态 {}｜用时 {} 分 {} 秒",
+        s("delivery_id"),
+        s("agent"),
+        s("session_id"),
+        s("status"),
+        elapsed / 60_000,
+        (elapsed % 60_000) / 1000
+    );
+    if let Some(a) = item.get("answer_preview").and_then(Value::as_str) {
+        if !a.trim().is_empty() {
+            text.push_str(&format!("\n答复摘要：{a}"));
+        }
+    }
+    if let Some(e) = item.get("error") {
+        if !e.is_null() {
+            let code = e.get("code").and_then(Value::as_str).unwrap_or("-");
+            let msg = e.get("message").and_then(Value::as_str).unwrap_or("-");
+            text.push_str(&format!("\n错误：{code} {msg}"));
+        }
+    }
+    text.push_str(
+        "\n\n请按系统提示词处理这条回执：有明确建议就自己拍板继续推进（不要停下来问用户）；\
+         只有在你没有推荐选项或动作不可逆时才用普通提问轮次转告用户。\
+         给出最终结果前，先与目标 agent 核对用户的初始需求，再统一汇总。",
+    );
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn plan(origin_session: &str, agent: &str) -> DispatchPlan {
+        DispatchPlan {
+            port: 1,
+            agent: agent.to_string(),
+            session_id: format!("{agent}#to-x"),
+            message: "m".to_string(),
+            timeout_ms: 1_000,
+            workspace: "D:/ws".to_string(),
+            origin_instance: "main".to_string(),
+            origin_session: origin_session.to_string(),
+        }
+    }
+
+    /// 状态串必须与 PLAN §8.3 的契约逐字一致：前端按它上色，改一个字就是前端静默不上色。
+    #[test]
+    fn status_strings_match_contract() {
+        assert_eq!(Status::Pending.as_str(), "pending");
+        assert_eq!(Status::Running.as_str(), "running");
+        assert_eq!(Status::Done.as_str(), "done");
+        assert_eq!(Status::Failed.as_str(), "failed");
+        assert_eq!(Status::Timeout.as_str(), "timeout");
+    }
+
+    #[test]
+    fn lifecycle_is_visible_in_snapshot() {
+        let sid = "t-lifecycle";
+        let id = begin(&plan(sid, "worker-a"));
+        let items = snapshot(Some(sid), 10);
+        assert_eq!(items.len(), 1, "刚登记就必须可见（否则左栏派完不出现卡片）");
+        assert_eq!(items[0]["delivery_id"], json!(id));
+        assert_eq!(items[0]["status"], json!("pending"));
+        assert_eq!(items[0]["origin"]["session"], json!(sid));
+        set_status(&id, Status::Running, None, None);
+        assert_eq!(snapshot(Some(sid), 10)[0]["status"], json!("running"));
+        set_status(&id, Status::Done, None, Some("答完了".to_string()));
+        let after = snapshot(Some(sid), 10);
+        assert_eq!(after[0]["status"], json!("done"));
+        assert_eq!(after[0]["answer_preview"], json!("答完了"));
+        assert!(after[0].get("error").is_none(), "成功不该带 error 字段");
+    }
+
+    #[test]
+    fn failure_carries_error_and_timeout_is_a_status_not_a_failure() {
+        let sid = "t-failure";
+        let failed = begin(&plan(sid, "worker-b"));
+        set_status(
+            &failed,
+            Status::Failed,
+            Some(json!({"code": "K502", "message": "boom"})),
+            None,
+        );
+        let timed_out = begin(&plan(sid, "worker-c"));
+        set_status(&timed_out, Status::Timeout, Some(json!({"code": "K504"})), None);
+        let items = snapshot(Some(sid), 10);
+        let by_id = |id: &str| {
+            items
+                .iter()
+                .find(|v| v["delivery_id"] == json!(id))
+                .cloned()
+                .expect("条目必须还在")
+        };
+        assert_eq!(by_id(&failed)["error"]["code"], json!("K502"));
+        // 超时是**状态**：条目仍在列表里、status 是 timeout、error 只是说明（需求 5）。
+        assert_eq!(by_id(&timed_out)["status"], json!("timeout"));
+    }
+
+    #[test]
+    fn snapshot_filters_by_origin_session_and_respects_limit() {
+        let sid = "t-filter";
+        let other = "t-filter-other";
+        let mine: Vec<String> = (0..3).map(|_| begin(&plan(sid, "w"))).collect();
+        let _theirs = begin(&plan(other, "w"));
+        let got = snapshot(Some(sid), 10);
+        assert_eq!(got.len(), 3, "别的会话的单子不能串进来");
+        for v in &got {
+            assert!(mine.contains(&v["delivery_id"].as_str().unwrap().to_string()));
+        }
+        assert_eq!(snapshot(Some(sid), 2).len(), 2, "limit 必须生效");
+        // 不带过滤（空串）→ 列全部：`inflight` 的 origin_session 是可选参数。
+        assert!(snapshot(None, 200).len() >= 4);
+        assert!(snapshot(Some("  "), 200).len() >= 4, "空白串等同不传");
+    }
+
+    #[test]
+    fn open_items_sort_before_finished() {
+        let sid = "t-sort";
+        let done = begin(&plan(sid, "w1"));
+        set_status(&done, Status::Done, None, None);
+        let open = begin(&plan(sid, "w2"));
+        let items = snapshot(Some(sid), 10);
+        assert_eq!(items[0]["delivery_id"], json!(open), "在办的排最前");
+        assert_eq!(items[1]["delivery_id"], json!(done));
+    }
+
+    /// 异步投递可能对已淘汰/不存在的 id 推进状态：必须静默忽略，不能 panic
+    /// （panic 会让整段回执丢失，用户以为没派活）。
+    #[test]
+    fn unknown_delivery_id_is_ignored() {
+        set_status("dlv-does-not-exist", Status::Done, None, None);
+        assert!(snapshot(Some("t-none"), 10).is_empty());
+    }
+
+    #[test]
+    fn wake_text_states_status_and_three_standing_orders() {
+        let item = json!({
+            "delivery_id": "dlv-1", "agent": "worker-a", "session_id": "s1",
+            "status": "timeout", "elapsed_ms": 125_000,
+            "error": {"code": "K504", "message": "无响应"},
+        });
+        let t = wake_text(&item);
+        assert!(t.contains("dlv-1"));
+        assert!(t.contains("timeout"));
+        assert!(t.contains("2 分 5 秒"), "用时必须是人能读的分钟秒: {t}");
+        assert!(t.contains("K504"));
+        assert!(t.contains("拍板"), "必须带上「能自行拍板就继续」的指令");
+        assert!(t.contains("核对"), "必须带上「先核对初始需求」的指令");
+    }
+}

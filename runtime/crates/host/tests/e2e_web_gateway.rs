@@ -36,6 +36,9 @@ async fn web_gateway_serves_chat_and_sse_replay() {
     let mem_dir = std::env::temp_dir().join(format!("react-agent-gw-{}-{}", std::process::id(), nanos()));
     let ws_dir = std::env::temp_dir().join(format!("react-agent-gw-ws-{}-{}", std::process::id(), nanos()));
     std::fs::create_dir_all(&ws_dir).expect("create workspace");
+    // 宿主进程 env 钉定：agent-loop 是 InProcess 插件，读的是**本进程**的 WORKSPACE_ROOT
+    // （不钉住时它会去运行者 shell 的真实工作区找产物）。见 common::EnvPin 注释。
+    let _env = EnvPin::new(&[("WORKSPACE_ROOT", Some(ws_dir.to_string_lossy().into_owned()))]);
 
     isolate_turns_dir();
     let kernel = fresh_kernel();
@@ -139,10 +142,22 @@ async fn web_config_center_and_skills_crud() {
     let cfg_file = std::env::temp_dir().join(format!("react-agent-cfg-{tag}.json"));
     let skills_dir = std::env::temp_dir().join(format!("react-agent-skills-{tag}"));
     std::fs::create_dir_all(&skills_dir).expect("create skills dir");
-    // 先设 env 再 spawn：宿主 skills_dir() 与 assets guest 同源
-    // （同二进制并行测试不受影响：唯一兄弟测试不读这些变量）
-    std::env::set_var("CONFIG_FILE", &cfg_file);
-    std::env::set_var("SKILLS_DIR", &skills_dir);
+    // 宿主进程 env 钉定（先设再 spawn：宿主 skills_dir() 与 assets guest 同源）。
+    //
+    // 为什么不止 CONFIG_FILE/SKILLS_DIR（本轮实测的真缺陷）：
+    //  - `get_config`（web/api/config.rs:216-220）在 config.json 缺 llm.provider 时回落
+    //    `LLM_PROVIDER` env；运行者 shell 里它是 `openai` → :198 断言必红。
+    //  - `serve_workspace_file`（web/files.rs:264）以 `WORKSPACE_ROOT` 为根，而用例的探针
+    //    文件写在 `config::workspace_dir()`（编译期工作区）→ 运行者 shell 一设该变量就 404。
+    //  - `OPENAI_API_KEY` 已在下面单独保存/移除（key 视图断言需要确定性），这里不重复。
+    let _env = EnvPin::new(&[
+        ("CONFIG_FILE", Some(cfg_file.to_string_lossy().into_owned())),
+        ("SKILLS_DIR", Some(skills_dir.to_string_lossy().into_owned())),
+        ("LLM_PROVIDER", None),
+        ("LLM_MODEL", None),
+        ("LLM_BASE_URL", None),
+        ("WORKSPACE_ROOT", None),
+    ]);
     // key 断言需确定性：暂存并移除宿主进程可能携带的真实 key
     let saved_keys: Vec<_> = ["OPENAI_API_KEY", "ANTHROPIC_API_KEY"]
         .iter()

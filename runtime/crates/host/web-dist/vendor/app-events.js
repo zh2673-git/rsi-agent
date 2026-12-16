@@ -157,6 +157,36 @@ function render(ev) {
       feed.appendChild(card);
       break;
     }
+    case "dispatch_receipt": {
+      // S 轮异步派活的回执。派活时对面在**另一个实例**里跑，本窗口收不到它的 SSE；
+      // 它这一轮结束时宿主往本会话 trace 补一条 `dispatch_receipt`，SSE 自动送到这里。
+      // 与 `agent_call` 的差别：那张卡是「我等到了答案」，这张是「对面这一轮结束了」——
+      // 状态可能是 done / failed / timeout，只有 done 才有答复摘要。
+      const st = String(ev.status ?? "");
+      const secs = ev.elapsed_ms ? ` · ${(Number(ev.elapsed_ms) / 1000).toFixed(1)}s` : "";
+      const label = { done: "已完成", failed: "失败", timeout: "超时（对面可能仍在跑）" }[st] || st || "?";
+      const card = el(
+        `<div class="ev assistant"><div class="card dispatch-receipt ${esc(st)}">` +
+          `<div class="meta"><span class="who">@${esc(ev.agent ?? "agent")}</span>` +
+          `<span>派活回执 · ${esc(label)}${secs}</span></div>` +
+          `<div class="md"></div>` +
+          `<div class="dr-foot">${esc(ev.delivery_id ?? "")}</div></div></div>`
+      );
+      const body = card.querySelector(".md");
+      const ans = ev.answer_preview == null ? "" : String(ev.answer_preview);
+      const err = ev.error;
+      if (err && typeof err === "object") {
+        const code = err.code ?? "";
+        const msg = err.message ?? "";
+        body.innerHTML = `<p class="dr-err">${esc(code)} ${esc(msg)}</p>`;
+      } else if (ans.trim()) {
+        body.innerHTML = md(ans);
+      } else {
+        body.innerHTML = `<p class="dr-note">${esc(st === "timeout" ? "未收到任何响应；不重试、不重派，对面可能仍在运行。" : "（无答复正文）")}</p>`;
+      }
+      feed.appendChild(card);
+      break;
+    }
     case "error": {
       const em = ev.message;
       const emsg = typeof em === "string" ? em : (em && em.message) ? em.message : (em ? JSON.stringify(em) : "");

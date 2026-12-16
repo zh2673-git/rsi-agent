@@ -9,6 +9,46 @@ use common::*;
 use react_agent_agent_loop::new as agent_loop;
 use serde_json::json;
 
+/// 进程级 env 闸 + WORKSPACE_ROOT 钉定。
+///
+/// 为什么需要（本轮实测到的真实缺陷，不是洁癖）：agent-loop 是 **InProcess** 插件，
+/// 它的 `fresh_artifact` 读的是**宿主进程**的 `WORKSPACE_ROOT`，而 tools guest 拿的是
+/// 本用例显式传的 `ws_env`。两者本该同源，用例却只设了后者——于是「答案文本兜底扫描」
+/// 把 `outputs/data.xlsx` 解析到宿主真实工作区，文件当然不存在，新鲜度闸判假，产物
+/// 不登记，断言 `答案文本兜底 artifact 缺失` 报红。
+///
+/// 更糟的是它**依赖环境**：宿主没设 `WORKSPACE_ROOT` 时 `fresh_artifact` 直接放行
+/// （见 tools_exec.rs 该函数首行），用例就是绿的；宿主设了（例如从 rsi-agent 自己
+/// 的终端里跑 `cargo test`）就红。同一份代码两种结果，等于没有断言。
+///
+/// 故这里把 `WORKSPACE_ROOT` 钉到本用例自己的临时工作区，并保存/恢复原值；
+/// 两个用例都要动这个键，用静态锁串行（`#[tokio::test]` 缺省 current_thread
+/// 运行时，跨 await 持锁合法）。
+static ENV_GUARD: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+struct WorkspaceRootPin {
+    _guard: std::sync::MutexGuard<'static, ()>,
+    saved: Option<std::ffi::OsString>,
+}
+
+impl WorkspaceRootPin {
+    fn new(dir: &std::path::Path) -> Self {
+        let guard = ENV_GUARD.lock().unwrap_or_else(|e| e.into_inner());
+        let saved = std::env::var_os("WORKSPACE_ROOT");
+        std::env::set_var("WORKSPACE_ROOT", dir);
+        Self { _guard: guard, saved }
+    }
+}
+
+impl Drop for WorkspaceRootPin {
+    fn drop(&mut self) {
+        match self.saved.take() {
+            Some(v) => std::env::set_var("WORKSPACE_ROOT", v),
+            None => std::env::remove_var("WORKSPACE_ROOT"),
+        }
+    }
+}
+
 #[tokio::test]
 async fn full_react_loop_with_mock_llm_and_real_guests() {
     let Some(py) = find_interpreter() else {
@@ -31,6 +71,16 @@ async fn full_react_loop_with_mock_llm_and_real_guests() {
     let mem_dir = std::env::temp_dir().join(format!("react-agent-full-{}-{}", std::process::id(), nanos()));
     let ws_dir = std::env::temp_dir().join(format!("react-agent-ws-{}-{}", std::process::id(), nanos()));
     std::fs::create_dir_all(&ws_dir).expect("create workspace");
+    // 答案文本兜底扫描的**前提**变了：R10 之后 `fresh_artifact` 要求路径真实存在且
+    // mtime ≥ 回合开始（容差 2s），否则答案里提一句 `outputs/data.xlsx` 就能凭空刷出
+    // 一张点开 404 的产物卡。于是这条断言的场景必须如实：`data.xlsx` 是**别的工具**
+    // （技能脚本 / bash 里的 python）产出的成品，模型只在答案里报了一句——这正是兜底
+    // 扫描存在的理由（write_file 之外的产出方式）。所以这里先把它造出来。
+    std::fs::create_dir_all(ws_dir.join("outputs")).expect("create outputs");
+    std::fs::write(ws_dir.join("outputs").join("data.xlsx"), b"PK\x03\x04placeholder").expect("seed data.xlsx");
+    // agent-loop 是 InProcess，`fresh_artifact` 读宿主进程的 WORKSPACE_ROOT——
+    // 不钉住它，扫描会落到宿主真实工作区，这条断言就成了「看你在哪跑」的掷骰子。
+    let _ws_pin = WorkspaceRootPin::new(&ws_dir);
 
     isolate_turns_dir();
     let kernel = fresh_kernel();
@@ -168,6 +218,9 @@ async fn subagent_mirrors_trace_events_to_parent() {
     let mem_dir = std::env::temp_dir().join(format!("react-agent-sub-{}-{}", std::process::id(), nanos()));
     let ws_dir = std::env::temp_dir().join(format!("react-agent-subws-{}-{}", std::process::id(), nanos()));
     std::fs::create_dir_all(&ws_dir).expect("create workspace");
+    // 与本文件另一个用例同因：agent-loop 在进程内读 WORKSPACE_ROOT，不钉住就会
+    // 与 tools guest 的工作区脱钩（本用例目前不产 artifact，但不该留下这颗雷）。
+    let _ws_pin = WorkspaceRootPin::new(&ws_dir);
 
     isolate_turns_dir();
     let kernel = fresh_kernel();

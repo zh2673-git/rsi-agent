@@ -8,6 +8,7 @@
 use super::budget::{is_transient_kernel_err, is_transient_llm_error, ChatBudget, StopReason, UsageAcc, WRAP_UP_DEADLINE};
 use super::call_agent::call_agent_spec;
 use super::config::AgentLoopConfig;
+use super::dispatch_agent::dispatch_agent_spec;
 use super::subagent::{handoff_section, task_spec, BudgetSnap};
 use super::tools_exec::truncate_chars;
 use super::trace::stream_file_for;
@@ -877,6 +878,8 @@ whole context), so a batch of 4 independent calls is ~4x cheaper than 4 sequenti
         // P2：跨 agent 派活保留工具。与 task 并列下发（`visible` 稍后由 `tools` 过滤
         // deferred 派生，故此处一次 push 即两处可见），闸①/闸⑤ 对它同样生效。
         tools.push(call_agent_spec());
+        // 调度：异步派活保留工具（立即返回，回执由 host 回写本会话 trace）。
+        tools.push(dispatch_agent_spec());
 
         // R9 清单组装：tools = 内置启用集 ∪ 当前会话已加载技能的已启用技能工具。
         // 会话技能集从 trace 重放推导（skill_loaded 事件）；失败降级为空不阻断主流程。

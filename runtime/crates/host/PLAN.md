@@ -148,18 +148,18 @@ fail-closed 同一取向）；`../../etc/passwd` → `K400 非法技能名`。
 
 | 想法 | 不做的理由 |
 |---|---|
-| 把「插件/技能/MCP 市场」做成侧栏再加一个 tab | 7 个页签已挤在 419px（`index.html` L86-88 注释自证），第 8 个只剩图标。改用全屏弹窗（照 `#board-win` 先例） |
+| 把「插件/技能/MCP 市场」做成侧栏再加一个 tab | 页签条已挤在 419px（`index.html` L86-88 注释自证；2026-12-15 起共 8 个页签，第 8 个就是 groups）。改用全屏弹窗（照 `#board-win` 先例） |
 | 把技能/MCP/环境注册成 kernel 插件 | 会把热生效变冷生效；它们是数据不是插件代码 |
 | 在 UI 里直接写任务 | 任务归 agent（`board.py`），UI 只读任务 + 写灵感，`app-board.js` 有断言守着 |
 | 给 `index.html` 引新脚本文件 | `web_dist_file` 白名单只有 `index.html/style.css/app.js` + `vendor/*`，新增顶层 js 必须改 Rust |
-| 修 `h2b-boot-field-js.json 缺 create_marker` | 既有补丁层失败，与前端契约无关，单独记账 |
+| 修 `h2b-boot-field-js.json 缺 create_marker` | 既有补丁层失败，与前端契约无关，单独记账（2026-12-15 已处置：H2A–H2D 四条随特性下线移入 `scripts/patches/retired/`，见 `scripts/PLAN.md`） |
 
 ## 6. 验收（P / Q / I）
 
 - **P（能跑）**：`python scripts/apply-tool-patches.py --dry-run` 三条补丁 `DRY` 且无 FAIL；
   实跑后 `--dry-run` 再跑一遍应全部 `OK 已应用过/已修复`（幂等）。
 - **Q（对）**：`pytest tests/test_static_structure.py` 全绿；`test_board_f_round.py` 的
-  `test_all_tab_containers_intact` 通过；祖先链机检七个面板同父；全量 pytest 失败数 ≤ 基线 6。
+  `test_all_tab_containers_intact` 通过；祖先链机检八个面板同父（含 2026-12-15 新增的 tab-groups）；全量 pytest 失败数 ≤ 基线 6。
 - **I（像）**：刷新页面点「Agent」能看到 max_rounds…system_prompt 一组参数并可保存；
   点「记忆」只显示一份记忆面板；看板弹窗只有一个。
 
@@ -173,3 +173,109 @@ fail-closed 同一取向）；`../../etc/passwd` → `K400 非法技能名`。
    （`config.rs:391-393` 是重启级；`apply-env-update.ps1` 在任何 python 启动前整目录替换）。
 3. **远程沉淀**：扩 `registry.json` 字段（`requires` 至今是死字段，skillkit/assets_plugin/skills.rs 零命中），
    不新开仓库。
+
+## 8. 调度台（S 轮）：一个窗口跟一个调度 agent 说话
+
+> 本节是**大范围改动的合理性说明**（跨 `host` 与 `agent-loop` 两个 crate、十余个文件、约 1100 行新增）。
+> 结论先行：这不是"顺手重构"，是三条链路各缺一段，而这三段分属两个 crate 与前端，
+> 任何一段不做，用户要的需求就不成立。
+
+### 8.1 需求原文（用户口径，逐条可核对）
+
+1. 只在本窗口跟**一个调度 agent** 对话，不再自己逐个 agent 开会话；
+2. 调度 agent 先向用户**确认工作区**，再按工作区派活给任务 agent；
+3. 各工作区的**任务 / 进展 / 完成情况自动回馈**到本会话（不靠用户手动刷新或追问）；
+4. 需要用户拍板的问题由调度 agent **转告**；
+5. **理论上不需要超时**——超时只是状态，不是失败；
+6. 需要决策而调度 agent 已有建议时，**自行拍板继续做到完整完成**；
+7. 给出最终结果前，先与任务 agent **核对用户初始需求**，再统一汇总；
+8. 用户**随时可问某任务进度**，如实反馈，且不干扰任务 agent 正常运转。
+
+### 8.2 为什么不能局部改（三条断链，缺一即不成立）
+
+| # | 需求 | 现状 | 缺什么 |
+|---|---|---|---|
+| 1 | 派完继续处理别的单子（需求 2/6） | `call_agent` 是**同步**的：`call_agent.rs::run_call_agent` 的 `timeout_ms` 一路传到宿主 `agents.rs::call_agent` 的 deadline，再落到 `post_chat` 的 socket 读超时；调用方这一轮**被对面跑完之前一直挂着** | 一段**异步投递 + 立即返回**（新保留工具 `dispatch_agent` + `agents.call` 的 `dispatch` op） |
+| 2 | 自动回馈（需求 3/4/7） | 对面 turn 结束/出错只发生在对面的 trace 里，调度会话什么都不会发生 | 一段**回执 → 写调度会话 trace → `queue/enqueue` → pump 串行唤醒**（queue.rs 已有 `try_spawn`/`spawn_pump`，照抄其串行语义，**不能**直接发 `op:"chat"`——同一会话在途 chat 会 K409） |
+| 3 | 在办看得见（需求 1/8） | 左栏 `#session-tree` 是**历史会话**（`/api/sessions`），没有"在办单子"概念 | 一段**实时在办列表**（host 内存登记表 + `inflight` op + `GET /api/dispatch` + 左栏渲染） |
+
+三段分别落在 `host`（TCP 投递、实例表、内存登记表）、`agent-loop`（保留工具、队列唤醒）、
+`web-dist`（左栏）。**任何一段单独做都没有用户可见的收益**，所以必须一次成形——这是本次
+改动跨文件的原因，也是它必须写这一节的原因。
+
+### 8.3 契约（全部是**纯追加**，旧路径零改动）
+
+**为什么不新增 capability**：`agents.rs` 的单测 `manifest_is_in_process_with_agents_call`
+断言 `capabilities.len() == 1`，`unknown_op_lists_available_ops` 断言错误消息里含 `"call"`。
+新增 capability 会让前者变红、并让既有前端/工具的 `agents.call` 寻址语义出现两个入口。
+因此新能力全部作为 **`agents.call` 下的新 op**，错误消息保留 `call` 子串。
+
+| op | 入参 | 返回 | 语义 |
+|---|---|---|---|
+| `dispatch` | `workspace`(必), `message`(必), `session_id`?, `name`?, `origin{instance,session}`? | `{ok,dispatched_to,session_id,delivery_id}` | **立即返回**。目标实例必须已在线（离线请先 `ensure_instance`，否则 `K404` + `hint`）。投递在 `tokio::spawn` 里做，不阻塞调用方 |
+| `inflight` | `origin_session`?, `limit`? | `{ok,items:[{delivery_id,agent,session_id,status,elapsed_ms,origin,created_ms,error?}]}` | 在办/刚结束的单子。`status ∈ pending/running/done/failed/timeout` |
+| `ensure_instance` | `workspace`(必), `name`? | `{ok,name,port,workspace,reused}` | 幂等。同工作区在线→复用；离线→复活；无→新建。`spawn_blocking`（内部含就绪等待） |
+| `call` / `list` | 不变 | 不变 | 既有同步派活保持原样，不做行为修改 |
+
+**投递失败当场告知，不偷改成本机对话**：`dispatch` 拿不到端口/实例即返回 `K404`/`K502`，
+`ok:false`，由调度 agent 转告用户。既有 `@name` 路径里"失败后按本机对话处理"的兜底
+**只保留在 web 层旧分支**，新工具不复用该兜底（需求 5：不许悄悄改语义）。
+
+**超时是状态不是失败**：`post_chat` 的读超时到点 → 登记 `status:"timeout"`，回执里写明
+"对面仍在跑"，不重试、不重派、不回落本机。
+
+### 8.4 改动清单
+
+| 文件 | 类型 | 量级 | 内容 |
+|---|---|---|---|
+| `agent-loop/src/dispatch_agent.rs` | 新增 | ~160 行 | `dispatch_agent_spec()` + `run_dispatch_agent`（调 `agents.call` op `dispatch`，把回执 id 回给模型） |
+| `agent-loop/src/lib.rs` | 改 | +3 行 | `RESERVED_DISPATCH_AGENT` 常量 + `pub mod dispatch_agent;` |
+| `agent-loop/src/tools_exec.rs` | 改 | +4 行 | 保留工具分支（与 `call_agent` 并列） |
+| `agent-loop/src/chat.rs` | 改 | +1 行 | `tools.push(dispatch_agent_spec())` |
+| `host/src/dispatch.rs` | 新增 | ~330 行 | 在办登记表（`OnceLock<Mutex<HashMap>>`）、工作区→实例解析、回执写入 trace + `queue/enqueue` 唤醒、单测 |
+| `host/src/lib.rs` | 改 | +1 行 | `pub mod dispatch;` |
+| `host/src/agents.rs` | 改 | +150 行 | 三个新 op 的分发与参数校验；`unknown_op` 文案补 op 名（保留 `call` 子串） |
+| `host/src/instances.rs` | 改 | +30 行 | `find_online_by_workspace()`（只读、不阻塞，供 `dispatch` 快判） |
+| `host/src/web/mod.rs` | 改 | +3 行 | `GET /api/dispatch` → `agents.call` 的 `inflight` |
+| `host/web-dist/vendor/app-dispatch.js` | 新增 | ~190 行 | 左栏「在办」列表：状态徽标、已进行 N 分钟、验收中、阻塞、点击跳会话 |
+| `host/web-dist/index.html` | 改 | +6 行 | `#dispatch-list` 容器 + `<script src="/vendor/app-dispatch.js">` |
+| `host/web-dist/style.css` | 改 | ~50 行 | 在办卡片样式（沿用既有变量，不新增色板） |
+
+合计：新增 4 个文件、改 8 个文件，约 1100 行（含注释与单测）。
+**未触碰**：`call_agent` 的同步语义、`@name` 派活路径、`/api/chat` 的请求/响应形状、
+`web_dist_file` 白名单（新脚本放 `vendor/`，白名单已放行）、任何既有测试文件。
+
+### 8.5 已评估不做（本轮）
+
+| 想法 | 不做的理由 |
+|---|---|
+| 新增 capability `agents.dispatch` | 见 8.3：既有单测断言 `capabilities.len()==1`；且"派活"与"派活"应是同一个能力面 |
+| 回执直接发 `op:"chat"` 唤醒调度会话 | 调度会话有在途 chat 时 `chat_body` 的 `session_chats.try_lock` 必返 `K409`，回执会丢。必须 `queue/enqueue` + pump 串行 |
+| 让调度 agent 用现有 `call_agent` 派活 | 同步阻塞自己这一轮（8.2 第 1 行），需求 6「自行拍板继续做」直接做不到 |
+| 一期用 `ask_user` 暂停远端任务来问用户 | `/api/chat` 无 `tool_reply` 透传（`agents.rs::post_chat` 只发 `{session_id,message}`），远端一旦 paused 就无法经 HTTP 恢复 → 一期用普通提问轮次，`tool_reply` 透传留二期 |
+| 在 `agents` 插件里新开 `inflight` capability 或独立插件 | 同一份状态两处登记 = 两处 bug；登记表跟投递在同一模块（`dispatch.rs`）才可能一致 |
+| 前端新开顶层 js 文件 | `web_dist_file` 白名单只放行 `index.html/style.css/app.js` + `vendor/*` → 新脚本必须进 `vendor/` |
+| 把在办单子写进看板任务（`board.py`） | 在办是**秒级**状态，看板是**人写的**任务账；混在一起会让看板被机器高频改写。只做"可选链接" |
+
+### 8.6 回退
+
+- 逐文件 git 回退即可，无数据迁移：`git checkout -- runtime/crates/host/ runtime/crates/agent-loop/`
+  （新增文件 `dispatch.rs` / `dispatch_agent.rs` / `app-dispatch.js` 单独 `rm`）。
+- 三个新 op 是纯追加：旧调用方不传新 op 时行为与改前**逐字相同**；
+  `GET /api/dispatch` 无人请求时不影响任何既有端点。
+- `dispatch_agent` 是保留工具，只在 `chat.rs` 的 `tools.push` 里多一条；
+  调度会话若在 `AGENT_TOOLS_ALLOW` 里不含它，模型根本看不到它（工具门禁照旧）。
+- 一期不创建任何实例、不改任何既有实例的配置：调度 agent 是**独立实例**，
+  主实例与其全部既有会话零影响。
+
+### 8.7 验收（P / Q / I）
+
+- **P（能跑）**：`cargo build -p react-agent-host` 与 `cargo test -p react-agent-loop -p react-agent-host --lib` 通过；
+  `cargo test -p react-agent-host` 既有 e2e 不回归（3 个 modified 测试文件保持未改）。
+- **Q（对）**：
+  - `dispatch` 在目标离线时返回 `K404` 且 `hint` 指向 `ensure_instance`（单测）；
+  - `inflight` 对未知 `delivery_id` 不 panic、对 `origin_session` 过滤准确（单测）；
+  - `dispatch_agent` 的 `ToolSpec.parameters.required` 含 `workspace`/`message`（单测，照 `call_agent_spec` 既有断言风格）；
+  - `unknown_op` 文案仍含 `"call"`（既有单测 `unknown_op_lists_available_ops` 必须继续绿）。
+- **I（像）**：左栏出现「在办」区块，派一单后 10s 内出现卡片（派给谁 / 工作区 / 已 N 分钟），
+  对面跑完卡片变「已回执」并自动出现一条回执消息；**不需要**用户刷新或追问。

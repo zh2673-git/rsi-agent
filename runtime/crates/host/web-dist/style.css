@@ -3368,3 +3368,64 @@ pre.code ::selection, .md .result-pre::selection, .tooldetail .tparams::selectio
     color: transparent;
   }
 }
+
+/* ── S 轮调度台：左栏首位「在办」列表（数据来自 GET /api/dispatch）。
+   与 #session-tree 同一约束：必须与 #board-sections 并列，不能嵌进去
+   （看板每 20 秒整段重建它的 innerHTML）。
+   配色一律用既有变量（--ok / --warn / --err / --accent / --faint），不新增色板：
+   深色/浅色两套主题里这些变量都已定义，写死颜色会在其中一个主题下瞎掉。 */
+#dispatch-list { display: flex; flex-direction: column; gap: 6px; min-height: 0; flex: 0 0 auto; max-height: 38vh; overflow-y: auto; overflow-x: hidden; padding: 0 2px 4px; }
+
+/* 标题行：与 .stree-head 同一套手感（图标块 + 标题 + 计数 + 箭头），
+   但图标底色换成珊瑚系——「在办」是动作区，「会话」是导航区，靠颜色分得开。 */
+.dlist-title { display: flex; align-items: center; gap: 6px; padding: 6px 6px 6px 2px; border-radius: 8px; cursor: pointer; color: var(--muted); font-size: 11px; letter-spacing: .3px; transition: background-color .12s ease, color .12s ease; }
+.dlist-title:hover { background: rgba(217, 119, 87, .07); }
+.dlist-title.shut { padding: 9px 6px 9px 2px; color: var(--faint); }
+.dlist-title .dlist-ico { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; flex: 0 0 auto; border-radius: 7px; color: #fbf7ef; background: linear-gradient(140deg, #e59a7d, #d97757 58%, #b2573a); box-shadow: 0 1px 3px rgba(38, 37, 30, .18), inset 0 1px 0 rgba(255, 255, 255, .32); }
+.dlist-title .dlist-ico .ico { width: 12px; height: 12px; vertical-align: 0; stroke-width: 2.1; }
+.dlist-title .dlist-t { font-weight: 600; }
+.dlist-title .dlist-count { margin-left: auto; font-size: 10.5px; color: var(--faint); background: var(--card); border: 1px solid var(--border-soft); border-radius: 999px; padding: 0 7px; line-height: 16px; white-space: nowrap; }
+.dlist-title .dlist-count:empty { display: none; }
+.dlist-title .dlist-chev { display: inline-block; width: 0; height: 0; margin-left: 2px; flex: 0 0 auto; border-left: 4.5px solid currentColor; border-top: 3.5px solid transparent; border-bottom: 3.5px solid transparent; transition: transform .15s ease; }
+.dlist-title:not(.shut) .dlist-chev { transform: rotate(90deg); }
+
+/* 单条在办：两行。第一行 = 状态 + 目标 + 用时，第二行 = 工作区 + 错误码。
+   左边缘一道竖色条表示状态：跑着的实心、结束的淡、失败的转红——扫一眼就分得出。 */
+.dlist-row { display: flex; flex-direction: column; gap: 2px; padding: 5px 8px 6px 8px; border-radius: 8px; border-left: 3px solid var(--border-soft); color: var(--muted); }
+.dlist-row.open { background: var(--card); }
+.dlist-row.shut { opacity: .72; }
+.dlist-row.jump { cursor: pointer; }
+.dlist-row.jump:hover { background: var(--card-2); color: var(--text); }
+.dlist-row.mine { box-shadow: inset 0 0 0 1px var(--border-soft); }
+.dlist-row.dstate-running { border-left-color: var(--warn); }
+.dlist-row.dstate-pending { border-left-color: var(--faint); }
+.dlist-row.dstate-done { border-left-color: var(--ok); }
+.dlist-row.dstate-failed { border-left-color: var(--err); }
+/* 超时是**状态**不是失败：用 warn 而不是 err（需求 5：不重试、不重派、对面可能仍在跑）。 */
+.dlist-row.dstate-timeout { border-left-color: var(--warn); border-left-style: dashed; }
+
+.dlist-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.dlist-state { flex: 0 0 auto; font-size: 10.5px; font-weight: 600; }
+.dstate-pending .dlist-state { color: var(--faint); }
+.dstate-running .dlist-state { color: var(--warn); }
+.dstate-done .dlist-state { color: var(--ok); }
+.dstate-failed .dlist-state { color: var(--err); }
+.dstate-timeout .dlist-state { color: var(--warn); }
+.dlist-agent { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; color: var(--text); }
+.dlist-time { flex: 0 0 auto; font-size: 10.5px; color: var(--faint); font-variant-numeric: tabular-nums; }
+.dlist-sub { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.dlist-ws { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10.5px; color: var(--faint); }
+.dlist-err { flex: 0 0 auto; font-size: 10px; color: var(--err); border: 1px solid currentColor; border-radius: 999px; padding: 0 5px; line-height: 14px; }
+.dlist-empty { color: var(--faint); font-size: 11.5px; padding: 4px 8px; line-height: 1.5; }
+
+/* 回执卡（trace 里的 dispatch_receipt 事件）：与 .card.agentcall 同一族，
+   差别只在左边缘颜色表示结局——完成绿、失败红、超时黄虚线。 */
+.ev.assistant .card.dispatch-receipt { border-left: 3px solid var(--accent); }
+.ev.assistant .card.dispatch-receipt .meta .who { color: var(--accent); }
+.ev.assistant .card.dispatch-receipt.done { border-left-color: var(--ok); }
+.ev.assistant .card.dispatch-receipt.failed { border-left-color: var(--err); }
+.ev.assistant .card.dispatch-receipt.timeout { border-left-color: var(--warn); border-left-style: dashed; }
+.ev.assistant .card.dispatch-receipt .dr-err { margin: 0; color: var(--err); font-size: 12.5px; }
+.ev.assistant .card.dispatch-receipt .dr-note { margin: 0; color: var(--faint); font-size: 12.5px; }
+.ev.assistant .card.dispatch-receipt .dr-foot { margin-top: 4px; color: var(--faint); font-size: 10px; font-variant-numeric: tabular-nums; }
+

@@ -1,0 +1,213 @@
+//! 异步派活（S 轮）：`dispatch_agent` 保留工具。
+//!
+//! 与 `call_agent`（`call_agent.rs`）的**唯一**区别是等待方式，不是目的地：
+//!
+//! | | `call_agent` | `dispatch_agent` |
+//! |---|---|---|
+//! | 返回时机 | 对面这一轮**跑完**才返回 | **立即**返回 `delivery_id` |
+//! | 调用方这一轮 | 被挂住（最长 10min） | 继续往下走 |
+//! | 答复怎么回来 | 本 tool 结果里 | 宿主写回执到本会话 trace + `queue/enqueue` 唤醒本 agent 跑一轮 |
+//! | 谁用 | 业务 agent 偶尔问一句同事 | **调度 agent**（它要派完继续处理别的单子） |
+//!
+//! 为什么必须新增工具而不是给 `call_agent` 加一个 `async: true` 参数：两个工具的
+//! **tool 结果形状不同**（一个有 `answer`，一个只有 `delivery_id`），而模型靠 schema 与
+//! 结果形状决定下一步。塞进一个工具会让「我到底要不要等」变成模型必须猜的隐式状态，
+//! 猜错的代价是「以为派完了其实还在跑」——这正是本工具要消灭的那类 bug。
+//!
+//! 错误码口径与 `call_agent` 一致（`K400` 参数/深度、`K404` 目标未在线 + `hint`、
+//! `K502` 内核未交出答复），因为两者走的是同一个 capability `agents.call`，
+//! 只是 op 不同（`dispatch` vs `call`）。宿主侧实现见 `host/src/agents.rs::dispatch_op`。
+
+use super::config::AgentLoopConfig;
+use super::*;
+
+impl AgentLoopPlugin {
+    /// 执行一次异步派活。返回值直接作为 tool 结果回喂模型。
+    ///
+    /// `depth` 与 `call_agent` 同口径（本会话的委派深度），但**不**额外加闸：
+    /// 派活本身不再占着调用方的轮次，深度上限的意义从「防上下文指数复制」变成
+    /// 「防 A→B→A 活锁」，而活锁的判据与 `call_agent` 完全相同，故复用同一个
+    /// `max_call_depth`（两个工具各有一套深度上限只会让「为什么这里能派、那里不能」无法解释）。
+    pub(super) async fn run_dispatch_agent(
+        &self,
+        src: &Envelope,
+        session_id: &str,
+        depth: u32,
+        tc: &ToolCall,
+    ) -> Value {
+        let workspace = tc
+            .arguments
+            .get("workspace")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        if workspace.is_empty() {
+            return json!({"ok": false, "error": {"code": "K400", "field": "workspace",
+                "message": "dispatch_agent 需非空参数 {\"workspace\": str}（目标工作区的绝对路径）"}});
+        }
+        let message = tc.arguments.get("message").and_then(Value::as_str).unwrap_or("");
+        if message.trim().is_empty() {
+            return json!({"ok": false, "error": {"code": "K400", "field": "message",
+                "message": "dispatch_agent 需非空参数 {\"message\": str}（自包含的任务描述，对面看不到本会话）"}});
+        }
+        let cfg = AgentLoopConfig::from_env(self.max_rounds);
+        let max_depth = cfg.max_call_depth;
+        if depth as usize >= max_depth {
+            return json!({"ok": false, "error": {"code": "K400", "field": "depth",
+                "message": format!(
+                    "dispatch_agent 超出委派深度上限（当前深度 {depth}，上限 {max_depth}）：请自己完成这一步，不要再派给别的 agent"
+                )}});
+        }
+        let name = tc
+            .arguments
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let session_arg = tc
+            .arguments
+            .get("session_id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+
+        // trace：前端据此画「派给了谁」。事件名与 `call_agent` 的 `agent_call` **分开**——
+        // 一个是「我等着它答」，一个是「我已经往下走了」，在时间轴上不是同一种框。
+        self.trace(
+            src,
+            session_id,
+            json!({"type": "agent_dispatch", "agent": name, "workspace": workspace, "depth": depth + 1}),
+        )
+        .await;
+
+        let mut payload = json!({
+            "op": "dispatch",
+            "workspace": workspace,
+            "message": message,
+            // origin 是回执的**投递地址**：没有它，宿主不知道把「对面跑完了」写到哪个会话、
+            // 唤醒哪个 agent。故两个字段都显式给，不依赖宿主侧猜。
+            "origin": { "instance": std::env::var("REACT_INSTANCE_NAME").unwrap_or_default(),
+                        "session": session_id },
+        });
+        if let Some(n) = name {
+            payload["name"] = json!(n);
+        }
+        if let Some(sid) = session_arg {
+            payload["session_id"] = json!(sid);
+        }
+        if let Some(t) = tc.arguments.get("timeout_ms").and_then(Value::as_u64) {
+            payload["timeout_ms"] = json!(t);
+        }
+        // deadline 只约束**这一次调用**（校验 + 目标解析 + 登记），不约束对面跑多久：
+        // 投递是异步的，把对面的预算塞进本调用的 deadline 等于让「对面在跑」变成超时失败。
+        // 60s 足够覆盖 1.5s 身份探活与磁盘读；再多就是本调用自己出问题了。
+        let dispatched = self.call(src, CAP_AGENTS, payload, Duration::from_secs(60)).await;
+        match dispatched {
+            Ok(v) if v.get("ok") == Some(&json!(true)) => json!({
+                "ok": true,
+                "dispatched_to": v.get("dispatched_to").cloned().unwrap_or(Value::Null),
+                "delivery_id": v.get("delivery_id").cloned().unwrap_or(Value::Null),
+                "session_id": v.get("session_id").cloned().unwrap_or(Value::Null),
+                "workspace": v.get("workspace").cloned().unwrap_or(Value::Null),
+                // 明确告诉模型「现在**不要**等」：它会看到 ok:true 就想去取结果，
+                // 而结果还没产生。这一行是行为约束，不是装饰。
+                "note": "已投递，对面正在跑。**不要**在这里等结果，也不要重复派活；\
+                         对面跑完会自动给你一条回执（并在本轮之后唤醒你）。可继续处理别的单子，\
+                         或用 inflight 查进度。",
+            }),
+            Ok(v) => {
+                // 对面明确回了失败（K400/K404+hint/K500…）：原样透传 code/message/hint，
+                // 只补 workspace。重写错误码会让「工作区没实例」看起来像「本地失败」。
+                let mut out = json!({"ok": false, "workspace": workspace});
+                out["error"] = v.get("error").cloned().unwrap_or(json!({
+                    "code": "K502", "message": "目标返回失败但未带 error 字段"
+                }));
+                if let Some(h) = v.get("hint") {
+                    out["hint"] = h.clone();
+                }
+                out
+            }
+            Err(e) => {
+                // 内核没交出答复（deadline / 拒收 / 提供方 panic）：**没有**登记过，
+                // 故确定没派出去——与 `call_agent` 的「结果未知」不同，这里可以直说重试。
+                let code = e.code();
+                json!({
+                    "ok": false,
+                    "workspace": workspace,
+                    "outcome": "not_dispatched",
+                    "error": {
+                        "code": "K502",
+                        "message": format!("异步派活未提交（{code}: {e}）：目标可能未收到消息，可修正后重试"),
+                        "kernel_code": code,
+                    }
+                })
+            }
+        }
+    }
+}
+
+/// `dispatch_agent` 保留工具的声明（随 tools 下发使模型可见可调）。
+///
+/// 形状照 `call_agent_spec`：`obs`/`deferred` 均为 None，`required` 只列真正必填的两个字段
+/// （`timeout_ms` / `session_id` / `name` 都有缺省——`name` 缺省时按工作区找在线实例）。
+pub(super) fn dispatch_agent_spec() -> ToolSpec {
+    ToolSpec {
+        name: RESERVED_DISPATCH_AGENT.into(),
+        obs: None,
+        deferred: None,
+        description: "Hand a task to the agent that owns a WORKSPACE, and return IMMEDIATELY without waiting. \
+Use this instead of `call_agent` whenever you must keep working after delegating (e.g. dispatch several \
+tasks, then report). The target agent runs in its own window with its own persona/model/skills; you get \
+back a `delivery_id` now, and a receipt is written into this conversation when the remote turn finishes \
+(the receipt also wakes you for a follow-up turn). Do NOT wait for the answer here and do NOT dispatch \
+the same task twice. If the workspace has no online instance you get K404 + hint pointing at \
+`ensure_instance`."
+            .into(),
+        parameters: json!({
+            "type": "object",
+            "properties": {
+                "workspace": {"type": "string", "description": "Absolute path of the target workspace. The agent instance that owns this workspace receives the task"},
+                "message": {"type": "string", "description": "Self-contained task description with all needed context; the target agent cannot see this conversation"},
+                "name": {"type": "string", "description": "Optional instance name; omit to use whichever instance owns the workspace"},
+                "session_id": {"type": "string", "description": "Optional conversation key on the target side; reuse it to continue the same thread (default: derived from your instance and the target)"},
+                "timeout_ms": {"type": "integer", "description": "Optional budget for the remote turn (default 1800000 = 30min). A timeout is a STATUS, not a failure: the target may still be running"}
+            },
+            "required": ["workspace", "message"]
+        }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `required` 必须正好是这两个：漏一个模型就会编值（尤其 `workspace`——编出来的路径
+    /// 会让它派到不存在的目录，报错信息还指着「工作区没有在线实例」）。
+    #[test]
+    fn spec_requires_workspace_and_message_only() {
+        let spec = dispatch_agent_spec();
+        assert_eq!(spec.name, RESERVED_DISPATCH_AGENT);
+        assert_eq!(spec.name, "dispatch_agent");
+        let req = spec.parameters["required"].as_array().expect("required 必须是数组");
+        let names: Vec<&str> = req.iter().filter_map(Value::as_str).collect();
+        assert_eq!(names, vec!["workspace", "message"]);
+        // 三个可选项必须在 properties 里（模型据此知道能传），但不在 required 里。
+        for k in ["name", "session_id", "timeout_ms"] {
+            assert!(spec.parameters["properties"].get(k).is_some(), "缺可选项 {k}");
+            assert!(!names.contains(&k), "{k} 有缺省，不能进 required");
+        }
+        // 保留工具不经 deferred 报名（否则模型第一轮看不到它）。
+        assert!(spec.deferred.is_none());
+        assert!(spec.obs.is_none());
+    }
+
+    /// 描述里必须写清「别等、别重复派」——模型对这两个动作的默认倾向是错的
+    /// （看到 ok:true 就想去取结果；没结果就再派一次）。
+    #[test]
+    fn spec_description_warns_against_waiting_and_duplicates() {
+        let d = dispatch_agent_spec().description;
+        assert!(d.contains("IMMEDIATELY"), "必须说清立即返回: {d}");
+        assert!(d.contains("do NOT dispatch"), "必须禁止重复派活: {d}");
+        assert!(d.contains("ensure_instance"), "K404 的下一步要写在描述里: {d}");
+    }
+}

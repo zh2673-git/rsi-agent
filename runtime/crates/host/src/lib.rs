@@ -5,6 +5,7 @@ pub mod agent_identity;
 pub mod agents;
 pub mod assemble;
 pub mod config;
+pub mod dispatch;
 pub mod frontend;
 pub mod groups;
 pub mod heal;

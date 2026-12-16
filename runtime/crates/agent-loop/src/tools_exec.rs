@@ -212,6 +212,11 @@ impl AgentLoopPlugin {
             // 预算：不随链衰减——对面的墙钟预算由 timeout_ms 表达（对面是独立进程，
             // 有自己的 env 预算），把本会话的 token 余额搬过去没有意义。
             self.run_call_agent(src, session_id, depth, tc).await
+        } else if tc.name == RESERVED_DISPATCH_AGENT {
+            // S 轮异步派活：与 call_agent 并列（同一个 capability `agents.call`，op 换成
+            // `dispatch`），差别只在**不等**。故闸①（白名单）与闸⑤（深度）对两者同样生效——
+            // 一个「派完就走」的工具如果比「派了要等」的更宽松，白名单就变成了只挡慢的那条路。
+            self.run_dispatch_agent(src, session_id, depth, tc).await
         } else if tc.name == RESERVED_SKILL_INSTALL {
             // R9 技能安装编排（不进 tools 分发）
             let name = tc.arguments.get("name").and_then(Value::as_str).unwrap_or("");

@@ -395,6 +395,23 @@ async fn handle_conn(mut stream: TcpStream, kernel: Arc<Kernel>) -> anyhow::Resu
         // W17 多窗口多实例：spawn 自身起新实例 / 清单探活 / 停止（任意窗口可再开窗口）
         ("POST", "/api/instances") => api::create_instance(&mut stream, &body).await,
         ("GET", "/api/instances") => api::list_instances(&mut stream).await,
+        // S 轮调度台：左栏「在办」列表。纯追加端点，转发 `agents.call` 的 `inflight` op
+        // （登记表只有宿主进程里有；前端不该去猜）。`session` 参数缺省 = 列全部在办。
+        ("GET", "/api/dispatch") => {
+            let q = parse_query(query);
+            let mut payload = json!({ "op": "inflight" });
+            if let Some(s) = q.get("session").map(|s| s.trim()).filter(|s| !s.is_empty()) {
+                payload["origin_session"] = json!(s);
+            }
+            if let Some(l) = q.get("limit").and_then(|v| v.parse::<u64>().ok()) {
+                payload["limit"] = json!(l);
+            }
+            let resp = kernel
+                .dispatch(Envelope::new(PluginId::new("agents"), payload))
+                .await
+                .unwrap_or_else(|e| json!({"ok": false, "error": {"code": "K500", "message": e.to_string()}}));
+            json_resp(&mut stream, 200, resp).await
+        }
         // Q7 会话树：跨实例会话聚合（本机 + 注册实例，各带 workspace/online）与单实例会话清单。
         // 精确的 `/api/instances` 行必须在本条之前（Rust match 首个命中）；实例名含中文 → 先 percent_decode。
         ("GET", "/api/sessions") => api::sessions_overview(&mut stream).await,

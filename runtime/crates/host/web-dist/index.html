@@ -40,6 +40,10 @@
        章节清单来自 .rsi/board.json 的 layout.sections（scripts/board.py layout 可读写），
        前端只认三类 kind + 封闭枚举参数——插件化指加章节不改前端，有约束指
        能加的东西是白名单，不是任意 DOM（见 docs/self-evolution/02 文档）。 -->
+  <!-- S 轮调度台：左栏首位「在办」列表（只读视图，数据来自 GET /api/dispatch）。
+       与 #session-tree / #board-sections 并列，理由同下：看板每 20 秒整段重建
+       #board-sections 的 innerHTML，嵌进去的节点会被清掉。 -->
+  <div id="dispatch-list"></div>
   <!-- Q8：左栏首位会话树（只读视图，数据来自 GET /api/sessions）。
        必须与 #board-sections 并列而不能放进它：app-board.js 每 20 秒把
        #board-sections 的 innerHTML 整段重建，嵌进去的节点会被清掉。 -->
@@ -480,5 +484,8 @@
 <script src="/vendor/media-site.js" defer></script>
 <!-- Q8：会话树 + 主区多窗格（只读视图；不改既有 7 个模块，故单列一个脚本） -->
 <script src="/vendor/app-sessions.js" defer></script>
+<!-- S 轮调度台：左栏「在办」列表。必须最后加载：它包装 switchSession（定义在
+     app-core.js）、并用 esc/md/api/ICO/setStatus（定义在 core/settings/stream）。 -->
+<script src="/vendor/app-dispatch.js" defer></script>
 </body>
 </html>

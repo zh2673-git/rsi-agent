@@ -28,6 +28,7 @@
 
 mod budget;
 mod call_agent; // P2：跨 agent 派活（call_agent 保留工具；TCP 在宿主侧 agents 插件）
+mod dispatch_agent; // S 轮：异步派活（dispatch_agent 保留工具；登记表与回执在宿主侧 dispatch 模块）
 mod queue;   // Q 轮 Phase 3：服务端显式队列（全局有界状态，不动插件结构体）
 mod board_ctx; // C 轮：任务看板上下文装载（@引用 + 在办任务摘要，只读 .rsi/board.json）
 mod profile_ctx; // D 轮：习惯画像装载（.rsi/profile.json 的有界摘要，只读；写口是 scripts/profile.py）
@@ -140,6 +141,12 @@ pub const RESERVED_ASK_USER: &str = "ask_user";
 /// 保留工具名：跨 agent 派活（P2）——把活交给**另一个 agent 实例**（独立进程/端口/人格），
 /// 经 capability `agents.call` 寻址，TCP 全在宿主侧。与 `task` 的区别见 `call_agent.rs` 表。
 pub const RESERVED_CALL_AGENT: &str = "call_agent";
+
+/// 保留工具名：**异步**派活（S 轮）——与 `call_agent` 同一目的地（另一个 agent 实例），
+/// 区别是**立即返回** `delivery_id`，对面跑完由宿主侧把回执写回本会话并唤醒本 agent
+/// （`host/src/dispatch.rs`）。存在的理由：`call_agent` 是同步的，调用方这一轮会被对面
+/// 跑完之前一直挂着，需求「派完继续处理别的单子」直接做不到（PLAN.md §8.2 断链 1）。
+pub const RESERVED_DISPATCH_AGENT: &str = "dispatch_agent";
 
 /// RSI 策略钩子（Phase 1 接缝，**默认关闭**）：由 rsi-agent 的配置显式开启。
 /// - `contract_first`：非平凡任务的第一个工具调用前要求先写验收清单（可落 todo）；
