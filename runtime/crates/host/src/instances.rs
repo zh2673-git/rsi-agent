@@ -142,6 +142,57 @@ fn main_config_file() -> PathBuf {
     crate::config::config_file()
 }
 
+/// 主窗身份键（`config.json` 的 `agent` 段）：复制主 config 给新实例时必须摘掉。
+///
+/// 为什么必须摘——人格是 **per-window** 的，不是 per-install 的：
+/// 新实例首次建窗整份复制主 config.json，而子进程启动时 `apply_config_file_to_env`
+/// 用自己的 config **无条件覆盖** env（见 `create_instance_with_agent` 文档里 model 的
+/// 同一条理由）。主窗一旦钉了调度人格（「你不是干活的人」），不摘的话每个新窗口开出来
+/// 都是调度台——派出去的活没人干，而且没有任何报错。`system_prompt` 同理（整段覆盖，
+/// 优先级最高）。
+const AGENT_IDENTITY_KEYS: &[&str] = &[
+    "role",
+    "system_prompt",
+    "system_prompt_file",
+    "appendix",
+    "skills_allow",
+    "tools_allow",
+];
+
+/// 同一组键的 env 名（无身份时显式 `env_remove`，见 [`self_command`]）。
+const AGENT_IDENTITY_ENV: &[&str] = &[
+    "AGENT_ROLE",
+    "AGENT_SYSTEM_PROMPT",
+    "AGENT_SYSTEM_PROMPT_FILE",
+    "AGENT_SKILLS_APPENDIX",
+    "AGENT_SKILLS_ALLOW",
+    "AGENT_TOOLS_ALLOW",
+];
+
+/// 复制主 config.json → 新实例，摘掉主窗身份键（其余键原样：key 免重配的意义不变）。
+///
+/// 主 config 读不到/非法 JSON 时**回落成逐字节复制**（保持改造前行为）：一份坏主配置
+/// 不该让建窗直接失败——子实例那边 `load_config` 本来就当空配置处理。
+fn copy_config_without_persona(src: &Path, dst: &Path) -> Result<(), String> {
+    let parsed = std::fs::read_to_string(src)
+        .ok()
+        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        .filter(Value::is_object);
+    let Some(mut v) = parsed else {
+        tracing::warn!("主 config.json 不可解析，按原样复制（子实例可能继承主窗人格）");
+        return std::fs::copy(src, dst)
+            .map(|_| ())
+            .map_err(|e| format!("复制主 config 失败: {e}"));
+    };
+    if let Some(agent) = v.get_mut("agent").and_then(Value::as_object_mut) {
+        for k in AGENT_IDENTITY_KEYS {
+            agent.remove(*k);
+        }
+    }
+    std::fs::write(dst, serde_json::to_string_pretty(&v).unwrap())
+        .map_err(|e| format!("写实例 config.json 失败: {e}"))
+}
+
 /// 读实例注册信息（instance.json）。
 fn read_instance_meta(dir: &Path) -> Option<Value> {
     serde_json::from_str(&std::fs::read_to_string(dir.join("instance.json")).ok()?).ok()
@@ -316,6 +367,20 @@ fn self_command(
     //
     // 也**不传** `LLM_MODEL`：子实例启动时 `apply_config_file_to_env` 会用自己的
     // config.json 覆盖它，靠 env 定模型会被静默顶掉。模型走落盘（见 create_instance）。
+    // 身份 env 一律**先全摘、再按参数设**。`Command` 默认继承父进程 env，而调度台自己
+    // 身上就带着 `AGENT_ROLE` / `AGENT_SYSTEM_PROMPT_FILE` / `AGENT_SYSTEM_PROMPT`：
+    //
+    // - 无身份的子窗若只「不设置」，就会继承调度人格——它开出来也以为自己不干活，
+    //   派出去的活原地打转，而且没有任何报错；
+    // - 有身份的也要摘：显式 profile 只能表达 role / 人格文件 / 白名单，表达不了
+    //   `AGENT_SYSTEM_PROMPT`（整段覆盖，优先级**最高**）。父进程配了 system_prompt
+    //   时，子窗的 role 会被它静默顶掉——「我给了人格，跑的还是上一份」。
+    //
+    // 一句话：身份只能从参数进，不能从继承来。与「新建分支不读 instance.json」是同一个
+    // 坑的两面。
+    for k in AGENT_IDENTITY_ENV {
+        cmd.env_remove(k);
+    }
     if let Some(p) = agent.filter(|p| !p.is_empty()) {
         for (k, v) in p.to_env() {
             cmd.env(k, v);
@@ -323,6 +388,34 @@ fn self_command(
         tracing::info!("实例 {name} 携带 agent 身份: {}", p.summary());
     }
     Ok(cmd)
+}
+
+/// 决定本次 spawn 用哪个 agent 身份：**显式给的优先**，没给时只有「复用 / 复活」才沿用
+/// 旧 `instance.json` 的 `agent` 段（`inherit`）。
+///
+/// `inherit` 由调用方按「目录已存在 **且** meta 里的工作区与本次相同」判定，不在这里读
+/// meta：新建分支若回头读文件，读到的是上一轮的旧身份（见 [`spawn_self`] 文档），新建的
+/// agent 会悄悄继承前一个实例的人格。
+///
+/// 旧身份读坏了返回 `Err` 而不是静默 None：复活一个实例却把人格丢了，正是本次要根治的
+/// 静默失效——窗口开出来是「普通窗口」，没人知道为什么。
+fn resolve_agent(
+    dir: &Path,
+    agent: Option<&crate::agent_identity::AgentProfile>,
+    inherit: bool,
+) -> Result<Option<crate::agent_identity::AgentProfile>, String> {
+    if let Some(p) = agent.filter(|p| !p.is_empty()) {
+        p.validate()?;
+        return Ok(Some(p.clone()));
+    }
+    if !inherit {
+        return Ok(None);
+    }
+    match crate::agent_identity::read_agent_strict(dir) {
+        Ok(p) if !p.is_empty() => Ok(Some(p)),
+        Ok(_) => Ok(None),
+        Err(e) => Err(format!("沿用旧身份失败: {e}")),
+    }
 }
 
 /// 建实例并 spawn 自身（`name` 传 None → 自动取工作区文件夹名）。同步实现（含就绪等待，
@@ -359,8 +452,9 @@ pub fn create_instance_with_agent(
     workspace: &str,
     agent: Option<&crate::agent_identity::AgentProfile>,
 ) -> Result<Value, String> {
-    let agent = agent.filter(|p| !p.is_empty());
-    if let Some(p) = agent {
+    // 显式身份先校验（fail fast：参数写错不该等到 spawn 前才报）。None / 全空 = 「没说」，
+    // 是否沿用旧身份由下面的「复用 / 复活」判定决定，故此处不提前归一成 None。
+    if let Some(p) = agent.filter(|p| !p.is_empty()) {
         p.validate()?;
     }
     let ws = PathBuf::from(workspace);
@@ -408,6 +502,16 @@ pub fn create_instance_with_agent(
         }
     };
     let dir = instance_dir(&name);
+    // 身份解析：显式给的优先；没给时**只在复用 / 复活分支**沿用旧 instance.json 的 agent
+    // 段（目录已存在且 meta 里的工作区与本次相同）。新建目录、异工作区（含脏目录加后缀）
+    // 一律按「无身份」——理由见 spawn_self 文档。
+    let inherit = read_instance_meta(&dir)
+        .map(|m| {
+            let prev = m.get("workspace").and_then(Value::as_str).unwrap_or("");
+            same_workspace(prev, workspace)
+        })
+        .unwrap_or(false);
+    let agent = resolve_agent(&dir, agent, inherit)?;
     let port = find_free_port(8711).ok_or("8711-8910 无空闲端口")?;
     std::fs::create_dir_all(dir.join("memory")).map_err(|e| format!("建实例目录失败: {e}"))?;
     std::fs::create_dir_all(dir.join("stream")).map_err(|e| format!("建实例目录失败: {e}"))?;
@@ -416,14 +520,14 @@ pub fn create_instance_with_agent(
     if !cfg.exists() {
         let main_cfg = main_config_file();
         if main_cfg.exists() {
-            std::fs::copy(&main_cfg, &cfg).map_err(|e| format!("复制主 config 失败: {e}"))?;
+            copy_config_without_persona(&main_cfg, &cfg)?;
         }
     }
-    let pid = spawn_self(&dir, &name, workspace, port, agent)?;
+    let pid = spawn_self(&dir, &name, workspace, port, agent.as_ref())?;
     // 模型落盘（不进 env，见 create_instance_with_agent 文档）：只改本实例 config.json 的
     // llm.model，其余键原样保留。读不到/坏 JSON 时**不覆盖**（宁可用主配置，也不要把用户的
     // config 写坏）；写失败直接报错——静默失败会让「指定了模型却跑父进程那个」再现。
-    if let Some(model) = agent.and_then(|p| p.model.as_deref()) {
+    if let Some(model) = agent.as_ref().and_then(|p| p.model.as_deref()) {
         let mut cfgv: Value = match std::fs::read_to_string(&cfg) {
             Ok(s) => serde_json::from_str(&s).map_err(|e| format!("实例 config.json 非法: {e}"))?,
             Err(_) => json!({}),
@@ -452,7 +556,7 @@ pub fn create_instance_with_agent(
             .duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
     });
     // agent 段只在真有身份时写：存量实例无此键 = 全 None = 行为与改造前逐项相同。
-    if let Some(p) = agent {
+    if let Some(p) = &agent {
         meta.as_object_mut()
             .unwrap()
             .insert("agent".into(), p.to_meta());
@@ -785,6 +889,9 @@ mod tests {
         assert_eq!(get("REACT_INSTANCE_NAME").as_deref(), Some("ws-a"));
         // 硬约束：这两项不出现
         assert!(get("SKILLS_DIR").is_none(), "技能池必须共享一份: {env:?}");
+        // 身份 env 一律先摘后设：profile 表达不了 AGENT_SYSTEM_PROMPT（整段覆盖、优先级
+        // 最高），留着继承值会把 role 静默顶掉。
+        assert!(get("AGENT_SYSTEM_PROMPT").is_none(), "整段覆盖必须摘掉: {env:?}");
         assert!(get("LLM_MODEL").is_none(), "模型走落盘，走 env 会被子实例 config 顶掉: {env:?}");
         // 无身份时不得注入身份五项（注意 `AGENT_STREAM_DIR` 是基础 env，不在此列）
         let cmd = self_command(&dir, "ws-a", &ws, 8799, None).unwrap();
@@ -795,11 +902,105 @@ mod tests {
             "AGENT_SKILLS_ALLOW",
             "AGENT_TOOLS_ALLOW",
         ];
+        // `env_remove` 会在 get_envs() 里留下 (k, None)——只把**真有值**的算泄漏，
+        // 摘除条目本身就是我们想要的（父进程带身份时子窗不得继承）。
         let leaked: Vec<String> = cmd
             .get_envs()
+            .filter(|(_, v)| v.is_some())
             .map(|(k, _)| k.to_string_lossy().into_owned())
             .filter(|k| identity_keys.contains(&k.as_str()))
             .collect();
         assert!(leaked.is_empty(), "无 agent 身份时不得注入身份 env: {leaked:?}");
+    }
+
+    /// 身份解析：显式给的覆盖一切；没给时只有「复用 / 复活」沿用旧身份，新建不继承。
+    ///
+    /// 钉的是缺陷本身：`ensure_instance` / 「新窗口」建子窗时一律传 `None`，spawn 现场没有
+    /// 任何 `AGENT_*`，窗口开出来是「普通窗口」——人格与白名单全丢，且没有报错。
+    #[test]
+    fn agent身份_复活沿用旧身份而新建不继承() {
+        use crate::agent_identity::AgentProfile;
+        let dir = std::env::temp_dir().join("ra-instance-resolve-agent");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // 目录里还没有 instance.json：新建 → 无身份（不是 Err）
+        assert_eq!(resolve_agent(&dir, None, false).unwrap(), None);
+        // 即使允许继承，没有旧文件也只是「没身份」
+        assert_eq!(resolve_agent(&dir, None, true).unwrap(), None);
+
+        let old = AgentProfile { role: Some("调度".into()), ..Default::default() };
+        std::fs::write(
+            dir.join("instance.json"),
+            json!({ "name": "ws-a", "workspace": "D:\\ws-a", "agent": old.to_meta() }).to_string(),
+        )
+        .unwrap();
+        // 复活（inherit=true）→ 沿用旧身份
+        assert_eq!(resolve_agent(&dir, None, true).unwrap(), Some(old.clone()));
+        // 新建 / 异工作区（inherit=false）→ 不读文件，按无身份
+        assert_eq!(resolve_agent(&dir, None, false).unwrap(), None);
+        // 显式身份优先，哪怕在复活分支
+        let new = AgentProfile { role: Some("数据分析".into()), ..Default::default() };
+        assert_eq!(resolve_agent(&dir, Some(&new), true).unwrap(), Some(new));
+        // 显式传「全空 profile」= 没说，与 None 同义 → 仍可继承
+        assert_eq!(
+            resolve_agent(&dir, Some(&AgentProfile::default()), true).unwrap(),
+            Some(old)
+        );
+
+        // 旧 instance.json 的 agent 段坏掉：必须报错，不能静默退化成「无身份」
+        std::fs::write(
+            dir.join("instance.json"),
+            json!({ "workspace": "D:\\ws-a", "agent": { "skills_allow": "x" } }).to_string(),
+        )
+        .unwrap();
+        let e = resolve_agent(&dir, None, true).unwrap_err();
+        assert!(e.contains("skills_allow"), "报错要点名坏键: {e}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 复制主 config 给新实例时摘掉人格，其余键逐项保留。
+    ///
+    /// 钉的是「主窗钉了调度人格 → 每个新窗口都变成调度台」这条静默失效：子进程启动时
+    /// `apply_config_file_to_env` 用自己的 config 覆盖 env，config 里带人格就谁也拦不住。
+    #[test]
+    fn 复制主config不带走人格() {
+        let base = std::env::temp_dir().join("ra-instance-copy-cfg");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let src = base.join("main.json");
+        let dst = base.join("inst.json");
+        std::fs::write(
+            &src,
+            serde_json::to_string_pretty(&json!({
+                "llm": { "model": "m-1", "api_key": "k" },
+                "agent": {
+                    "role": "调度台",
+                    "system_prompt": "整段覆盖",
+                    "system_prompt_file": "D:\\p\\dispatch-chief.md",
+                    "appendix": "off",
+                    "skills_allow": ["a"],
+                    "tools_allow": [],
+                    "max_rounds": 7,
+                },
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        copy_config_without_persona(&src, &dst).unwrap();
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(&dst).unwrap()).unwrap();
+        let agent = v.get("agent").and_then(Value::as_object).unwrap();
+        for k in AGENT_IDENTITY_KEYS {
+            assert!(agent.get(*k).is_none(), "身份键 {k} 不该被复制进实例: {agent:?}");
+        }
+        // 非身份键逐项保留：数值旋钮与 key 免重配的意义不变
+        assert_eq!(agent.get("max_rounds").and_then(Value::as_u64), Some(7));
+        assert_eq!(v.pointer("/llm/model").and_then(Value::as_str), Some("m-1"));
+        assert_eq!(v.pointer("/llm/api_key").and_then(Value::as_str), Some("k"));
+        // 坏主配置：不失败，按原样复制（不让一份坏配置挡住建窗）
+        std::fs::write(&src, "{ oops").unwrap();
+        copy_config_without_persona(&src, &dst).unwrap();
+        assert_eq!(std::fs::read_to_string(&dst).unwrap(), "{ oops");
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

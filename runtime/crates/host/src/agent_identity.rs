@@ -248,19 +248,32 @@ impl AgentProfile {
     }
 }
 
+/// 严格版：`instance.json` **不存在** → 全空（这个实例本来就没有身份）；文件在但 JSON 坏、
+/// `agent` 段非法（类型错 / 名字含逗号 / 人格文件不存在）→ `Err`。
+///
+/// 与 [`read_agent_from_instance`] 的分工就是「坏数据怎么办」：
+/// - 列表回显（`GET /api/instances`）宁可显示「无身份」，也不能让整个列表 500 → 宽松；
+/// - 复活实例时沿用旧身份，读坏了必须报出来——静默返回全空，症状正是本模块要根治的
+///   「窗口开出来了，却没有半点人格，而且没人知道为什么」。
+pub fn read_agent_strict(dir: &Path) -> Result<AgentProfile, String> {
+    let p = dir.join("instance.json");
+    let s = match std::fs::read_to_string(&p) {
+        Ok(s) => s,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(AgentProfile::default()),
+        Err(e) => return Err(format!("读 {} 失败: {e}", p.display())),
+    };
+    let v: Value = serde_json::from_str(&s).map_err(|e| format!("{} 非法: {e}", p.display()))?;
+    AgentProfile::from_meta(v.get("agent"))
+        .map_err(|e| format!("{} 的 agent 段非法: {e}", p.display()))
+}
+
 /// 便捷：从实例目录的 `instance.json` 读 `agent` 段（读不到/坏 JSON → 全空，不报错）。
 ///
 /// 为什么坏 JSON 静默：这条路径用于**列表回显**（`GET /api/instances`），一个实例的 meta
 /// 坏掉不该让整个列表 500。真正要拦的是「建实例时写坏」——那条路径走
 /// [`AgentProfile::from_meta`] 的 Err。
 pub fn read_agent_from_instance(dir: &Path) -> AgentProfile {
-    let Ok(s) = std::fs::read_to_string(dir.join("instance.json")) else {
-        return AgentProfile::default();
-    };
-    let Ok(v) = serde_json::from_str::<Value>(&s) else {
-        return AgentProfile::default();
-    };
-    AgentProfile::from_meta(v.get("agent")).unwrap_or_default()
+    read_agent_strict(dir).unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -383,5 +396,33 @@ mod tests {
         assert!(p.summary().contains("skills=空集"));
         let p = AgentProfile::default();
         assert!(p.summary().contains("skills=未设限"));
+    }
+
+    /// 严格读 vs 宽松读：坏数据在列表回显里静默成「无身份」，在复活路径上报错。
+    ///
+    /// 两种口径必须同时存在且分工固定——把严格版塞进列表接口会让一个坏 meta 弄挂整页；
+    /// 把宽松版塞进复活路径，就是本模块要根治的「窗口没人格且无人知晓」。
+    #[test]
+    fn 严格读区分缺文件与坏身份() {
+        let dir = std::env::temp_dir().join("ra-agent-strict");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // 缺文件 = 没有身份，不是错误
+        assert!(read_agent_strict(&dir).unwrap().is_empty());
+        assert!(read_agent_from_instance(&dir).is_empty());
+        // 坏 JSON：严格报错，宽松全空
+        std::fs::write(dir.join("instance.json"), "{ not json").unwrap();
+        assert!(read_agent_strict(&dir).is_err());
+        assert!(read_agent_from_instance(&dir).is_empty());
+        // agent 段类型错：严格报错并点名坏键，宽松全空
+        std::fs::write(dir.join("instance.json"), r#"{"agent":{"role":123}}"#).unwrap();
+        let e = read_agent_strict(&dir).unwrap_err();
+        assert!(e.contains("role"), "报错要点名坏键: {e}");
+        assert!(read_agent_from_instance(&dir).is_empty());
+        // 正常身份：两条路一致
+        std::fs::write(dir.join("instance.json"), r#"{"agent":{"role":"调度"}}"#).unwrap();
+        assert_eq!(read_agent_strict(&dir).unwrap().role.as_deref(), Some("调度"));
+        assert_eq!(read_agent_from_instance(&dir).role.as_deref(), Some("调度"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
