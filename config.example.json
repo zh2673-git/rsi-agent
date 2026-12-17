@@ -34,6 +34,29 @@
     "retry_base_ms": 500,
     "role": null,
     "system_prompt_file": null,
-    "prompt": "调度台（Dispatch Chief）"
+    "prompt": "调度台（Dispatch Chief）",
+    "tools_allow": [
+      "read_file",
+      "list_dir",
+      "grep",
+      "bash",
+      "web_search",
+      "web_read",
+      "todo",
+      "task",
+      "ask_user",
+      "call_agent",
+      "dispatch_agent",
+      "load_skill",
+      "load_tools"
+    ],
+    "bash_allow": [
+      "python scripts/board.py",
+      "python scripts/profile.py",
+      "python scripts/index.py",
+      "python scripts/memory_consolidate.py",
+      "curl -s http://127.0.0.1:8710/api/instances",
+      "curl -s -X POST http://127.0.0.1:8710/api/instances"
+    ]
   }
 }

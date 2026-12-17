@@ -1,0 +1,3 @@
+                    "skills_allow": ["a"],
+                    "tools_allow": [],
+                    "max_rounds": 7,

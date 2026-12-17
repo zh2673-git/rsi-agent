@@ -1,0 +1,21 @@
+/// `PROMPT=调度台…`，症状与上面逐字相同：新窗口全是调度台，没有一个字报错。
+const AGENT_IDENTITY_KEYS: &[&str] = &[
+    "role",
+    "system_prompt",
+    "system_prompt_file",
+    "prompt",
+    "appendix",
+    "skills_allow",
+    "tools_allow",
+];
+
+/// 同一组键的 env 名（无身份时显式 `env_remove`，见 [`self_command`]）。
+const AGENT_IDENTITY_ENV: &[&str] = &[
+    "AGENT_ROLE",
+    "AGENT_SYSTEM_PROMPT",
+    "AGENT_SYSTEM_PROMPT_FILE",
+    "PROMPT",
+    "AGENT_SKILLS_APPENDIX",
+    "AGENT_SKILLS_ALLOW",
+    "AGENT_TOOLS_ALLOW",
+];

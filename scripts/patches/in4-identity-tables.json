@@ -1,0 +1,1 @@
+{"id":"IN4-TABLES-01","description":"instances.rs：AGENT_IDENTITY_KEYS/ENV 补 bash_allow 且补三处同改说明","file":"runtime/crates/host/src/instances.rs","anchor_file":"blocks/bashallow2-tables-anchor.txt","patch_file":"blocks/bashallow2-tables-patch.txt","applied_marker":"新增 AgentProfile 字段时必须同时改三处\nconst AGENT_IDENTITY_KEYS"}

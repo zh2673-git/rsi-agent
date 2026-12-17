@@ -1,0 +1,1 @@
+{"id":"IN6-FIXTURE-01","description":"instances.rs：复制主config测试 fixture 补 bash_allow 键避免空转","file":"runtime/crates/host/src/instances.rs","anchor_file":"blocks/bashallow2-fixture-anchor.txt","patch_file":"blocks/bashallow2-fixture-patch.txt","applied_marker":"\"bash_allow\": [\"python x.py\"],"}

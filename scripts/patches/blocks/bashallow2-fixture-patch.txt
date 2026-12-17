@@ -1,0 +1,4 @@
+                    "skills_allow": ["a"],
+                    "tools_allow": [],
+                    "bash_allow": ["python x.py"],
+                    "max_rounds": 7,

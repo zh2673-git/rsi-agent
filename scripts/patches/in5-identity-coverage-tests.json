@@ -1,0 +1,1 @@
+{"id":"IN5-SELFTEST-01","description":"instances.rs：补 to_env/to_meta 全覆盖守卫与无身份 spawn 的 bash env 继承盲区","file":"runtime/crates/host/src/instances.rs","anchor_file":"blocks/bashallow2-tests-anchor.txt","patch_file":"blocks/bashallow2-tests-patch.txt","applied_marker":"身份env表覆盖to_env全字段"}
