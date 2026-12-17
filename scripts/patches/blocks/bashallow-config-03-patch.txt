@@ -1,0 +1,4 @@
+    ("skills_allow", "AGENT_SKILLS_ALLOW"),
+    ("tools_allow", "AGENT_TOOLS_ALLOW"),
+    ("bash_allow", "BASH_COMMAND_ALLOW"),
+];

@@ -1,0 +1,1 @@
+{"id": "AI-7", "description": "agent_identity.rs：新增 bash_allow 三态/逗号测试", "file": "runtime/crates/host/src/agent_identity.rs", "anchor_file": "blocks/ai7-test-anchor.txt", "patch_file": "blocks/ai7-test-patch.txt", "applied_marker": "bash_allow的空集与未配置严格区分且名字不得含逗号"}

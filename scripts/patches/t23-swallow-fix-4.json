@@ -1,0 +1,1 @@
+{"id": "T23-row-tag", "order": 4, "description": "S1: 待发队列行内标注「⏳ 等会话空闲」/「⚠ 未送达」，让未送达状态持续可见", "file": "runtime/crates/host/web-dist/vendor/q-session.js", "anchor_file": "blocks/t23-row-anchor.txt", "patch_file": "blocks/t23-row-patch.txt", "applied_marker": "⚠ 未送达"}

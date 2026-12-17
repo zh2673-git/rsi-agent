@@ -1,0 +1,1 @@
+{"id": "BA-FN-02", "description": "bash.py：新增 _guard_command_allow（三态前缀白名单 + 拼接拒绝）", "file": "runtime/plugins/tools/tools/bash.py", "anchor_file": "blocks/bashallow-02-fn-anchor.txt", "patch_file": "blocks/bashallow-02-fn-patch.txt", "applied_marker": "def _guard_command_allow(command: str) -> None:"}

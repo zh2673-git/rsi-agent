@@ -1,0 +1,1 @@
+{"id": "CF-2", "description": "config.rs：数组型 agent 键注释补 bash_allow", "file": "runtime/crates/host/src/config.rs", "anchor_file": "blocks/bashallow-config-02-anchor.txt", "patch_file": "blocks/bashallow-config-02-patch.txt", "applied_marker": "`bash_allow`。"}

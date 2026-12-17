@@ -1,0 +1,6 @@
+      if (outcome === "offline") {
+        item.offline = true;              // 行内标注，让用户看见「这条还在这儿」
+        renderQueue();
+        if (session === sid) setStatus("连接断开：" + (item.text.slice(0, 24)) + " 等 " + s.queue.length + " 条仍留在待发队列");
+        break;
+      }

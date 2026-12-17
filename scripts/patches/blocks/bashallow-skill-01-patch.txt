@@ -1,0 +1,11 @@
+    pub(super) fn self_extension_section(skills_root: &str, full: bool) -> Option<String> {
+        Self::self_extension_section_inner(skills_root, full, crate::tools_allow_snapshot())
+    }
+
+    /// 同 [`Self::self_extension_section`]，但 `tools_allow` 由调用方传入，便于用例钉住
+    /// 「白名单里没有 write_file 时不得再教模型用 write_file」而不用改进程 env。
+    pub(super) fn self_extension_section_inner(
+        skills_root: &str,
+        full: bool,
+        tools_allow: Option<Vec<String>>,
+    ) -> Option<String> {

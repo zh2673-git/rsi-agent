@@ -1,0 +1,1 @@
+{"id": "CF-4", "description": "config.rs：passthrough 单测 keys 增 BASH_COMMAND_ALLOW", "file": "runtime/crates/host/src/config.rs", "anchor_file": "blocks/bashallow-config-04-anchor.txt", "patch_file": "blocks/bashallow-config-04-patch.txt", "applied_marker": "\"BASH_COMMAND_ALLOW\",\n            \"AGENT_ROLE\","}

@@ -1,0 +1,6 @@
+        let keys = [
+            "AGENT_SKILLS_ALLOW",
+            "AGENT_SKILLS_APPENDIX",
+            "AGENT_TOOLS_ALLOW",
+            "BASH_COMMAND_ALLOW",
+            "AGENT_ROLE",

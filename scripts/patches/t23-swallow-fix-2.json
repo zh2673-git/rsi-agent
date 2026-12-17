@@ -1,0 +1,1 @@
+{"id": "T23-watcher", "order": 2, "description": "S1: 新增 MAX_BUSY_RETRY 上限与闸释放 watcher（轮询 /api/chat/status 的 running，转 false 自动重发）", "file": "runtime/crates/host/web-dist/vendor/q-session.js", "anchor_file": "blocks/t23-watcher-anchor.txt", "patch_file": "blocks/t23-watcher-patch.txt", "applied_marker": "const MAX_BUSY_RETRY = 12;"}

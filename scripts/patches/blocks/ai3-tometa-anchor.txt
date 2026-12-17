@@ -1,0 +1,6 @@
+        for (k, v) in [("skills_allow", &self.skills_allow), ("tools_allow", &self.tools_allow)] {
+            if let Some(list) = v {
+                obj.insert(k.to_string(), json!(list));
+            }
+        }
+        Value::Object(obj)

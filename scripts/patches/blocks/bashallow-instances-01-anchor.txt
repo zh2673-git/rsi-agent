@@ -1,0 +1,4 @@
+            skills_allow: Some(vec!["deep-research".into()]),
+            tools_allow: Some(vec![]),
+        };
+        let back = AgentProfile::from_meta(Some(&p.to_meta())).unwrap();

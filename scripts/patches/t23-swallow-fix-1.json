@@ -1,0 +1,1 @@
+{"id": "T23-k409-final", "order": 1, "description": "S1: K409 重试窗口耗尽时不再返回普通 error（会被 drain 出队吞掉），改返回可恢复的 busy 结局并保留可见状态提示", "file": "runtime/crates/host/web-dist/vendor/q-session.js", "anchor_file": "blocks/t23-k409-final-anchor.txt", "patch_file": "blocks/t23-k409-final-patch.txt", "applied_marker": "return \"busy\";"}

@@ -1,0 +1,5 @@
+        let keys = [
+            "AGENT_SKILLS_ALLOW",
+            "AGENT_SKILLS_APPENDIX",
+            "AGENT_TOOLS_ALLOW",
+            "AGENT_ROLE",

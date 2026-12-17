@@ -1,0 +1,1 @@
+        assert_eq!(get("AGENT_TOOLS_ALLOW").as_deref(), Some("-"), "空集必须落哨兵");

@@ -1,0 +1,7 @@
+        match saved {
+            Some(v) => std::env::set_var("WORKSPACE_ROOT", v),
+            None => std::env::remove_var("WORKSPACE_ROOT"),
+        }
+    }
+
+    /// B2 触发词判定：明确要求造技能才注入长教程，普通请求不触发。

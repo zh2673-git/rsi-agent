@@ -1,0 +1,5 @@
+            skills_allow: Some(vec!["deep-research".into()]),
+            tools_allow: Some(vec![]),
+            bash_allow: Some(vec!["python scripts/board.py".into()]),
+        };
+        let back = AgentProfile::from_meta(Some(&p.to_meta())).unwrap();

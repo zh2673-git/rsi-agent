@@ -1,0 +1,6 @@
+      if (v && v.error && v.error.code === "K409" && attempt < 23) {
+        await new Promise((done) => setTimeout(done, 250));
+        continue;
+      }
+      if (session === sid) setStatus(v.ok ? "" : "失败: " + (v.error?.message ?? r.status));
+      return v.ok ? "ok" : "error";

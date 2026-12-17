@@ -1,0 +1,1 @@
+{"id": "AI-2", "description": "agent_identity.rs：from_meta 解析 bash_allow", "file": "runtime/crates/host/src/agent_identity.rs", "anchor_file": "blocks/ai2-frommeta-anchor.txt", "patch_file": "blocks/ai2-frommeta-patch.txt", "applied_marker": "bash_allow: list_field(\"bash_allow\")?,"}

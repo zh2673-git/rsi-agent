@@ -1,0 +1,1 @@
+{"id": "IN-3", "description": "instances.rs：spawn env 断言补 BASH_COMMAND_ALLOW 哨兵", "file": "runtime/crates/host/src/instances.rs", "anchor_file": "blocks/bashallow-instances-03-anchor.txt", "patch_file": "blocks/bashallow-instances-03-patch.txt", "applied_marker": "get(\"BASH_COMMAND_ALLOW\")"}

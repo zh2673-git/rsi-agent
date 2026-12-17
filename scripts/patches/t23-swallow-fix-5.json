@@ -1,0 +1,1 @@
+{"id": "T23-finally-keep", "order": 5, "description": "S1: drain 的 finally 不再无条件 setStatus(\"\") 擦掉未送达提示——队首 busy/undelivered/offline 时保留可见状态", "file": "runtime/crates/host/web-dist/vendor/q-session.js", "anchor_file": "blocks/t23-finally-anchor.txt", "patch_file": "blocks/t23-finally-patch.txt", "applied_marker": "const unresolved = s.queue[0]"}

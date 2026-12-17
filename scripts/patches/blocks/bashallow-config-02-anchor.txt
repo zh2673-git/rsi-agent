@@ -1,0 +1,1 @@
+/// agent 段的**数组型**键 → env（P1）：`skills_allow` / `tools_allow`。

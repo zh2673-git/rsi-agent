@@ -1,0 +1,1 @@
+{"id": "IN-2", "description": "instances.rs：spawn env 测试 struct 补 bash_allow", "file": "runtime/crates/host/src/instances.rs", "anchor_file": "blocks/bashallow-instances-02-anchor.txt", "patch_file": "blocks/bashallow-instances-02-patch.txt", "applied_marker": "bash_allow: Some(vec![])"}

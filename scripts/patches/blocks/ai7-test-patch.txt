@@ -1,0 +1,34 @@
+    #[test]
+    fn 名字含逗号必须报错而不是静默拆成两个() {
+        // 名字里有逗号，join 之后再 split 就是两个不存在的名字 → 白名单「生效了」却挡错东西。
+        assert!(profile(r#"{"tools_allow":["a,b"]}"#).is_err());
+        let p = AgentProfile { tools_allow: Some(vec!["a,b".into()]), ..Default::default() };
+        assert!(p.validate().is_err());
+    }
+
+    /// bash 命令白名单与 tools_allow 共用三态：未配置=不落 env，空集=哨兵 `-`，含逗号报错。
+    /// 范式照 `名字列表的空集与未配置严格区分`——空集是危险默认值，只能显式触发。
+    #[test]
+    fn bash_allow的空集与未配置严格区分且名字不得含逗号() {
+        // 未配置 → 不落 env（向后兼容，存量行为不变）
+        let p = profile(r#"{"role":"调度"}"#).unwrap();
+        assert!(p.to_env().iter().all(|(k, _)| k != "BASH_COMMAND_ALLOW"));
+        // 空数组 → 哨兵 `-`（禁止一切 bash）
+        let p = profile(r#"{"bash_allow":[]}"#).unwrap();
+        assert_eq!(p.bash_allow, Some(vec![]));
+        let env = p.to_env();
+        assert!(
+            env.contains(&("BASH_COMMAND_ALLOW".to_string(), "-".to_string())),
+            "空集必须落哨兵，不能落空串（空串=未配置）: {env:?}"
+        );
+        // 有值 → 逗号串，且 trim
+        let p = profile(r#"{"bash_allow":[" python scripts/board.py ","curl -s http://x"]}"#).unwrap();
+        assert_eq!(p.bash_allow, Some(vec!["python scripts/board.py".into(), "curl -s http://x".into()]));
+        assert!(p.to_env().contains(&("BASH_COMMAND_ALLOW".into(), "python scripts/board.py,curl -s http://x".into())));
+        // 含逗号的名字必须报错（join 后再 split 会拆成两条错误前缀，白名单静默失效）
+        assert!(profile(r#"{"bash_allow":["python x.py,y"]}"#).is_err());
+        let p = AgentProfile { bash_allow: Some(vec!["python x.py,y".into()]), ..Default::default() };
+        assert!(p.validate().is_err());
+        // 类型写错要点名报错
+        assert!(profile(r#"{"bash_allow":"python x.py"}"#).unwrap_err().contains("bash_allow"));
+    }

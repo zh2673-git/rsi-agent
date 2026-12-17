@@ -1,0 +1,1 @@
+{"id": "T23-drain-busy", "order": 3, "description": "S1: drain 遇 busy 结局不再 splice 出队——条目原地保留、标「等会话空闲」、挂 watcher，超上限降级为显式「未送达」", "file": "runtime/crates/host/web-dist/vendor/q-session.js", "anchor_file": "blocks/t23-drain-anchor.txt", "patch_file": "blocks/t23-drain-patch.txt", "applied_marker": "item.busyAttempts > MAX_BUSY_RETRY"}

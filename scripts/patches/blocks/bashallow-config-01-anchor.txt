@@ -1,0 +1,3 @@
+            "AGENT_SKILLS_ALLOW",
+            "AGENT_SKILLS_APPENDIX",
+            "AGENT_TOOLS_ALLOW",

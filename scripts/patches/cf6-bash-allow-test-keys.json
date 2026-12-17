@@ -1,0 +1,1 @@
+{"id": "CF-6", "description": "config.rs：passthrough 单测 keys 补 BASH_COMMAND_ALLOW（CF-4 被 CF-1 marker 误判，单独重做）", "file": "runtime/crates/host/src/config.rs", "anchor_file": "blocks/bashallow-config-06-anchor.txt", "patch_file": "blocks/bashallow-config-06-patch.txt", "applied_marker": "\"AGENT_TOOLS_ALLOW\",\n            \"BASH_COMMAND_ALLOW\",\n            \"AGENT_ROLE\","}

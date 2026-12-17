@@ -1,0 +1,3 @@
+    /// 工具白名单（`AGENT_TOOLS_ALLOW`）：同上语义。
+    pub tools_allow: Option<Vec<String>>,
+}

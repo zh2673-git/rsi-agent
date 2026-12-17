@@ -1,0 +1,1 @@
+{"id": "AI-0", "description": "agent_identity.rs：文档注释字段数 6→7", "file": "runtime/crates/host/src/agent_identity.rs", "anchor": "/// 六个字段全部 `Option`：`None` = 「没配这个键」= 行为与没有 `agent` 段时**逐项相同**。", "patch": "/// 七个字段全部 `Option`：`None` = 「没配这个键」= 行为与没有 `agent` 段时**逐项相同**。", "applied_marker": "/// 七个字段全部 `Option`"}

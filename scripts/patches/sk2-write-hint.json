@@ -1,0 +1,1 @@
+{"id": "SK-2", "description": "skills.rs：write_hint 按 tools_allow 条件注入", "file": "runtime/crates/agent-loop/src/skills.rs", "anchor_file": "blocks/bashallow-skill-02-anchor.txt", "patch_file": "blocks/bashallow-skill-02-patch.txt", "applied_marker": "let write_hint = match tools_allow"}

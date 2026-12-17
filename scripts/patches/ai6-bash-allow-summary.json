@@ -1,0 +1,1 @@
+{"id": "AI-6", "description": "agent_identity.rs：summary 增加 bash 段", "file": "runtime/crates/host/src/agent_identity.rs", "anchor_file": "blocks/ai6-summary-anchor.txt", "patch_file": "blocks/ai6-summary-patch.txt", "applied_marker": "tools={} bash={}"}

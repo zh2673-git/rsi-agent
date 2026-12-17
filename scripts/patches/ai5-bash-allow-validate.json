@@ -1,0 +1,1 @@
+{"id": "AI-5", "description": "agent_identity.rs：validate 校验 bash_allow 名字", "file": "runtime/crates/host/src/agent_identity.rs", "anchor_file": "blocks/ai5-validate-anchor.txt", "patch_file": "blocks/ai5-validate-patch.txt", "applied_marker": "(\"bash_allow\", &self.bash_allow)] {\n            if let Some(names) = list {"}

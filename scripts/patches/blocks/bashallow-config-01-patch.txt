@@ -1,0 +1,6 @@
+            "AGENT_SKILLS_ALLOW",
+            "AGENT_SKILLS_APPENDIX",
+            "AGENT_TOOLS_ALLOW",
+            // bash 命令级白名单（消费方是 tools 插件的 bash.py，经 env 传递）；
+            // 漏登记的症状同样是「配了 bash_allow 却没生效」，且无任何报错。
+            "BASH_COMMAND_ALLOW",

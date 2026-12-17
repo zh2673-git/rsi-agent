@@ -1,0 +1,28 @@
+// S1：K409 耗尽后的自动重发。会话闸是服务端进程内状态，前端无法直接读，
+// 只能轮询 /api/chat/status 的 running：转 false（闸释放）即重新 drain 未送达项。
+// 有上限（MAX_BUSY_RETRY），超限不再自动等，改由行内「未送达」标注 + 显式 ⏭ 重试兜底。
+const MAX_BUSY_RETRY = 12;
+let gateWatcher = null;
+function armGateWatcher(sid) {
+  if (gateWatcher) return;                       // 单 watcher，防多条 busy 各自轮询
+  const st = qState(sid);
+  const item = st.queue[0];
+  if (!item || !item.busy) return;
+  gateWatcher = setInterval(async () => {
+    const cur = qState(sid);
+    const head = cur.queue[0];
+    if (!head || !head.busy || cur.draining) { clearInterval(gateWatcher); gateWatcher = null; return; }
+    let running = true;
+    try {
+      const r = await fetch("/api/chat/status?session=" + encodeURIComponent(sid));
+      const v = await r.json();
+      running = !!(v && v.running);
+    } catch { return; }                           // 轮询失败不改状态，下个 tick 再来
+    if (running) return;                          // 闸仍被占用，继续等
+    clearInterval(gateWatcher); gateWatcher = null;
+    head.busy = false;
+    if (session === sid) setStatus("会话空闲，正在重发：" + head.text.slice(0, 24));
+    if (!cur.draining) drain(sid);
+  }, 1000);
+}
+async function drain(sid) {

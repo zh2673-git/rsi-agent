@@ -175,6 +175,9 @@ impl HostConfig {
             "AGENT_SKILLS_ALLOW",
             "AGENT_SKILLS_APPENDIX",
             "AGENT_TOOLS_ALLOW",
+            // bash 命令级白名单（消费方是 tools 插件的 bash.py，经 env 传递）；
+            // 漏登记的症状同样是「配了 bash_allow 却没生效」，且无任何报错。
+            "BASH_COMMAND_ALLOW",
             "AGENT_ROLE",
             "AGENT_SYSTEM_PROMPT_FILE",
             // embedding（B 通道）：技能脚本不经 agent loop，直接读 env 打 /embeddings。
@@ -389,7 +392,7 @@ pub const AGENT_ENV_MAP: &[(&str, &str)] = &[
     ("appendix", "AGENT_SKILLS_APPENDIX"),
 ];
 
-/// agent 段的**数组型**键 → env（P1）：`skills_allow` / `tools_allow`。
+/// agent 段的**数组型**键 → env（P1）：`skills_allow` / `tools_allow` / `bash_allow`。
 ///
 /// 为什么必须与 [`AGENT_ENV_MAP`] 分开：那张表是标量通道，兜底分支 `other.to_string()`
 /// 会把数组变成字面量文本 `["a","b"]`，消费方按逗号切出来是 `["a"` 与 `"b"]` 两个不存在
@@ -399,6 +402,7 @@ pub const AGENT_ENV_MAP: &[(&str, &str)] = &[
 pub const AGENT_LIST_ENV_MAP: &[(&str, &str)] = &[
     ("skills_allow", "AGENT_SKILLS_ALLOW"),
     ("tools_allow", "AGENT_TOOLS_ALLOW"),
+    ("bash_allow", "BASH_COMMAND_ALLOW"),
 ];
 
 /// 数组型 agent 键归一化为 env 值。
@@ -860,6 +864,7 @@ mod tests {
             "AGENT_SKILLS_ALLOW",
             "AGENT_SKILLS_APPENDIX",
             "AGENT_TOOLS_ALLOW",
+            "BASH_COMMAND_ALLOW",
             "AGENT_ROLE",
             "AGENT_SYSTEM_PROMPT_FILE",
         ];
@@ -882,5 +887,33 @@ mod tests {
                 None => std::env::remove_var(k),
             }
         }
+    }
+
+    /// agent.bash_allow 必须走数组型通道落成 BASH_COMMAND_ALLOW：漏这条映射的症状是
+    /// 「config.json 配了却没生效」，且没有任何报错（与 tools_allow 同款静默失效）。
+    #[test]
+    fn bash_allow_maps_to_env_with_sentinel() {
+        let _guard = crate::config::env_lock();
+        let tmp = std::env::temp_dir().join("ra-bash-allow-test.json");
+        let keys = ["BASH_COMMAND_ALLOW", "CONFIG_FILE"];
+        let saved: Vec<(String, Option<String>)> = keys.iter().map(|k| (k.to_string(), std::env::var(k).ok())).collect();
+        std::fs::write(&tmp, r#"{"agent":{"bash_allow":[" python scripts/board.py ","curl -s http://127.0.0.1:8710/api/instances"]}}"#).unwrap();
+        std::env::set_var("CONFIG_FILE", &tmp);
+        std::env::remove_var("BASH_COMMAND_ALLOW");
+        let _ = apply_config_file_to_env();
+        assert_eq!(
+            std::env::var("BASH_COMMAND_ALLOW").unwrap(),
+            "python scripts/board.py,curl -s http://127.0.0.1:8710/api/instances"
+        );
+        std::fs::write(&tmp, r#"{"agent":{"bash_allow":[]}}"#).unwrap();
+        let _ = apply_config_file_to_env();
+        assert_eq!(std::env::var("BASH_COMMAND_ALLOW").unwrap(), "-");
+        for (k, v) in saved {
+            match v {
+                Some(val) => std::env::set_var(k, val),
+                None => std::env::remove_var(k),
+            }
+        }
+        let _ = std::fs::remove_file(&tmp);
     }
 }

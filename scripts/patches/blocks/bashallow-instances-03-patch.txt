@@ -1,0 +1,2 @@
+        assert_eq!(get("AGENT_TOOLS_ALLOW").as_deref(), Some("-"), "空集必须落哨兵");
+        assert_eq!(get("BASH_COMMAND_ALLOW").as_deref(), Some("-"), "bash 空集同样落哨兵");

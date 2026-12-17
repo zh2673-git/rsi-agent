@@ -1,0 +1,2 @@
+        for (k, list) in [("skills_allow", &self.skills_allow), ("tools_allow", &self.tools_allow), ("bash_allow", &self.bash_allow)] {
+            if let Some(names) = list {

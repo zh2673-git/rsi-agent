@@ -1,0 +1,3 @@
+    ("skills_allow", "AGENT_SKILLS_ALLOW"),
+    ("tools_allow", "AGENT_TOOLS_ALLOW"),
+];

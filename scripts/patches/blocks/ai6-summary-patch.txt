@@ -1,0 +1,11 @@
+            "role={} model={} persona={} skills={} tools={} bash={}",
+            self.role.as_deref().unwrap_or("-"),
+            self.model.as_deref().unwrap_or("-"),
+            self.system_prompt_file
+                .as_ref()
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|| "-".into()),
+            names(&self.skills_allow),
+            names(&self.tools_allow),
+            names(&self.bash_allow),
+        )

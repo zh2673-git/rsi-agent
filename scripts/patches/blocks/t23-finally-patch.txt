@@ -1,0 +1,6 @@
+    s.draining = false; s.running = false; s.abort = null;
+    saveQueue(sid);                      // Q7：出 drain 落盘，待发项跨刷新存活
+    // S1：busy/undelivered/offline 时队首仍卡着未送达项——绝不在这里把上面的显式提示擦成空，
+    // 那正是用户感知「被吞」的直接来源。只有队列里确实没有未送达项时才清空状态。
+    const unresolved = s.queue[0] && (s.queue[0].busy || s.queue[0].undelivered || s.queue[0].offline);
+    if (session === sid) { syncRunUI(); if (!unresolved) setStatus(""); input.focus(); }

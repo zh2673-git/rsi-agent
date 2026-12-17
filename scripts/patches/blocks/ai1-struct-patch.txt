@@ -1,0 +1,6 @@
+    /// 工具白名单（`AGENT_TOOLS_ALLOW`）：同上语义。
+    pub tools_allow: Option<Vec<String>>,
+    /// bash 命令级白名单（`BASH_COMMAND_ALLOW`）：`Some(vec![])` = 禁止一切 bash；
+    /// `None` = 不限制（向后兼容，存量实例行为不变）。语义与 `tools_allow` 完全一致。
+    pub bash_allow: Option<Vec<String>>,
+}

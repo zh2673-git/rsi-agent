@@ -24,7 +24,7 @@ pub const EMPTY_SENTINEL: &str = "-";
 
 /// 一个专业 agent 的人格与能力收窄视图（`instance.json` 的 `agent` 段）。
 ///
-/// 六个字段全部 `Option`：`None` = 「没配这个键」= 行为与没有 `agent` 段时**逐项相同**。
+/// 七个字段全部 `Option`：`None` = 「没配这个键」= 行为与没有 `agent` 段时**逐项相同**。
 /// 这是 P1 的兼容底线——存量实例的 `instance.json` 里没有 `agent` 段，读出来必须得到
 /// 全 `None`，spawn 出来的子进程 env 与改造前完全一致。
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -41,6 +41,9 @@ pub struct AgentProfile {
     pub skills_allow: Option<Vec<String>>,
     /// 工具白名单（`AGENT_TOOLS_ALLOW`）：同上语义。
     pub tools_allow: Option<Vec<String>>,
+    /// bash 命令级白名单（`BASH_COMMAND_ALLOW`）：`Some(vec![])` = 禁止一切 bash；
+    /// `None` = 不限制（向后兼容，存量实例行为不变）。语义与 `tools_allow` 完全一致。
+    pub bash_allow: Option<Vec<String>>,
 }
 
 impl AgentProfile {
@@ -106,6 +109,7 @@ impl AgentProfile {
             appendix: str_field("appendix")?,
             skills_allow: list_field("skills_allow")?,
             tools_allow: list_field("tools_allow")?,
+            bash_allow: list_field("bash_allow")?,
         };
         profile.validate()?;
         Ok(profile)
@@ -125,7 +129,7 @@ impl AgentProfile {
         if let Some(p) = &self.system_prompt_file {
             obj.insert("system_prompt_file".into(), json!(p.to_string_lossy()));
         }
-        for (k, v) in [("skills_allow", &self.skills_allow), ("tools_allow", &self.tools_allow)] {
+        for (k, v) in [("skills_allow", &self.skills_allow), ("tools_allow", &self.tools_allow), ("bash_allow", &self.bash_allow)] {
             if let Some(list) = v {
                 obj.insert(k.to_string(), json!(list));
             }
@@ -158,7 +162,7 @@ impl AgentProfile {
         if let Some(v) = &self.appendix {
             out.push(("AGENT_SKILLS_APPENDIX".into(), v.clone()));
         }
-        for (env, list) in [("AGENT_SKILLS_ALLOW", &self.skills_allow), ("AGENT_TOOLS_ALLOW", &self.tools_allow)] {
+        for (env, list) in [("AGENT_SKILLS_ALLOW", &self.skills_allow), ("AGENT_TOOLS_ALLOW", &self.tools_allow), ("BASH_COMMAND_ALLOW", &self.bash_allow)] {
             if let Some(names) = list {
                 let v = if names.is_empty() {
                     EMPTY_SENTINEL.to_string()
@@ -204,7 +208,7 @@ impl AgentProfile {
                 return Err(format!("agent.appendix 只接受 off/on（收到 {a}）"));
             }
         }
-        for (k, list) in [("skills_allow", &self.skills_allow), ("tools_allow", &self.tools_allow)] {
+        for (k, list) in [("skills_allow", &self.skills_allow), ("tools_allow", &self.tools_allow), ("bash_allow", &self.bash_allow)] {
             if let Some(names) = list {
                 for n in names {
                     if n.trim().is_empty() {
@@ -235,7 +239,7 @@ impl AgentProfile {
             Some(v) => format!("{} 个", v.len()),
         };
         format!(
-            "role={} model={} persona={} skills={} tools={}",
+            "role={} model={} persona={} skills={} tools={} bash={}",
             self.role.as_deref().unwrap_or("-"),
             self.model.as_deref().unwrap_or("-"),
             self.system_prompt_file
@@ -244,6 +248,7 @@ impl AgentProfile {
                 .unwrap_or_else(|| "-".into()),
             names(&self.skills_allow),
             names(&self.tools_allow),
+            names(&self.bash_allow),
         )
     }
 }
@@ -319,6 +324,33 @@ mod tests {
         assert!(p.validate().is_err());
     }
 
+    /// bash 命令白名单与 tools_allow 共用三态：未配置=不落 env，空集=哨兵 `-`，含逗号报错。
+    /// 范式照 `名字列表的空集与未配置严格区分`——空集是危险默认值，只能显式触发。
+    #[test]
+    fn bash_allow的空集与未配置严格区分且名字不得含逗号() {
+        // 未配置 → 不落 env（向后兼容，存量行为不变）
+        let p = profile(r#"{"role":"调度"}"#).unwrap();
+        assert!(p.to_env().iter().all(|(k, _)| k != "BASH_COMMAND_ALLOW"));
+        // 空数组 → 哨兵 `-`（禁止一切 bash）
+        let p = profile(r#"{"bash_allow":[]}"#).unwrap();
+        assert_eq!(p.bash_allow, Some(vec![]));
+        let env = p.to_env();
+        assert!(
+            env.contains(&("BASH_COMMAND_ALLOW".to_string(), "-".to_string())),
+            "空集必须落哨兵，不能落空串（空串=未配置）: {env:?}"
+        );
+        // 有值 → 逗号串，且 trim
+        let p = profile(r#"{"bash_allow":[" python scripts/board.py ","curl -s http://x"]}"#).unwrap();
+        assert_eq!(p.bash_allow, Some(vec!["python scripts/board.py".into(), "curl -s http://x".into()]));
+        assert!(p.to_env().contains(&("BASH_COMMAND_ALLOW".into(), "python scripts/board.py,curl -s http://x".into())));
+        // 含逗号的名字必须报错（join 后再 split 会拆成两条错误前缀，白名单静默失效）
+        assert!(profile(r#"{"bash_allow":["python x.py,y"]}"#).is_err());
+        let p = AgentProfile { bash_allow: Some(vec!["python x.py,y".into()]), ..Default::default() };
+        assert!(p.validate().is_err());
+        // 类型写错要点名报错
+        assert!(profile(r#"{"bash_allow":"python x.py"}"#).unwrap_err().contains("bash_allow"));
+    }
+
     #[test]
     fn 类型写错要点名报错() {
         assert!(profile(r#"{"skills_allow":"a,b"}"#).unwrap_err().contains("skills_allow"));
@@ -375,6 +407,7 @@ mod tests {
             appendix: Some("off".into()),
             skills_allow: Some(vec!["a".into()]),
             tools_allow: Some(vec!["b".into()]),
+            bash_allow: Some(vec!["python scripts/board.py".into()]),
         };
         let env = p.to_env();
         assert!(
@@ -385,7 +418,7 @@ mod tests {
         assert!(!env.iter().any(|(k, _)| k == "LLM_MODEL"), "{env:?}");
         // 该有的都在
         let keys: Vec<&str> = env.iter().map(|(k, _)| k.as_str()).collect();
-        for k in ["AGENT_ROLE", "AGENT_SKILLS_APPENDIX", "AGENT_SKILLS_ALLOW", "AGENT_TOOLS_ALLOW"] {
+        for k in ["AGENT_ROLE", "AGENT_SKILLS_APPENDIX", "AGENT_SKILLS_ALLOW", "AGENT_TOOLS_ALLOW", "BASH_COMMAND_ALLOW"] {
             assert!(keys.contains(&k), "缺 {k}: {env:?}");
         }
     }

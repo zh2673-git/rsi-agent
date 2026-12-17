@@ -1,0 +1,1 @@
+        for (env, list) in [("AGENT_SKILLS_ALLOW", &self.skills_allow), ("AGENT_TOOLS_ALLOW", &self.tools_allow), ("BASH_COMMAND_ALLOW", &self.bash_allow)] {

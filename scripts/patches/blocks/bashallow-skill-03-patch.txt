@@ -1,0 +1,31 @@
+        match saved {
+            Some(v) => std::env::set_var("WORKSPACE_ROOT", v),
+            None => std::env::remove_var("WORKSPACE_ROOT"),
+        }
+    }
+
+    /// 自扩展段必须按本会话可用工具注入：白名单明确给出且不含 write_file 时不得再教模型
+    /// 调用它；白名单未配置（None）保持向后兼容原文。
+    #[test]
+    fn self_extension_section_write_hint_follows_tools_allow() {
+        let saved = std::env::var("WORKSPACE_ROOT").ok();
+        std::env::set_var("WORKSPACE_ROOT", r"C:\ws");
+        let root = r"C:\ws\skills";
+
+        let none = AgentLoopPlugin::self_extension_section_inner(root, false, None)
+            .expect("none tools_allow");
+        assert!(none.contains("write_file"), "None 保持原文");
+
+        let limited = AgentLoopPlugin::self_extension_section_inner(
+            root, false, Some(vec!["bash".to_string()])).expect("limited tools_allow");
+        assert!(!limited.contains("write_file"), "无写文件工具时不得再提 write_file");
+        assert!(limited.contains("not available in this session"));
+        assert!(limited.contains(root));
+
+        match saved {
+            Some(v) => std::env::set_var("WORKSPACE_ROOT", v),
+            None => std::env::remove_var("WORKSPACE_ROOT"),
+        }
+    }
+
+    /// B2 触发词判定：明确要求造技能才注入长教程，普通请求不触发。

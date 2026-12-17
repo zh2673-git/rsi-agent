@@ -853,6 +853,7 @@ mod tests {
             appendix: Some("off".into()),
             skills_allow: Some(vec!["deep-research".into()]),
             tools_allow: Some(vec![]),
+            bash_allow: Some(vec!["python scripts/board.py".into()]),
         };
         let back = AgentProfile::from_meta(Some(&p.to_meta())).unwrap();
         assert_eq!(p, back);
@@ -880,6 +881,7 @@ mod tests {
             appendix: Some("off".into()),
             skills_allow: Some(vec!["a".into(), "b".into()]),
             tools_allow: Some(vec![]),
+            bash_allow: Some(vec![]),
         };
         let cmd = self_command(&dir, "ws-a", &ws, 8799, Some(&p)).unwrap();
         let env: Vec<(String, String)> = cmd
@@ -893,6 +895,7 @@ mod tests {
         assert_eq!(get("AGENT_SKILLS_APPENDIX").as_deref(), Some("off"));
         assert_eq!(get("AGENT_SKILLS_ALLOW").as_deref(), Some("a,b"));
         assert_eq!(get("AGENT_TOOLS_ALLOW").as_deref(), Some("-"), "空集必须落哨兵");
+        assert_eq!(get("BASH_COMMAND_ALLOW").as_deref(), Some("-"), "bash 空集同样落哨兵");
         assert_eq!(get("REACT_INSTANCE_NAME").as_deref(), Some("ws-a"));
         // 硬约束：这两项不出现
         assert!(get("SKILLS_DIR").is_none(), "技能池必须共享一份: {env:?}");

@@ -1,0 +1,14 @@
+      if (v && v.error && v.error.code === "K409") {
+        // S1：末次 K409 仍是「会话闸被别的 turn 占着」，不是这条执行失败。
+        // 绝不能落回下面的 error 结局——drain 会据此 splice 出队，用户消息凭空消失。
+        // 返回 busy：条目原地留在队首（文本/附件都在），由 drain 标「等会话空闲」并
+        // 挂 watcher 等闸释放后自动重发；超过上限才降级为显式「未送达」。
+        if (attempt < 23) {
+          await new Promise((done) => setTimeout(done, 250));
+          continue;
+        }
+        if (session === sid) setStatus("对方仍在执行，你的消息已保留，等它结束会自动送达：" + item.text.slice(0, 24));
+        return "busy";
+      }
+      if (session === sid) setStatus(v.ok ? "" : "失败: " + (v.error?.message ?? r.status));
+      return v.ok ? "ok" : "error";

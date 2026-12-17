@@ -1,0 +1,7 @@
+    #[test]
+    fn 名字含逗号必须报错而不是静默拆成两个() {
+        // 名字里有逗号，join 之后再 split 就是两个不存在的名字 → 白名单「生效了」却挡错东西。
+        assert!(profile(r#"{"tools_allow":["a,b"]}"#).is_err());
+        let p = AgentProfile { tools_allow: Some(vec!["a,b".into()]), ..Default::default() };
+        assert!(p.validate().is_err());
+    }

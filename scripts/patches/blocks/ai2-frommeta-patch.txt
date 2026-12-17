@@ -1,0 +1,4 @@
+            skills_allow: list_field("skills_allow")?,
+            tools_allow: list_field("tools_allow")?,
+            bash_allow: list_field("bash_allow")?,
+        };

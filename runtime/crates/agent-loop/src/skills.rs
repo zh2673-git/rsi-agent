@@ -493,6 +493,16 @@ impl AgentLoopPlugin {
     /// 绝大多数轮次是纯 token 开销，且会抬高模型的工具调用倾向（效率放大器 E2）。
     /// `full=true` 由调用方在「用户本轮明确要求造技能/打包工具」时决定。
     pub(super) fn self_extension_section(skills_root: &str, full: bool) -> Option<String> {
+        Self::self_extension_section_inner(skills_root, full, crate::tools_allow_snapshot())
+    }
+
+    /// 同 [`Self::self_extension_section`]，但 `tools_allow` 由调用方传入，便于用例钉住
+    /// 「白名单里没有 write_file 时不得再教模型用 write_file」而不用改进程 env。
+    pub(super) fn self_extension_section_inner(
+        skills_root: &str,
+        full: bool,
+        tools_allow: Option<Vec<String>>,
+    ) -> Option<String> {
         if skills_root.is_empty() {
             return None;
         }
@@ -500,10 +510,17 @@ impl AgentLoopPlugin {
         if !path_within(skills_root, &ws) {
             return None;
         }
-        // 常驻段：只讲「你有这个权力」和最小落点，不讲打包协议
+        // 常驻段：只讲「你有这个权力」和最小落点，不讲打包协议。
+        // 授权段必须与本会话实际可用的工具一致：白名单明确存在且不含 write_file 时，
+        // 不再教模型调用不存在的工具；None = 未配置白名单 = 向后兼容，保持原文。
+        let write_hint = match tools_allow {
+            Some(ref list) if !list.iter().any(|t| t == "write_file") =>
+                "creating `<root>/<name>/SKILL.md` is not available in this session (file-writing tools are not enabled)",
+            _ => "use write_file to create `<root>/<name>/SKILL.md`",
+        };
         let brief = format!(
             "\n## Skill self-extension\n\
-             You can extend your own skills: use write_file to create `<root>/<name>/SKILL.md` \
+             You can extend your own skills: {write_hint} \
              (directory name must equal the frontmatter `name`; frontmatter requires `name`, \
              `description` and `origin: user` — without the origin tag the skill is treated as \
              factory-built and cannot be deleted later). New/changed skills become visible in this \

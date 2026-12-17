@@ -1,0 +1,11 @@
+        // 常驻段：只讲「你有这个权力」和最小落点，不讲打包协议。
+        // 授权段必须与本会话实际可用的工具一致：白名单明确存在且不含 write_file 时，
+        // 不再教模型调用不存在的工具；None = 未配置白名单 = 向后兼容，保持原文。
+        let write_hint = match tools_allow {
+            Some(ref list) if !list.iter().any(|t| t == "write_file") =>
+                "creating `<root>/<name>/SKILL.md` is not available in this session (file-writing tools are not enabled)",
+            _ => "use write_file to create `<root>/<name>/SKILL.md`",
+        };
+        let brief = format!(
+            "\n## Skill self-extension\n\
+             You can extend your own skills: {write_hint} \

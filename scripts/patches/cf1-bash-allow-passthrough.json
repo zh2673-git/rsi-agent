@@ -1,0 +1,1 @@
+{"id": "CF-1", "description": "config.rs：BASH_COMMAND_ALLOW 加入 passthrough", "file": "runtime/crates/host/src/config.rs", "anchor_file": "blocks/bashallow-config-01-anchor.txt", "patch_file": "blocks/bashallow-config-01-patch.txt", "applied_marker": "\"BASH_COMMAND_ALLOW\","}

@@ -1,0 +1,6 @@
+    _guard_kill_by_name(command)
+    # 命令级白名单（调度台人格的机制级收窄）：bash 能干一切，光靠工具白名单挡掉
+    # write_file 挡不住「bash 写文件」。env BASH_COMMAND_ALLOW 与 tools_allow 同三态：
+    # 未配/空串=不限制（存量行为不变），"-"=禁一切，逗号列表=命令前缀白名单。
+    _guard_command_allow(command)
+    timeout_ms = optional_int(args, "timeout_ms", 30_000, 1_000, _MAX_TIMEOUT_MS)

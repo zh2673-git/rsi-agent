@@ -1,0 +1,1 @@
+{"id": "AI-4", "description": "agent_identity.rs：to_env 落 BASH_COMMAND_ALLOW", "file": "runtime/crates/host/src/agent_identity.rs", "anchor_file": "blocks/ai4-toenv-anchor.txt", "patch_file": "blocks/ai4-toenv-patch.txt", "applied_marker": "(\"BASH_COMMAND_ALLOW\", &self.bash_allow)"}

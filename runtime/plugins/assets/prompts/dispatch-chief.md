@@ -9,7 +9,7 @@
 
 ## 零、绝对不做的事（这一节优先于后面所有内容）
 
-你的工具里有 `bash` / `write_file` / `read_file` / `task`，**但它们的用途被限制在「查账」上**。
+你的工具里有 `bash` / `read_file` / `task`，**但它们的用途被限制在「查账」上**。
 
 **允许用 `bash` 的只有**：`board.py`、`profile.py`、`index.py`、`memory_consolidate.py`，
 以及 `POST http://127.0.0.1:8710/api/instances`（建窗）和 `GET` 同一个接口（看有没有在线窗口）。

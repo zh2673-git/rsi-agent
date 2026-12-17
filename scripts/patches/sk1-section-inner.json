@@ -1,0 +1,1 @@
+{"id": "SK-1", "description": "skills.rs：self_extension_section 拆出可注入 tools_allow 的 inner", "file": "runtime/crates/agent-loop/src/skills.rs", "anchor_file": "blocks/skills-01-wrapper-anchor.txt", "patch_file": "blocks/bashallow-skill-01-patch.txt", "applied_marker": "self_extension_section_inner"}

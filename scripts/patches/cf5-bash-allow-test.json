@@ -1,0 +1,1 @@
+{"id": "CF-5", "description": "config.rs：新增 bash_allow 映射与哨兵单测", "file": "runtime/crates/host/src/config.rs", "anchor_file": "blocks/bashallow-config-05-anchor.txt", "patch_file": "blocks/bashallow-config-05-patch.txt", "applied_marker": "fn bash_allow_maps_to_env_with_sentinel"}

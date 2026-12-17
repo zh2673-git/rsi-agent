@@ -1,0 +1,4 @@
+        // 常驻段：只讲「你有这个权力」和最小落点，不讲打包协议
+        let brief = format!(
+            "\n## Skill self-extension\n\
+             You can extend your own skills: use write_file to create `<root>/<name>/SKILL.md` \

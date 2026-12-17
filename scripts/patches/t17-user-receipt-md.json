@@ -1,0 +1,1 @@
+{"id": "T17-user-receipt-md", "description": "派活回执 user 气泡：元信息行与答复摘要引导词保持纯文本，答复正文改走 md() 渲染粗体/列表/行内代码", "file": "runtime/crates/host/web-dist/vendor/app-events.js", "anchor_file": "blocks/t17-user-receipt-md-anchor.txt", "patch_file": "blocks/t17-user-receipt-md-patch.txt", "applied_marker": "const receiptHead = raw.match(/^(\\[派活回执\\])"}

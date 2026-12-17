@@ -1,0 +1,67 @@
+        code="KILL_BY_NAME_BLOCKED",
+        field="command",
+    )
+
+
+def _guard_command_allow(command: str) -> None:
+    """命令级前缀白名单（env ``BASH_COMMAND_ALLOW``）——给「只派活不自己干」的人格补上机制闸。
+
+    为什么必须有这一层：调度台人格的 ``write_file``/``edit_file`` 已被工具白名单挡掉，
+    但 ``bash`` 仍在白名单里，而 bash 能写文件、能跑构建、能杀进程——工具白名单挡住的是
+    「工具名」，挡不住「bash 一句话干同一件事」。故在**执行层**按命令串收窄，与
+    ``parse_name_list``/``tools_allow`` 共用同一套三态语义：
+
+      * env 未设置 / 空串 / 只含逗号 → 不限制（存量实例行为逐字不变）；
+      * env == ``"-"`` → 禁止一切 bash（空集哨兵，危险默认值只能显式触发）；
+      * 其余按 ``,`` 切成前缀列表，命令 strip 后必须命中某一前缀才放行。
+
+    命中规则三层（按序）：① 先禁 shell 拼接/重定向/替换——前缀白名单挡不住
+    ``cmd1 && cmd2`` 或 ``python x.py > file`` 这种「前缀合法、尾巴越界」的绕过；
+    ② 命令 strip 后 startswith 某一前缀（两边 strip + Windows 下大小写不敏感，与
+    ``files.py`` 的 normcase 思路一致）；③ 都不中则 fail-loud，消息里列出被拒命令
+    前 200 字符和当前允许的前缀清单——模型只有看得见「允许什么」才改得对。
+    """
+    raw = os.environ.get("BASH_COMMAND_ALLOW", "").strip()
+    if not raw:  # 未配置 / 空串 → 向后兼容，不限制
+        return
+    if raw != "-":
+        prefixes = [p.strip() for p in raw.split(",") if p.strip()]
+        if not prefixes:  # `" , ,"` 只含分隔符 → 与 parse_name_list 一致按未配置处理
+            return
+    else:
+        prefixes = []
+
+    # ① 先禁拼接/重定向/替换：否则 `python scripts/board.py && rm -rf x` 这种
+    # 「前缀合法、后半句越界」的话术能把前缀白名单变成摆设。
+    if any(tok in command for tok in (";", "&&", "||", "|", ">", "<", "`", "$(")):
+        raise ToolError(
+            "bash 命令被拒绝：本会话启用了命令级白名单，而该命令含有 shell 拼接/重定向/替换"
+            "（`;`、`&&`、`||`、`|`、`>`、`<`、反引号、`$(`）。前缀白名单只能约束整条命令，"
+            "一句话里串第二条命令就能绕过——请拆成多次调用，每次只跑一条白名单前缀内的命令。",
+            code="BASH_CHAIN_BLOCKED",
+            field="command",
+        )
+
+    # ② 前缀命中（两边 strip + 大小写不敏感）
+    low = command.strip().lower()
+    if any(low.startswith(p.lower()) for p in prefixes):
+        return
+
+    # ③ 都没中 → 列出「被拒命令 + 允许清单」，让模型能自我修正
+    shown = command.strip()[:200]
+    if raw == "-":
+        hint = "本会话禁止一切 bash"
+    else:
+        allow_list = "、".join(f"`{p}`" for p in prefixes)
+        hint = f"本会话仅允许这些前缀：{allow_list}"
+    raise ToolError(
+        f"bash 命令被命令级白名单拒绝: `{shown}`——{hint}。"
+        "本会话的 bash 只用于「查账」（看板/画像/索引/记忆摘要 + 实例接口），"
+        "不要试图用 bash 读写文件、跑构建、装软件或排查技术卡点；"
+        "需要动手的活请按任务派给有相应工具的会话。",
+        code="BASH_COMMAND_DENIED",
+        field="command",
+    )
+
+
+def _strip_leading_cd(command: str) -> str:

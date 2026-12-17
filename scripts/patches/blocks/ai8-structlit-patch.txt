@@ -1,0 +1,5 @@
+            skills_allow: Some(vec!["a".into()]),
+            tools_allow: Some(vec!["b".into()]),
+            bash_allow: Some(vec!["python scripts/board.py".into()]),
+        };
+        let env = p.to_env();

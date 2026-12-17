@@ -1,0 +1,1 @@
+{"id": "AI-1", "description": "agent_identity.rs：AgentProfile 新增 bash_allow 字段", "file": "runtime/crates/host/src/agent_identity.rs", "anchor_file": "blocks/ai1-struct-anchor.txt", "patch_file": "blocks/ai1-struct-patch.txt", "applied_marker": "pub bash_allow: Option<Vec<String>>,"}

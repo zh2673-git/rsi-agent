@@ -1,0 +1,1 @@
+{"id": "DC-1", "description": "dispatch-chief.md：工具清单去掉 write_file", "file": "runtime/plugins/assets/prompts/dispatch-chief.md", "anchor_file": "blocks/bashallow-dc-anchor.txt", "patch_file": "blocks/bashallow-dc-patch.txt", "applied_marker": "`bash` / `read_file` / `task`"}

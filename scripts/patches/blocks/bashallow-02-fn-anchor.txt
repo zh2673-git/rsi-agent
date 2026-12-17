@@ -1,0 +1,6 @@
+        code="KILL_BY_NAME_BLOCKED",
+        field="command",
+    )
+
+
+def _strip_leading_cd(command: str) -> str:

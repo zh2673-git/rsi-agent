@@ -1,0 +1,1 @@
+{"id": "CF-3", "description": "config.rs：AGENT_LIST_ENV_MAP 增 bash_allow→BASH_COMMAND_ALLOW", "file": "runtime/crates/host/src/config.rs", "anchor_file": "blocks/bashallow-config-03-anchor.txt", "patch_file": "blocks/bashallow-config-03-patch.txt", "applied_marker": "(\"bash_allow\", \"BASH_COMMAND_ALLOW\")"}

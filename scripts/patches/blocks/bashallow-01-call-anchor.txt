@@ -1,0 +1,2 @@
+    _guard_kill_by_name(command)
+    timeout_ms = optional_int(args, "timeout_ms", 30_000, 1_000, _MAX_TIMEOUT_MS)

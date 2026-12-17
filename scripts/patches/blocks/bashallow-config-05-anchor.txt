@@ -1,0 +1,11 @@
+            assert_eq!(got, Some(format!("v-{k}").as_str()), "{k} 未在 passthrough_env 中透传");
+        }
+
+        for (k, v) in saved {
+            match v {
+                Some(val) => std::env::set_var(k, val),
+                None => std::env::remove_var(k),
+            }
+        }
+    }
+}

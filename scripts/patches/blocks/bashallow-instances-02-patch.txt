@@ -1,0 +1,5 @@
+            skills_allow: Some(vec!["a".into(), "b".into()]),
+            tools_allow: Some(vec![]),
+            bash_allow: Some(vec![]),
+        };
+        let cmd = self_command(&dir, "ws-a", &ws, 8799, Some(&p)).unwrap();

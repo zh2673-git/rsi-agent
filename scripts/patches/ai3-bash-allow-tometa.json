@@ -1,0 +1,1 @@
+{"id": "AI-3", "description": "agent_identity.rs：to_meta 写回 bash_allow", "file": "runtime/crates/host/src/agent_identity.rs", "anchor_file": "blocks/ai3-tometa-anchor.txt", "patch_file": "blocks/ai3-tometa-patch.txt", "applied_marker": "(\"bash_allow\", &self.bash_allow)] {\n            if let Some(list) = v {"}

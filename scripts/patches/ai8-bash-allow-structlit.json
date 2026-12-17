@@ -1,0 +1,1 @@
+{"id": "AI-8", "description": "agent_identity.rs：结构体字面量测试补 bash_allow 字段", "file": "runtime/crates/host/src/agent_identity.rs", "anchor_file": "blocks/ai8-structlit-anchor.txt", "patch_file": "blocks/ai8-structlit-patch.txt", "applied_marker": "bash_allow: Some(vec![\"python scripts/board.py\".into()]),"}

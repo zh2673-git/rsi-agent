@@ -1,0 +1,39 @@
+            assert_eq!(got, Some(format!("v-{k}").as_str()), "{k} 未在 passthrough_env 中透传");
+        }
+
+        for (k, v) in saved {
+            match v {
+                Some(val) => std::env::set_var(k, val),
+                None => std::env::remove_var(k),
+            }
+        }
+    }
+
+    /// agent.bash_allow 必须走数组型通道落成 BASH_COMMAND_ALLOW：漏这条映射的症状是
+    /// 「config.json 配了却没生效」，且没有任何报错（与 tools_allow 同款静默失效）。
+    #[test]
+    fn bash_allow_maps_to_env_with_sentinel() {
+        let _guard = crate::config::env_lock();
+        let tmp = std::env::temp_dir().join("ra-bash-allow-test.json");
+        let keys = ["BASH_COMMAND_ALLOW", "CONFIG_FILE"];
+        let saved: Vec<(String, Option<String>)> = keys.iter().map(|k| (k.to_string(), std::env::var(k).ok())).collect();
+        std::fs::write(&tmp, r#"{"agent":{"bash_allow":[" python scripts/board.py ","curl -s http://127.0.0.1:8710/api/instances"]}}"#).unwrap();
+        std::env::set_var("CONFIG_FILE", &tmp);
+        std::env::remove_var("BASH_COMMAND_ALLOW");
+        let _ = apply_config_file_to_env();
+        assert_eq!(
+            std::env::var("BASH_COMMAND_ALLOW").unwrap(),
+            "python scripts/board.py,curl -s http://127.0.0.1:8710/api/instances"
+        );
+        std::fs::write(&tmp, r#"{"agent":{"bash_allow":[]}}"#).unwrap();
+        let _ = apply_config_file_to_env();
+        assert_eq!(std::env::var("BASH_COMMAND_ALLOW").unwrap(), "-");
+        for (k, v) in saved {
+            match v {
+                Some(val) => std::env::set_var(k, val),
+                None => std::env::remove_var(k),
+            }
+        }
+        let _ = std::fs::remove_file(&tmp);
+    }
+}

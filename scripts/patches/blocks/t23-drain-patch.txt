@@ -1,0 +1,23 @@
+      // S1：会话闸被别的 turn 占着（K409 重试窗口耗尽）——这条**没送达**，绝不出队。
+      // 旧实现把末次 K409 当普通 error，这里 splice 掉，用户消息凭空消失。
+      // 现在：原地保留 + 行内「等会话空闲」标注 + 可见状态；挂 watcher 等闸释放自动重发。
+      if (outcome === "busy") {
+        item.busy = true;
+        item.busyAttempts = (item.busyAttempts || 0) + 1;
+        renderQueue();
+        if (item.busyAttempts > MAX_BUSY_RETRY) {
+          // 超过上限仍拿不到闸：降级为显式失败，条目留在队列并标「未送达」，绝不静默清空。
+          item.undelivered = true;
+          if (session === sid) setStatus("未送达：" + item.text.slice(0, 24) + "（对方一直占用会话；点该条 ⏭ 可重试）");
+        } else if (session === sid) {
+          setStatus("对方仍在执行，消息已保留，等它结束自动送达（第 " + item.busyAttempts + " 次等待）");
+        }
+        armGateWatcher(sid);
+        break;
+      }
+      if (outcome === "offline") {
+        item.offline = true;              // 行内标注，让用户看见「这条还在这儿」
+        renderQueue();
+        if (session === sid) setStatus("连接断开：" + (item.text.slice(0, 24)) + " 等 " + s.queue.length + " 条仍留在待发队列");
+        break;
+      }

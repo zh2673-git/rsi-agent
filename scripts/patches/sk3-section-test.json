@@ -1,0 +1,1 @@
+{"id": "SK-3", "description": "lib.rs：新增自扩展段按可用工具注入的单测", "file": "runtime/crates/agent-loop/src/lib.rs", "anchor_file": "blocks/bashallow-skill-03-anchor.txt", "patch_file": "blocks/bashallow-skill-03-patch.txt", "applied_marker": "self_extension_section_write_hint_follows_tools_allow"}

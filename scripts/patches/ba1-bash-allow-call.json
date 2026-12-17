@@ -1,0 +1,1 @@
+{"id": "BA-CALL-01", "description": "bash.py：_run_bash 在按名杀闸后调用命令级白名单闸", "file": "runtime/plugins/tools/tools/bash.py", "anchor_file": "blocks/bashallow-01-call-anchor.txt", "patch_file": "blocks/bashallow-01-call-patch.txt", "applied_marker": "_guard_command_allow(command)"}
