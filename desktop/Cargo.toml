@@ -1,6 +1,6 @@
 [package]
 name = "rsi-agent-desktop"
-version = "0.2.10"
+version = "0.2.11"
 edition = "2021"
 description = "Tauri desktop thin shell for rsi-agent web UI"
 

@@ -1,0 +1,1 @@
+{"id": "V211-1", "description": "config.rs migrate 入口加子实例判据（REACT_INSTANCE_NAME 命中即跳过）", "file": "runtime/crates/host/src/config.rs", "anchor_file": "blocks/v0211-migrate-entry-anchor.txt", "patch_file": "blocks/v0211-migrate-entry-patch.txt", "applied_marker": "v0.2.11：子实例不迁移，直接返回。"}

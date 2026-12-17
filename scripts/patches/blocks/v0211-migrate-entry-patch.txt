@@ -1,0 +1,16 @@
+pub fn migrate_config_file_for_allowlists(version: &str) {
+    // v0.2.11：子实例不迁移，直接返回。
+    //
+    // 为什么缺键在子窗是正常、在主窗才是 bug：子窗 config 由 copy_config_without_persona
+    // （instances.rs:186-204）刻意摘掉 tools_allow/bash_allow——人格与能力收窄都是 per-window
+    // 的，子窗天生不带主窗那份 13+6 收窄清单，这样派出去的窗才能拿到全工具、真的干活。
+    // 主窗缺键才是存量用户没升级到 0.2.10 的 bug，需要在这里注入出厂收窄白名单。
+    // 不加这个 return 的后果：每个子窗启动时都被注入主窗的 13 项收窄，全部退化成「只派活
+    // 不干活」的调度台，而且没有任何报错——比不修还糟。
+    //
+    // 判据只认 REACT_INSTANCE_NAME（instances.rs:364 spawn_self 显式下发，主窗没有）：
+    // 不用「config 路径含 .instances」做判据，路径形态会变，env 才是契约。
+    if std::env::var_os("REACT_INSTANCE_NAME").is_some() {
+        return;
+    }
+    let path = config_file();

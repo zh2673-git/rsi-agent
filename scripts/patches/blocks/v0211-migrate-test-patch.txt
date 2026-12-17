@@ -1,0 +1,33 @@
+        let _ = std::fs::remove_file(&tmp);
+    }
+
+    /// v0.2.11 回归锁：子窗（带 REACT_INSTANCE_NAME）缺 tools_allow 是 copy_config_without_persona
+    /// 的刻意设计，启动时一个字节都不能改，也不能留 .bak- 备份。主窗语义由上面四条测试守住。
+    #[test]
+    fn migrate_skips_child_instance() {
+        let _guard = env_lock();
+        let dir = std::env::temp_dir().join(format!("rsi-migrate-child-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.json");
+        let original = r#"{"agent":{"max_rounds":8}}"#; // 无 tools_allow
+        std::fs::write(&path, original).unwrap();
+
+        let saved_cfg = std::env::var_os("CONFIG_FILE");
+        let saved_inst = std::env::var_os("REACT_INSTANCE_NAME");
+        std::env::set_var("CONFIG_FILE", &path);
+        std::env::set_var("REACT_INSTANCE_NAME", "ws-a");
+
+        migrate_config_file_for_allowlists("0.2.11");
+
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), original, "子窗 config 一个字节都不能变");
+        let backups: Vec<_> = std::fs::read_dir(&dir).unwrap().filter_map(Result::ok)
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.contains(".bak-")).collect();
+        assert!(backups.is_empty(), "子窗不该产生备份: {backups:?}");
+
+        match saved_cfg { Some(v) => std::env::set_var("CONFIG_FILE", v), None => std::env::remove_var("CONFIG_FILE") }
+        match saved_inst { Some(v) => std::env::set_var("REACT_INSTANCE_NAME", v), None => std::env::remove_var("REACT_INSTANCE_NAME") }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

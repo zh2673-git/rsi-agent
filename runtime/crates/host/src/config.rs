@@ -87,6 +87,20 @@ fn migrate_config_value_at(
 /// 主机启动期入口：对 config_file() 指向的配置补出厂白名单。
 /// 失败（文件不存在 / 损坏 / 只读）只 warn，不影响启动——配置坏了不能让 app 起不来。
 pub fn migrate_config_file_for_allowlists(version: &str) {
+    // v0.2.11：子实例不迁移，直接返回。
+    //
+    // 为什么缺键在子窗是正常、在主窗才是 bug：子窗 config 由 copy_config_without_persona
+    // （instances.rs:186-204）刻意摘掉 tools_allow/bash_allow——人格与能力收窄都是 per-window
+    // 的，子窗天生不带主窗那份 13+6 收窄清单，这样派出去的窗才能拿到全工具、真的干活。
+    // 主窗缺键才是存量用户没升级到 0.2.10 的 bug，需要在这里注入出厂收窄白名单。
+    // 不加这个 return 的后果：每个子窗启动时都被注入主窗的 13 项收窄，全部退化成「只派活
+    // 不干活」的调度台，而且没有任何报错——比不修还糟。
+    //
+    // 判据只认 REACT_INSTANCE_NAME（instances.rs:364 spawn_self 显式下发，主窗没有）：
+    // 不用「config 路径含 .instances」做判据，路径形态会变，env 才是契约。
+    if std::env::var_os("REACT_INSTANCE_NAME").is_some() {
+        return;
+    }
     let path = config_file();
     let raw = match std::fs::read_to_string(&path) {
         Ok(s) => s,
@@ -1118,5 +1132,35 @@ mod tests {
             }
         }
         let _ = std::fs::remove_file(&tmp);
+    }
+
+    /// v0.2.11 回归锁：子窗（带 REACT_INSTANCE_NAME）缺 tools_allow 是 copy_config_without_persona
+    /// 的刻意设计，启动时一个字节都不能改，也不能留 .bak- 备份。主窗语义由上面四条测试守住。
+    #[test]
+    fn migrate_skips_child_instance() {
+        let _guard = env_lock();
+        let dir = std::env::temp_dir().join(format!("rsi-migrate-child-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.json");
+        let original = r#"{"agent":{"max_rounds":8}}"#; // 无 tools_allow
+        std::fs::write(&path, original).unwrap();
+
+        let saved_cfg = std::env::var_os("CONFIG_FILE");
+        let saved_inst = std::env::var_os("REACT_INSTANCE_NAME");
+        std::env::set_var("CONFIG_FILE", &path);
+        std::env::set_var("REACT_INSTANCE_NAME", "ws-a");
+
+        migrate_config_file_for_allowlists("0.2.11");
+
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), original, "子窗 config 一个字节都不能变");
+        let backups: Vec<_> = std::fs::read_dir(&dir).unwrap().filter_map(Result::ok)
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.contains(".bak-")).collect();
+        assert!(backups.is_empty(), "子窗不该产生备份: {backups:?}");
+
+        match saved_cfg { Some(v) => std::env::set_var("CONFIG_FILE", v), None => std::env::remove_var("CONFIG_FILE") }
+        match saved_inst { Some(v) => std::env::set_var("REACT_INSTANCE_NAME", v), None => std::env::remove_var("REACT_INSTANCE_NAME") }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

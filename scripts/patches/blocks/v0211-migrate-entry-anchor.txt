@@ -1,0 +1,2 @@
+pub fn migrate_config_file_for_allowlists(version: &str) {
+    let path = config_file();

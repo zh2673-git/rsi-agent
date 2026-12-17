@@ -1,0 +1,1 @@
+{"id": "V211-2", "description": "config.rs 新增 migrate_skips_child_instance 单测（env_lock + 文件零改动/无备份）", "file": "runtime/crates/host/src/config.rs", "anchor_file": "blocks/v0211-migrate-test-anchor.txt", "patch_file": "blocks/v0211-migrate-test-patch.txt", "applied_marker": "fn migrate_skips_child_instance()"}

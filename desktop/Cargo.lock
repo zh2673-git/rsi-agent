@@ -2666,7 +2666,7 @@ dependencies = [
 
 [[package]]
 name = "rsi-agent-desktop"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "tauri",
  "tauri-build",
