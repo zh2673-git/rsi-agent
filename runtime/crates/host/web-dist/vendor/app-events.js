@@ -41,7 +41,18 @@ function render(ev) {
           ? `<img class="batt-img" alt="${esc(a.name)}" src="data:${esc(a.mime)};base64,${a.data_b64}">`
           : `<span class="batt-file">${ICO.file} ${esc(a.name)}</span>`
       ).join("");
-      const uel = el(`<div class="ev user"><button class="rb-btn" title="删除该问题及其后的对话，回到提问前">⤺ 回滚</button><div class="bubble">${attsHtml ? `<div class="batts">${attsHtml}</div>` : ""}<div class="txt">${esc(ev.text)}</div></div></div>`);
+      const raw = String(ev.text ?? "");
+      // 派活回执的唤醒文本由宿主 dispatch.rs::wake_text 拼成一条 user 事件注入，
+      // 正文带 **粗体**/`代码`/`- 列表`，但普通 user 气泡是纯文本 pre-wrap，
+      // 星号反引号全原样显示（另一条 dispatch_receipt 卡走 md() 才正常）。
+      // 只把「元信息行 + 答复摘要：<摘要首行>」整段按纯文本保留原样式（.txt/pre-wrap），
+      // 摘要首行之后的正文交给 md()——粗体/列表/行内代码生效，且元信息/引导词
+      // 不会被当标题或列表吃掉，也不被 md 的 <p> 包出额外空行。
+      const receiptHead = raw.match(/^(\[派活回执\][^\n]*\n答复摘要：[^\n]*)(\n[\s\S]*)?$/);
+      const bodyHtml = receiptHead
+        ? esc(receiptHead[1]) + md(receiptHead[2] ?? "")
+        : esc(raw);
+      const uel = el(`<div class="ev user"><button class="rb-btn" title="删除该问题及其后的对话，回到提问前">⤺ 回滚</button><div class="bubble">${attsHtml ? `<div class="batts">${attsHtml}</div>` : ""}<div class="txt">${bodyHtml}</div></div></div>`);
       // X1：普通回滚也把本轮来源传进去——预填需要原文，索引只能定位不能恢复文字。
       const _turn = userTurns[userTurns.length - 1];
       uel.querySelector(".rb-btn").onclick = () => rollbackTo(idx, false, _turn);

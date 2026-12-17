@@ -153,13 +153,13 @@ function renderQueue() {
     if (item.restored && !running) {
       row.classList.add("restored");
       const tag = document.createElement("span");
-      tag.className = "qrun"; tag.innerHTML = ICO.undo + " 已还原";
+      tag.className = "qrun"; tag.textContent = "↺ 已还原";
       tag.title = item.lostAtts
         ? `页面刷新后还原；原有 ${item.lostAtts} 个附件需重新挂载`
         : "页面刷新后从本地存储还原";
       row.insertBefore(tag, row.querySelector(".qexec"));
     }
-    const row = el(`<div class="qitem"><span class="qtext"></span><button class="qexec">${ICO.skip}</button><button class="qup">${ICO.arrowUp}</button><button class="qedit">${ICO.pencil}</button><button class="qcp">${ICO.copy}</button><button class="qrm">${ICO.x}</button></div>`);
+    const row = el(`<div class="qitem"><span class="qtext"></span><button class="qexec">⏭</button><button class="qup">↑</button><button class="qedit">✎</button><button class="qcp">⧉</button><button class="qrm">×</button></div>`);
     if (running) {
       row.classList.add("running");
       const tag = document.createElement("span");
@@ -178,8 +178,23 @@ function renderQueue() {
     if (item.offline && !running) {
       row.classList.add("offline");
       const tag = document.createElement("span");
-      tag.className = "qrun"; tag.innerHTML = ICO.repeat + " 待重发";
+      tag.className = "qrun"; tag.textContent = "⇄ 待重发";
       tag.title = "连接断开，这条没送到服务端；点 ⏭ 立即重发，或直接再点发送";
+      row.insertBefore(tag, row.querySelector(".qexec"));
+    }
+    // S1：会话闸被占、消息还没送达的那条——显式标注，绝不静默清空。
+    if (item.busy && !running && !item.undelivered) {
+      row.classList.add("busy");
+      const tag = document.createElement("span");
+      tag.className = "qrun"; tag.textContent = "⏳ 等会话空闲";
+      tag.title = "对方正在执行，这条已保留，会话空闲后自动重发";
+      row.insertBefore(tag, row.querySelector(".qexec"));
+    }
+    if (item.undelivered && !running) {
+      row.classList.add("undelivered");
+      const tag = document.createElement("span");
+      tag.className = "qrun"; tag.textContent = "⚠ 未送达";
+      tag.title = "多次等待后仍未送达；点 ⏭ 立即重试，或直接再点发送";
       row.insertBefore(tag, row.querySelector(".qexec"));
     }
     row.querySelector(".qtext").textContent = item.text;
@@ -317,9 +332,17 @@ async function postChatDirect(sid, item) {
         body: JSON.stringify({ session_id: sid, message: item.text, ...(item.atts && item.atts.length ? { attachments: item.atts } : {}), ...(item.pendingResume ? { resume: true } : {}) }),
       });
       const v = await r.json();
-      if (v && v.error && v.error.code === "K409" && attempt < 23) {
-        await new Promise((done) => setTimeout(done, 250));
-        continue;
+      if (v && v.error && v.error.code === "K409") {
+        // S1：末次 K409 仍是「会话闸被别的 turn 占着」，不是这条执行失败。
+        // 绝不能落回下面的 error 结局——drain 会据此 splice 出队，用户消息凭空消失。
+        // 返回 busy：条目原地留在队首（文本/附件都在），由 drain 标「等会话空闲」并
+        // 挂 watcher 等闸释放后自动重发；超过上限才降级为显式「未送达」。
+        if (attempt < 23) {
+          await new Promise((done) => setTimeout(done, 250));
+          continue;
+        }
+        if (session === sid) setStatus("对方仍在执行，你的消息已保留，等它结束会自动送达：" + item.text.slice(0, 24));
+        return "busy";
       }
       if (session === sid) setStatus(v.ok ? "" : "失败: " + (v.error?.message ?? r.status));
       return v.ok ? "ok" : "error";
@@ -357,6 +380,33 @@ function markRunningInterrupted(sid) {
   // 此刻被打断的仍在 index 0（插队条已排到它后面），故只标队首。
   if (s.draining && s.queue[0]) s.queue[0].interrupted = true;
 }
+// S1：K409 耗尽后的自动重发。会话闸是服务端进程内状态，前端无法直接读，
+// 只能轮询 /api/chat/status 的 running：转 false（闸释放）即重新 drain 未送达项。
+// 有上限（MAX_BUSY_RETRY），超限不再自动等，改由行内「未送达」标注 + 显式 ⏭ 重试兜底。
+const MAX_BUSY_RETRY = 12;
+let gateWatcher = null;
+function armGateWatcher(sid) {
+  if (gateWatcher) return;                       // 单 watcher，防多条 busy 各自轮询
+  const st = qState(sid);
+  const item = st.queue[0];
+  if (!item || !item.busy) return;
+  gateWatcher = setInterval(async () => {
+    const cur = qState(sid);
+    const head = cur.queue[0];
+    if (!head || !head.busy || cur.draining) { clearInterval(gateWatcher); gateWatcher = null; return; }
+    let running = true;
+    try {
+      const r = await fetch("/api/chat/status?session=" + encodeURIComponent(sid));
+      const v = await r.json();
+      running = !!(v && v.running);
+    } catch { return; }                           // 轮询失败不改状态，下个 tick 再来
+    if (running) return;                          // 闸仍被占用，继续等
+    clearInterval(gateWatcher); gateWatcher = null;
+    head.busy = false;
+    if (session === sid) setStatus("会话空闲，正在重发：" + head.text.slice(0, 24));
+    if (!cur.draining) drain(sid);
+  }, 1000);
+}
 async function drain(sid) {
   const s = qState(sid);
   if (s.draining) return;
@@ -380,6 +430,23 @@ async function drain(sid) {
       // 指令全没了」），且 drain 的 finally 把 running 置回 false，界面显示空闲。
       // 这里把「连接层失败」单独返回 offline：条目留在队首（下面 splice 跳过），
       // 循环立刻停下，等用户手动重发/重连后再 drain。
+      // S1：会话闸被别的 turn 占着（K409 重试窗口耗尽）——这条**没送达**，绝不出队。
+      // 旧实现把末次 K409 当普通 error，这里 splice 掉，用户消息凭空消失。
+      // 现在：原地保留 + 行内「等会话空闲」标注 + 可见状态；挂 watcher 等闸释放自动重发。
+      if (outcome === "busy") {
+        item.busy = true;
+        item.busyAttempts = (item.busyAttempts || 0) + 1;
+        renderQueue();
+        if (item.busyAttempts > MAX_BUSY_RETRY) {
+          // 超过上限仍拿不到闸：降级为显式失败，条目留在队列并标「未送达」，绝不静默清空。
+          item.undelivered = true;
+          if (session === sid) setStatus("未送达：" + item.text.slice(0, 24) + "（对方一直占用会话；点该条 ⏭ 可重试）");
+        } else if (session === sid) {
+          setStatus("对方仍在执行，消息已保留，等它结束自动送达（第 " + item.busyAttempts + " 次等待）");
+        }
+        armGateWatcher(sid);
+        break;
+      }
       if (outcome === "offline") {
         item.offline = true;              // 行内标注，让用户看见「这条还在这儿」
         renderQueue();
@@ -409,7 +476,10 @@ async function drain(sid) {
   } finally {
     s.draining = false; s.running = false; s.abort = null;
     saveQueue(sid);                      // Q7：出 drain 落盘，待发项跨刷新存活
-    if (session === sid) { syncRunUI(); setStatus(""); input.focus(); }
+    // S1：busy/undelivered/offline 时队首仍卡着未送达项——绝不在这里把上面的显式提示擦成空，
+    // 那正是用户感知「被吞」的直接来源。只有队列里确实没有未送达项时才清空状态。
+    const unresolved = s.queue[0] && (s.queue[0].busy || s.queue[0].undelivered || s.queue[0].offline);
+    if (session === sid) { syncRunUI(); if (!unresolved) setStatus(""); input.focus(); }
   }
 }
 async function interruptAndSend() {
