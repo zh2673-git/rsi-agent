@@ -1,0 +1,2 @@
+pub fn apply_config_file_to_env() -> usize {
+    let cfg = load_config();

@@ -1,0 +1,1 @@
+{"id":"V0210-1","description":"config.rs：引入 Map/Value 与 0.2.10 白名单迁移实现（13+6 默认、显式值不动、备份+标记+日志）","file":"runtime/crates/host/src/config.rs","anchor_file":"blocks/v0210-imports-anchor.txt","patch_file":"blocks/v0210-imports-patch.txt","applied_marker":"migrate_config_file_for_allowlists"}

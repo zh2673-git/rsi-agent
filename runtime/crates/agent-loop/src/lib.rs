@@ -872,6 +872,7 @@ mod tests {
 
     #[test]
     fn self_extension_section_gated_by_workspace_reachability() {
+        let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let saved = std::env::var("WORKSPACE_ROOT").ok();
         std::env::set_var("WORKSPACE_ROOT", r"C:\ws");
 
@@ -902,6 +903,7 @@ mod tests {
     /// 调用它；白名单未配置（None）保持向后兼容原文。
     #[test]
     fn self_extension_section_write_hint_follows_tools_allow() {
+        let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let saved = std::env::var("WORKSPACE_ROOT").ok();
         std::env::set_var("WORKSPACE_ROOT", r"C:\ws");
         let root = r"C:\ws\skills";

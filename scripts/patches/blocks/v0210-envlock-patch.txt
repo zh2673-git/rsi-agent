@@ -1,0 +1,4 @@
+    #[test]
+    fn self_extension_section_gated_by_workspace_reachability() {
+        let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let saved = std::env::var("WORKSPACE_ROOT").ok();

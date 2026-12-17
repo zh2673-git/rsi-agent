@@ -1,0 +1,3 @@
+    #[test]
+    fn self_extension_section_write_hint_follows_tools_allow() {
+        let saved = std::env::var("WORKSPACE_ROOT").ok();

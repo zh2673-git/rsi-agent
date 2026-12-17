@@ -1,7 +1,131 @@
 //! 宿主配置：一律读环境变量（内核 Init 不传 config；子进程继承 env）。
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::path::PathBuf;
+
+/// 主机启动期 config 迁移：出厂收窄清单（与 config.example.json 的 agent 段逐项一致）。
+/// 只补「键不存在或为 null」的存量升级用户；用户显式写过的任何值（含 [] 与 "-" 哨兵）不动。
+const DEFAULT_TOOLS_ALLOW: &[&str] = &[
+    "read_file", "list_dir", "grep", "bash", "web_search", "web_read", "todo",
+    "task", "ask_user", "call_agent", "dispatch_agent", "load_skill", "load_tools",
+];
+const DEFAULT_BASH_ALLOW: &[&str] = &[
+    "python scripts/board.py", "python scripts/profile.py", "python scripts/index.py",
+    "python scripts/memory_consolidate.py", "curl -s http://127.0.0.1:8710/api/instances",
+    "curl -s -X POST http://127.0.0.1:8710/api/instances",
+];
+
+/// 判定单个键是否需要补默认值：缺键或显式 null 才补，其余（含 [] / 字符串 "—"）一律不动。
+fn allowlist_needs_seed(obj: &Map<String, Value>, key: &str) -> bool {
+    matches!(obj.get(key), None | Some(Value::Null))
+}
+
+/// 纯函数：把缺失/为 null 的 `agent.tools_allow` / `agent.bash_allow` 补成出厂默认。
+/// 返回 (新配置, 注入的 [(键名, 条数)])；无需注入时原样返回且注入列表为空。
+///
+/// 为什么必须是纯函数：真实迁移要改文件、写标记、打日志，无法直接做单测；把「该不该注入、
+/// 注入什么」抽成纯函数后，四条语义（缺键 / 自定义 / 空数组 / 幂等）都能在无副作用的
+/// 单测里逐条断言，而不必去动进程级 CONFIG_FILE env（那批测试已有 env_lock 争用）。
+fn migrate_config_for_allowlists(cfg: &Value) -> (Value, Vec<(&'static str, usize)>) {
+    let mut out = cfg.clone();
+    let mut injected: Vec<(&'static str, usize)> = Vec::new();
+    let Some(agent) = out.get_mut("agent").and_then(Value::as_object_mut) else {
+        return (out, injected);
+    };
+    for (key, defaults) in [
+        ("tools_allow", DEFAULT_TOOLS_ALLOW),
+        ("bash_allow", DEFAULT_BASH_ALLOW),
+    ] {
+        if !allowlist_needs_seed(agent, key) {
+            continue;
+        }
+        agent.insert(
+            key.to_string(),
+            Value::Array(defaults.iter().map(|s| Value::String((*s).to_string())).collect()),
+        );
+        injected.push((key, defaults.len()));
+    }
+    (out, injected)
+}
+
+/// 在指定路径上执行一次迁移：先备份 → 再写回 → 最后落标记文件（只用于日志去重）。
+///
+/// 判定始终以「键是否存在/为 null」为准，标记文件只决定要不要再打一次 info 日志：
+/// 用户手删了键但标记还在，下次启动仍会重新注入（只是不重复刷日志）。
+/// 返回值：(是否注入, 注入摘要)——写盘/备份失败只返回 Err 给调用方 warn，绝不 panic。
+fn migrate_config_value_at(
+    path: &std::path::Path,
+    version: &str,
+    cfg: &Value,
+) -> anyhow::Result<(bool, Vec<(&'static str, usize)>)> {
+    let (next, injected) = migrate_config_for_allowlists(cfg);
+    if injected.is_empty() {
+        return Ok((false, injected));
+    }
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    // 备份：config.json.bak-<版本>，已存在则加序号，绝不覆盖历史备份。
+    let base = path.with_extension(format!("json.bak-{version}"));
+    let mut backup = base.clone();
+    for i in 1..=99 {
+        if !backup.exists() {
+            break;
+        }
+        let mut name = base.file_name().unwrap().to_os_string();
+        name.push(format!("-{i}"));
+        backup = base.with_file_name(name);
+    }
+    std::fs::copy(path, &backup)?;
+
+    let tmp = path.with_extension("json.migrating");
+    std::fs::write(&tmp, serde_json::to_string_pretty(&next)? + "\n")?;
+    std::fs::rename(&tmp, path)?;
+    Ok((true, injected))
+}
+
+/// 主机启动期入口：对 config_file() 指向的配置补出厂白名单。
+/// 失败（文件不存在 / 损坏 / 只读）只 warn，不影响启动——配置坏了不能让 app 起不来。
+pub fn migrate_config_file_for_allowlists(version: &str) {
+    let path = config_file();
+    let raw = match std::fs::read_to_string(&path) {
+        Ok(s) => s,
+        Err(_) => return, // 干净的新安装/无配置文件：交给既有 SeedConfig，不在这里造文件
+    };
+    let cfg: Value = match serde_json::from_str(&raw) {
+        Ok(v) => v,
+        Err(e) => {
+            tracing::warn!("config 白名单迁移跳过（JSON 解析失败，不阻断启动）: {e}");
+            return;
+        }
+    };
+    match migrate_config_value_at(&path, version, &cfg) {
+        Ok((false, _)) => {}
+        Ok((true, injected)) => {
+            let marker = path.parent().unwrap_or(std::path::Path::new("."))
+                .join(".rsi")
+                .join(format!("config-migrated-{version}"));
+            let first_time = !marker.exists();
+            if first_time {
+                if let Some(dir) = marker.parent() {
+                    let _ = std::fs::create_dir_all(dir);
+                }
+                let _ = std::fs::write(&marker, b"ok\n");
+            }
+            if first_time {
+                let summary: Vec<String> = injected
+                    .iter()
+                    .map(|(k, n)| format!("{k}={n}"))
+                    .collect();
+                tracing::info!(
+                    "config 白名单迁移：已注入 {}（版本 {version}，原文件已备份）",
+                    summary.join(", ")
+                );
+            }
+        }
+        Err(e) => tracing::warn!("config 白名单迁移失败（不阻断启动）: {e}"),
+    }
+}
 /// F4：进程级 env 互斥锁——凡是读改 `std::env` 的测试都必须先拿这把锁。
 ///
 /// 为什么必须有：`cargo test` 默认多线程，而 `std::env` 是**整个进程共享**的。
@@ -433,6 +557,10 @@ pub fn agent_list_env_value(v: &Value) -> Option<String> {
 
 /// 启动时把 config.json 应用为 env（spawn 下发走既有机制）。返回应用的键数。
 pub fn apply_config_file_to_env() -> usize {
+    // 0.2.10：存量升级用户的 config.json 可能没有 agent.tools_allow/bash_allow，
+    // 而 agent-loop 的 tool_allowed 在缺键时返回 true（全工具放行）。必须在读配置
+    // 之前补上出厂收窄清单，否则「只派活不干活」只对全新安装成立。
+    migrate_config_file_for_allowlists(env!("CARGO_PKG_VERSION"));
     let cfg = load_config();
     if cfg.is_null() {
         return 0;
@@ -887,6 +1015,81 @@ mod tests {
                 None => std::env::remove_var(k),
             }
         }
+    }
+
+    // ── 0.2.10 存量升级 config 迁移 ───────────────────────────────────────────
+    /// 缺键 → 注入 13 项 tools_allow + 6 项 bash_allow（与 config.example.json 一致）。
+    #[test]
+    fn migrate_injects_defaults_when_keys_missing() {
+        let cfg: Value = serde_json::from_str(r#"{"agent":{"max_rounds":8}}"#).unwrap();
+        let (out, injected) = migrate_config_for_allowlists(&cfg);
+        assert_eq!(injected, vec![("tools_allow", 13), ("bash_allow", 6)]);
+        assert_eq!(out["agent"]["tools_allow"].as_array().unwrap().len(), 13);
+        assert_eq!(out["agent"]["bash_allow"].as_array().unwrap().len(), 6);
+        assert_eq!(out["agent"]["max_rounds"], 8); // 其他字段不动
+        // 出厂收窄态：三个核心写工具绝不能被注回白名单
+        let tools: Vec<&str> = out["agent"]["tools_allow"].as_array().unwrap()
+            .iter().filter_map(Value::as_str).collect();
+        for banned in ["write_file", "edit_file", "symbols_search"] {
+            assert!(!tools.contains(&banned), "{banned} 不得进入默认白名单");
+        }
+    }
+
+    /// 显式自定义值原样不动（哪怕只有 3 项）。
+    #[test]
+    fn migrate_keeps_custom_allowlists_untouched() {
+        let cfg: Value = serde_json::from_str(
+            r#"{"agent":{"tools_allow":["read_file","grep","todo"],"bash_allow":["python scripts/board.py"]}}"#,
+        ).unwrap();
+        let (out, injected) = migrate_config_for_allowlists(&cfg);
+        assert!(injected.is_empty());
+        assert_eq!(out, cfg);
+    }
+
+    /// 空数组是合法的显式配置（= 一个都不挂），绝不能被当成「缺键」覆盖。
+    #[test]
+    fn migrate_does_not_touch_empty_arrays() {
+        let cfg: Value = serde_json::from_str(
+            r#"{"agent":{"tools_allow":[],"bash_allow":[]}}"#,
+        ).unwrap();
+        let (out, injected) = migrate_config_for_allowlists(&cfg);
+        assert!(injected.is_empty());
+        assert_eq!(out, cfg);
+        assert_eq!(out["agent"]["tools_allow"].as_array().unwrap().len(), 0);
+    }
+
+    /// 落盘路径：第二次调用不重复注入 / 不重复备份；备份文件保留第一版原文。
+    #[test]
+    fn migrate_file_is_idempotent_and_backs_up_once() {
+        let dir = std::env::temp_dir().join(format!("rsi-migrate-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.json");
+        let original = r#"{"agent":{"max_rounds":8}}"#;
+        std::fs::write(&path, original).unwrap();
+
+        let cfg: Value = serde_json::from_str(original).unwrap();
+        let (injected1, injected2) = {
+            let (did1, i1) = migrate_config_value_at(&path, "0.2.10", &cfg).unwrap();
+            let after: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+            let (did2, i2) = migrate_config_value_at(&path, "0.2.10", &after).unwrap();
+            assert!(did1 && !did2, "第一次注入、第二次不注入");
+            assert_eq!(i1, vec![("tools_allow", 13), ("bash_allow", 6)]);
+            assert!(i2.is_empty());
+            (i1, i2)
+        };
+        assert!(!injected1.is_empty() && injected2.is_empty());
+
+        let backups: Vec<_> = std::fs::read_dir(&dir).unwrap().filter_map(Result::ok)
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.contains(".bak-")).collect();
+        assert_eq!(backups.len(), 1, "只备份一次: {backups:?}");
+        assert_eq!(
+            std::fs::read_to_string(dir.join(&backups[0])).unwrap(),
+            original,
+            "备份保留迁移前原文"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// agent.bash_allow 必须走数组型通道落成 BASH_COMMAND_ALLOW：漏这条映射的症状是

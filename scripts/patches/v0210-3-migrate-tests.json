@@ -1,0 +1,1 @@
+{"id":"V0210-3","description":"config.rs：四条迁移单测（缺键/自定义/空数组/幂等+备份）","file":"runtime/crates/host/src/config.rs","anchor_file":"blocks/v0210-tests-anchor.txt","patch_file":"blocks/v0210-tests-patch.txt","applied_marker":"migrate_injects_defaults_when_keys_missing"}

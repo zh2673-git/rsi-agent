@@ -1,0 +1,1 @@
+    /// agent.bash_allow 必须走数组型通道落成 BASH_COMMAND_ALLOW：漏这条映射的症状是

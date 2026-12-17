@@ -1,0 +1,76 @@
+    // ── 0.2.10 存量升级 config 迁移 ───────────────────────────────────────────
+    /// 缺键 → 注入 13 项 tools_allow + 6 项 bash_allow（与 config.example.json 一致）。
+    #[test]
+    fn migrate_injects_defaults_when_keys_missing() {
+        let cfg: Value = serde_json::from_str(r#"{"agent":{"max_rounds":8}}"#).unwrap();
+        let (out, injected) = migrate_config_for_allowlists(&cfg);
+        assert_eq!(injected, vec![("tools_allow", 13), ("bash_allow", 6)]);
+        assert_eq!(out["agent"]["tools_allow"].as_array().unwrap().len(), 13);
+        assert_eq!(out["agent"]["bash_allow"].as_array().unwrap().len(), 6);
+        assert_eq!(out["agent"]["max_rounds"], 8); // 其他字段不动
+        // 出厂收窄态：三个核心写工具绝不能被注回白名单
+        let tools: Vec<&str> = out["agent"]["tools_allow"].as_array().unwrap()
+            .iter().filter_map(Value::as_str).collect();
+        for banned in ["write_file", "edit_file", "symbols_search"] {
+            assert!(!tools.contains(&banned), "{banned} 不得进入默认白名单");
+        }
+    }
+
+    /// 显式自定义值原样不动（哪怕只有 3 项）。
+    #[test]
+    fn migrate_keeps_custom_allowlists_untouched() {
+        let cfg: Value = serde_json::from_str(
+            r#"{"agent":{"tools_allow":["read_file","grep","todo"],"bash_allow":["python scripts/board.py"]}}"#,
+        ).unwrap();
+        let (out, injected) = migrate_config_for_allowlists(&cfg);
+        assert!(injected.is_empty());
+        assert_eq!(out, cfg);
+    }
+
+    /// 空数组是合法的显式配置（= 一个都不挂），绝不能被当成「缺键」覆盖。
+    #[test]
+    fn migrate_does_not_touch_empty_arrays() {
+        let cfg: Value = serde_json::from_str(
+            r#"{"agent":{"tools_allow":[],"bash_allow":[]}}"#,
+        ).unwrap();
+        let (out, injected) = migrate_config_for_allowlists(&cfg);
+        assert!(injected.is_empty());
+        assert_eq!(out, cfg);
+        assert_eq!(out["agent"]["tools_allow"].as_array().unwrap().len(), 0);
+    }
+
+    /// 落盘路径：第二次调用不重复注入 / 不重复备份；备份文件保留第一版原文。
+    #[test]
+    fn migrate_file_is_idempotent_and_backs_up_once() {
+        let dir = std::env::temp_dir().join(format!("rsi-migrate-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.json");
+        let original = r#"{"agent":{"max_rounds":8}}"#;
+        std::fs::write(&path, original).unwrap();
+
+        let cfg: Value = serde_json::from_str(original).unwrap();
+        let (injected1, injected2) = {
+            let (did1, i1) = migrate_config_value_at(&path, "0.2.10", &cfg).unwrap();
+            let after: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+            let (did2, i2) = migrate_config_value_at(&path, "0.2.10", &after).unwrap();
+            assert!(did1 && !did2, "第一次注入、第二次不注入");
+            assert_eq!(i1, vec![("tools_allow", 13), ("bash_allow", 6)]);
+            assert!(i2.is_empty());
+            (i1, i2)
+        };
+        assert!(!injected1.is_empty() && injected2.is_empty());
+
+        let backups: Vec<_> = std::fs::read_dir(&dir).unwrap().filter_map(Result::ok)
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.contains(".bak-")).collect();
+        assert_eq!(backups.len(), 1, "只备份一次: {backups:?}");
+        assert_eq!(
+            std::fs::read_to_string(dir.join(&backups[0])).unwrap(),
+            original,
+            "备份保留迁移前原文"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// agent.bash_allow 必须走数组型通道落成 BASH_COMMAND_ALLOW：漏这条映射的症状是

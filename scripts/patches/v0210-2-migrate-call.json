@@ -1,0 +1,1 @@
+{"id":"V0210-2","description":"config.rs：apply_config_file_to_env 启动时先做白名单迁移","file":"runtime/crates/host/src/config.rs","anchor_file":"blocks/v0210-callsite-anchor.txt","patch_file":"blocks/v0210-callsite-patch.txt","applied_marker":"0.2.10：存量升级用户的 config.json"}

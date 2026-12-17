@@ -1,0 +1,1 @@
+{"id":"V0210-5","description":"agent-loop：write_hint 测试同样纳入共享 ENV_LOCK","file":"runtime/crates/agent-loop/src/lib.rs","anchor_file":"blocks/v0210-envlock2-anchor.txt","patch_file":"blocks/v0210-envlock2-patch.txt","applied_marker":"fn self_extension_section_write_hint_follows_tools_allow() {\n        let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());"}

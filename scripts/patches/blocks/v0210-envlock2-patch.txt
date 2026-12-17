@@ -1,0 +1,4 @@
+    #[test]
+    fn self_extension_section_write_hint_follows_tools_allow() {
+        let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let saved = std::env::var("WORKSPACE_ROOT").ok();

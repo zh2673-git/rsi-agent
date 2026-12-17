@@ -1,0 +1,6 @@
+pub fn apply_config_file_to_env() -> usize {
+    // 0.2.10：存量升级用户的 config.json 可能没有 agent.tools_allow/bash_allow，
+    // 而 agent-loop 的 tool_allowed 在缺键时返回 true（全工具放行）。必须在读配置
+    // 之前补上出厂收窄清单，否则「只派活不干活」只对全新安装成立。
+    migrate_config_file_for_allowlists(env!("CARGO_PKG_VERSION"));
+    let cfg = load_config();
