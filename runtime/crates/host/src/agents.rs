@@ -201,24 +201,53 @@ impl AgentsPlugin {
             .clamp(1_000, crate::dispatch::MAX_DISPATCH_TIMEOUT_MS);
 
         // 目标解析含 1.5s 身份探活（阻塞 TCP）→ spawn_blocking，不钉 tokio worker。
-        let ws = workspace.clone();
-        let by_name = want_name.clone();
-        let resolved = tokio::task::spawn_blocking(move || -> Result<(String, u16), String> {
-            match by_name {
-                Some(n) => crate::instances::agent_target(&n).map(|port| (n, port)),
-                None => crate::instances::find_online_by_workspace(&ws)
-                    .ok_or_else(|| format!("工作区 {ws} 当前没有在线实例（.instances 下无该工作区的在线实例）")),
-            }
-        })
-        .await;
-        let (agent, port) = match resolved {
-            Ok(Ok(v)) => v,
+        //
+        // v0.2.7 起 K404 的处置是**内置自动拉起 + 重派一次**，不再只回一句 hint 让模型自己
+        // 去调 `ensure_instance`。为什么改：hint 把机制的正确性押在「模型读没读那句话」上，
+        // 而实测的失败模式不是读不懂，是读到之后**改成本机自己干**（调度台退回本机干活）。
+        // 现在这条路不存在——按工作区派活时目标窗没开，host 自己把它拉起来再投递。
+        //
+        // 只对「按 workspace 找 + 目录确实存在」生效，两种例外保持原样 K404：
+        // - 显式 `name`：那是调用方的明确指向，自动拉同名窗会把「名字写错」变成「凭空多一个窗」；
+        // - 目录不存在：workspace 本身写错了，拉起必然失败且错误信息更难读。
+        let mut auto_ensured = false;
+        let (agent, port) = match resolve_dispatch_target(workspace.clone(), want_name.clone()).await {
+            Ok(v) => v,
             // 字段名跟着寻址方式走：按名字找失败是 name 的问题，按工作区找失败是 workspace 的。
-            Ok(Err(e)) => {
+            Err(TargetErr::NotFound(first_err)) => {
                 let field = if want_name.is_some() { "name" } else { "workspace" };
-                return dispatch_k404(&e, field);
+                if want_name.is_some() || !std::path::Path::new(&workspace).is_dir() {
+                    return dispatch_k404(&first_err, field);
+                }
+                match ensure_workspace_instance(workspace.clone()).await {
+                    Ok(_) => match resolve_dispatch_target(workspace.clone(), None).await {
+                        Ok(v) => {
+                            auto_ensured = true;
+                            v
+                        }
+                        // 拉起来了却仍找不到在线实例：两段原因都给出来，别让模型只看后半句
+                        // ——「找不到实例」在拉起成功之后是另一件事（窗起了但没就绪 / 端口被占）。
+                        Err(TargetErr::NotFound(second)) => {
+                            return dispatch_k404(
+                                &format!("自动拉起后仍无法派活：{second}（原始原因：{first_err}）"),
+                                field,
+                            )
+                        }
+                        Err(TargetErr::Join(e)) => {
+                            return err("K500", &format!("dispatch 重试解析任务失败: {e}"), None)
+                        }
+                    },
+                    Err(ensure_err) => {
+                        return dispatch_k404(
+                            &format!("目标工作区没有在线实例，自动拉起也失败：{ensure_err}（原始原因：{first_err}）"),
+                            field,
+                        )
+                    }
+                }
             }
-            Err(e) => return err("K500", &format!("dispatch 目标解析任务失败: {e}"), None),
+            Err(TargetErr::Join(e)) => {
+                return err("K500", &format!("dispatch 目标解析任务失败: {e}"), None)
+            }
         };
 
         let session_id = payload
@@ -248,6 +277,9 @@ impl AgentsPlugin {
             "delivery_id": delivery_id,
             "workspace": workspace,
             "timeout_ms": timeout_ms,
+            // 明确告诉调用方「这个窗是我刚拉起来的」：模型据此不再自己去找窗/建窗，
+            // 也是唯一能在日志里区分「复用已有窗」与「顺手拉起一个窗」的字段。
+            "auto_ensured": auto_ensured,
         })
     }
 
@@ -406,6 +438,49 @@ fn err(code: &str, message: &str, field: Option<&str>) -> Value {
         error["field"] = json!(f);
     }
     json!({ "ok": false, "error": error })
+}
+
+/// 派活目标解析的两种失败——**必须分开**，因为只有 `NotFound` 该触发自动拉起；
+/// `Join` 是 host 自己的任务失败，拉一个窗解决不了它。
+enum TargetErr {
+    /// 目标不存在 / 未在线（K404）。按工作区找时这就是「窗没开」，可自动拉起后重试。
+    NotFound(String),
+    /// `spawn_blocking` 任务本身失败（K500）：host 自身问题，重试无意义。
+    Join(String),
+}
+
+/// 解析派活目标：显式 `name` 优先，否则按 `workspace` 找在线实例（含 1.5s 身份探活）。
+///
+/// 抽成自由函数是为了让「自动拉起后重试」复用**逐字相同**的解析逻辑：重试若另写一份，
+/// 两条路径的 fail-closed 判据（目录名与自述名一致、身份探活）就会各自漂移，
+/// 而这类漂移的症状是「第一次找不到、重试却派到了别人家」。
+async fn resolve_dispatch_target(
+    workspace: String,
+    by_name: Option<String>,
+) -> Result<(String, u16), TargetErr> {
+    tokio::task::spawn_blocking(move || -> Result<(String, u16), String> {
+        match by_name {
+            Some(n) => crate::instances::agent_target(&n).map(|port| (n, port)),
+            None => crate::instances::find_online_by_workspace(&workspace).ok_or_else(|| {
+                format!("工作区 {workspace} 当前没有在线实例（.instances 下无该工作区的在线实例）")
+            }),
+        }
+    })
+    .await
+    .map_err(|e| TargetErr::Join(e.to_string()))?
+    .map_err(TargetErr::NotFound)
+}
+
+/// 幂等拉起/复用目标工作区的实例（`ensure_instance` op 与 dispatch 的自动重试共用同一个
+/// `create_instance_with_agent`：同工作区在线→复用、离线→复活、无→新建）。
+///
+/// 内部含「spawn 子进程 + 就绪等待 150×100ms」（最长约 15s），故整段进 `spawn_blocking`。
+async fn ensure_workspace_instance(workspace: String) -> Result<Value, String> {
+    tokio::task::spawn_blocking(move || {
+        crate::instances::create_instance_with_agent(None, &workspace, None)
+    })
+    .await
+    .map_err(|e| format!("拉起任务失败: {e}"))?
 }
 
 /// `dispatch` 的目标解析失败：在标准错误形状上补一个 `hint`（PLAN.md §8.3 的契约字段）。
@@ -761,6 +836,26 @@ mod tests {
             v["hint"].as_str().unwrap_or("").contains("ensure_instance"),
             "hint 必须指向 ensure_instance: {v}"
         );
+    }
+
+    /// v0.2.7：目录不存在时**不许**尝试自动拉起——否则一次 workspace 拼错就会凭空多一个窗，
+    /// 而且错误信息会从「目录不存在」变成更难读的「拉起失败」。
+    #[test]
+    fn dispatch_does_not_auto_ensure_when_workspace_dir_missing() {
+        let p = AgentsPlugin::new();
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let v = rt
+            .block_on(p.on_event(Envelope::new(
+                PluginId::new(ID),
+                json!({"op": "dispatch", "workspace": "D:/no/such/dir-__nope__", "message": "hi"}),
+            )))
+            .unwrap();
+        assert_eq!(v["error"]["code"], json!("K404"));
+        let msg = v["error"]["message"].as_str().unwrap_or("");
+        assert!(msg.contains("没有在线实例"), "应保留原始原因: {msg}");
+        assert!(!msg.contains("自动拉起"), "目录不存在时不该尝试拉起: {msg}");
+        // hint 仍然指向 ensure_instance（老 host / 手工路径仍可用）。
+        assert!(v["hint"].as_str().unwrap_or("").contains("ensure_instance"));
     }
 
     #[test]

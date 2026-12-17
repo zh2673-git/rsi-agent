@@ -160,8 +160,9 @@ Use this instead of `call_agent` whenever you must keep working after delegating
 tasks, then report). The target agent runs in its own window with its own persona/model/skills; you get \
 back a `delivery_id` now, and a receipt is written into this conversation when the remote turn finishes \
 (the receipt also wakes you for a follow-up turn). Do NOT wait for the answer here and do NOT dispatch \
-the same task twice. If the workspace has no online instance you get K404 + hint pointing at \
-`ensure_instance`."
+the same task twice. If the workspace has no online instance the host now opens one itself and \
+retries once (the result then carries `auto_ensured: true`), so you never need to create a window \
+yourself and must never fall back to doing the work locally."
             .into(),
         parameters: json!({
             "type": "object",
@@ -208,6 +209,9 @@ mod tests {
         let d = dispatch_agent_spec().description;
         assert!(d.contains("IMMEDIATELY"), "必须说清立即返回: {d}");
         assert!(d.contains("do NOT dispatch"), "必须禁止重复派活: {d}");
-        assert!(d.contains("ensure_instance"), "K404 的下一步要写在描述里: {d}");
+        // v0.2.7：K404 由 host 自动拉起并重试一次，描述里必须写清这一点，否则模型仍会
+        // 自己去找窗 / 建窗，或者退回本机干活。
+        assert!(d.contains("auto_ensured"), "自动拉起的回执字段要写在描述里: {d}");
+        assert!(d.contains("never fall back"), "必须禁止退回本机干活: {d}");
     }
 }
