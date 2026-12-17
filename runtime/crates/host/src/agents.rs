@@ -485,13 +485,15 @@ async fn ensure_workspace_instance(workspace: String) -> Result<Value, String> {
 
 /// `dispatch` 的目标解析失败：在标准错误形状上补一个 `hint`（PLAN.md §8.3 的契约字段）。
 ///
-/// 为什么非要有 `hint`：调度 agent 只知道自己填的工作区，不知道「要先建实例」这件事；
-/// 只回「工作区没有在线实例」它会换个措辞再派一次。给一条可执行的下一条指令，
-/// 它才会去 `ensure_instance` 而不是原地重试。
+/// 为什么非要有 `hint`：v0.2.7 起按工作区派活时 host 已会自动拉起目标窗并重派，
+/// 所以走到这里的只有两种真实原因，hint 必须把它们说清并给对应的解法：
+/// ① 调用方显式给了 `name`——那是明确指向，自动拉同名窗会把「名字写错」变成「凭空多一个窗」；
+/// ② `workspace` 目录根本不存在——拉起必然失败且错误信息更难读。
+/// 模型手上没有 `ensure_instance` 工具，hint 再指向它只会诱导模型做做不到的事。
 fn dispatch_k404(message: &str, field: &str) -> Value {
     let mut v = err("K404", message, Some(field));
     v["hint"] = json!(
-        "目标工作区当前没有在线实例：先调 agents.call 的 ensure_instance op（传同一个 workspace）把它拉起来，再重新 dispatch；不要退回本机对话"
+        "目标实例无法定位（本工作区的窗已由 host 尝试自动拉起并仍失败，或因以下例外未触发自动拉起）：若你传了 name，请检查名字是否写错，或去掉 name 改用 workspace 寻址让 host 自动拉起；若 workspace 目录不存在，请纠正为真实存在的绝对路径后重新 dispatch。不要退回本机自己做这个活。"
     );
     v
 }
@@ -824,18 +826,18 @@ mod tests {
         }
     }
 
-    /// K404 + hint 的形状：调度 agent 靠 `hint` 知道下一步是 `ensure_instance`，
-    /// 而不是原地换个措辞再派一次（PLAN.md §8.3）。
+    /// K404 + hint 的形状：调度 agent 靠 `hint` 知道下一步怎么纠正参数（PLAN.md §8.3）。
+    /// v0.2.8：hint 不再指向模型手上不存在的 ensure_instance，只讲真实原因与解法。
     #[test]
     fn dispatch_k404_carries_actionable_hint() {
         let v = dispatch_k404("工作区 D:/ws 当前没有在线实例", "workspace");
         assert_eq!(v["ok"], json!(false));
         assert_eq!(v["error"]["code"], json!("K404"));
         assert_eq!(v["error"]["field"], json!("workspace"));
-        assert!(
-            v["hint"].as_str().unwrap_or("").contains("ensure_instance"),
-            "hint 必须指向 ensure_instance: {v}"
-        );
+        let hint = v["hint"].as_str().unwrap_or("");
+        assert!(!hint.contains("ensure_instance"), "hint 不许指向模型没有的工具: {hint}");
+        assert!(hint.contains("name"), "要说出 name 这一真实原因: {hint}");
+        assert!(hint.contains("workspace"), "要说出 workspace 目录不存在这一真实原因: {hint}");
     }
 
     /// v0.2.7：目录不存在时**不许**尝试自动拉起——否则一次 workspace 拼错就会凭空多一个窗，
@@ -854,8 +856,10 @@ mod tests {
         let msg = v["error"]["message"].as_str().unwrap_or("");
         assert!(msg.contains("没有在线实例"), "应保留原始原因: {msg}");
         assert!(!msg.contains("自动拉起"), "目录不存在时不该尝试拉起: {msg}");
-        // hint 仍然指向 ensure_instance（老 host / 手工路径仍可用）。
-        assert!(v["hint"].as_str().unwrap_or("").contains("ensure_instance"));
+        // hint 不再指向模型手上没有的 ensure_instance，而是说清「目录不存在」这一真实原因。
+        let hint = v["hint"].as_str().unwrap_or("");
+        assert!(!hint.contains("ensure_instance"), "hint 不该指向模型没有的工具: {hint}");
+        assert!(hint.contains("workspace"), "hint 要说清 workspace 目录问题: {hint}");
     }
 
     #[test]

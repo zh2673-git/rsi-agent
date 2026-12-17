@@ -103,18 +103,7 @@ impl AgentLoopPlugin {
         // 60s 足够覆盖 1.5s 身份探活与磁盘读；再多就是本调用自己出问题了。
         let dispatched = self.call(src, CAP_AGENTS, payload, Duration::from_secs(60)).await;
         match dispatched {
-            Ok(v) if v.get("ok") == Some(&json!(true)) => json!({
-                "ok": true,
-                "dispatched_to": v.get("dispatched_to").cloned().unwrap_or(Value::Null),
-                "delivery_id": v.get("delivery_id").cloned().unwrap_or(Value::Null),
-                "session_id": v.get("session_id").cloned().unwrap_or(Value::Null),
-                "workspace": v.get("workspace").cloned().unwrap_or(Value::Null),
-                // 明确告诉模型「现在**不要**等」：它会看到 ok:true 就想去取结果，
-                // 而结果还没产生。这一行是行为约束，不是装饰。
-                "note": "已投递，对面正在跑。**不要**在这里等结果，也不要重复派活；\
-                         对面跑完会自动给你一条回执（并在本轮之后唤醒你）。可继续处理别的单子，\
-                         或用 inflight 查进度。",
-            }),
+            Ok(v) if v.get("ok") == Some(&json!(true)) => dispatch_success_result(&v),
             Ok(v) => {
                 // 对面明确回了失败（K400/K404+hint/K500…）：原样透传 code/message/hint，
                 // 只补 workspace。重写错误码会让「工作区没实例」看起来像「本地失败」。
@@ -144,6 +133,28 @@ impl AgentLoopPlugin {
             }
         }
     }
+}
+
+/// host dispatch 回执 → 模型看到的 tool 结果的**成功分支形状**。
+/// 单独成函数是为了让字段透传可被单测直接钉住（run_dispatch_agent 要起内核，测不起）。
+/// 新增字段必须在这里显式列出，白名单式转发——这样漏透传在 review 和测试里都看得见。
+fn dispatch_success_result(v: &Value) -> Value {
+    json!({
+        "ok": true,
+        "dispatched_to": v.get("dispatched_to").cloned().unwrap_or(Value::Null),
+        "delivery_id": v.get("delivery_id").cloned().unwrap_or(Value::Null),
+        "session_id": v.get("session_id").cloned().unwrap_or(Value::Null),
+        "workspace": v.get("workspace").cloned().unwrap_or(Value::Null),
+        // v0.2.7 起 K404 由 host 自动拉起目标窗口再重派；这个布尔是回执里唯一能
+        // 区分「复用已有窗」与「顺手拉起一个窗」的字段，必须原样交给模型——
+        // 漏掉它就与 dispatch_agent_spec() 里的 auto_ensured 说明自相矛盾。
+        "auto_ensured": v.get("auto_ensured").cloned().unwrap_or(Value::Null),
+        // 明确告诉模型「现在**不要**等」：它会看到 ok:true 就想去取结果，
+        // 而结果还没产生。这一行是行为约束，不是装饰。
+        "note": "已投递，对面正在跑。**不要**在这里等结果，也不要重复派活；\
+                 对面跑完会自动给你一条回执（并在本轮之后唤醒你）。可继续处理别的单子，\
+                 或用 inflight 查进度。",
+    })
 }
 
 /// `dispatch_agent` 保留工具的声明（随 tools 下发使模型可见可调）。
@@ -213,5 +224,32 @@ mod tests {
         // 自己去找窗 / 建窗，或者退回本机干活。
         assert!(d.contains("auto_ensured"), "自动拉起的回执字段要写在描述里: {d}");
         assert!(d.contains("never fall back"), "必须禁止退回本机干活: {d}");
+    }
+
+    /// v0.2.8：host 的 dispatch 回执带 auto_ensured（K404 自动拉起标记），
+    /// 转发层必须原样透传——漏掉时模型侧的 spec 说明就成了谎话。
+    /// 直接测转发函数本体（run_dispatch_agent 要起内核，单测里造不出来）。
+    #[test]
+    fn success_result_forwards_auto_ensured() {
+        for flag in [true, false] {
+            let host_reply = json!({
+                "ok": true,
+                "dispatched_to": "worker",
+                "delivery_id": "d-1",
+                "session_id": "s-1",
+                "workspace": "D:/ws",
+                "auto_ensured": flag,
+            });
+            let out = dispatch_success_result(&host_reply);
+            assert_eq!(out.get("auto_ensured"), Some(&json!(flag)),
+                "auto_ensured={flag} 必须原样透传给模型");
+            assert_eq!(out["dispatched_to"], json!("worker"));
+            assert_eq!(out["delivery_id"], json!("d-1"));
+        }
+        // 对面旧版/异常回执没带该字段时，形状里仍要有这个 key（值为 null），
+        // 模型看到的是「未知」而不是「字段不存在」。
+        let out = dispatch_success_result(&json!({"ok": true}));
+        assert!(out.get("auto_ensured").is_some(), "缺字段时也要保留 key");
+        assert_eq!(out["auto_ensured"], Value::Null);
     }
 }

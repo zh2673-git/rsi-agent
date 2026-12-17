@@ -1,0 +1,27 @@
+    /// v0.2.8：host 的 dispatch 回执带 auto_ensured（K404 自动拉起标记），
+    /// 转发层必须原样透传——漏掉时模型侧的 spec 说明就成了谎话。
+    /// 直接测转发函数本体（run_dispatch_agent 要起内核，单测里造不出来）。
+    #[test]
+    fn success_result_forwards_auto_ensured() {
+        for flag in [true, false] {
+            let host_reply = json!({
+                "ok": true,
+                "dispatched_to": "worker",
+                "delivery_id": "d-1",
+                "session_id": "s-1",
+                "workspace": "D:/ws",
+                "auto_ensured": flag,
+            });
+            let out = dispatch_success_result(&host_reply);
+            assert_eq!(out.get("auto_ensured"), Some(&json!(flag)),
+                "auto_ensured={flag} 必须原样透传给模型");
+            assert_eq!(out["dispatched_to"], json!("worker"));
+            assert_eq!(out["delivery_id"], json!("d-1"));
+        }
+        // 对面旧版/异常回执没带该字段时，形状里仍要有这个 key（值为 null），
+        // 模型看到的是「未知」而不是「字段不存在」。
+        let out = dispatch_success_result(&json!({"ok": true}));
+        assert!(out.get("auto_ensured").is_some(), "缺字段时也要保留 key");
+        assert_eq!(out["auto_ensured"], Value::Null);
+    }
+}

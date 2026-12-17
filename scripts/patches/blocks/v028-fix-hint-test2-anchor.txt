@@ -1,0 +1,2 @@
+        // hint 仍然指向 ensure_instance（老 host / 手工路径仍可用）。
+        assert!(v["hint"].as_str().unwrap_or("").contains("ensure_instance"));

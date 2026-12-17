@@ -1,0 +1,13 @@
+    /// K404 + hint 的形状：调度 agent 靠 `hint` 知道下一步是 `ensure_instance`，
+    /// 而不是原地换个措辞再派一次（PLAN.md §8.3）。
+    #[test]
+    fn dispatch_k404_carries_actionable_hint() {
+        let v = dispatch_k404("工作区 D:/ws 当前没有在线实例", "workspace");
+        assert_eq!(v["ok"], json!(false));
+        assert_eq!(v["error"]["code"], json!("K404"));
+        assert_eq!(v["error"]["field"], json!("workspace"));
+        assert!(
+            v["hint"].as_str().unwrap_or("").contains("ensure_instance"),
+            "hint 必须指向 ensure_instance: {v}"
+        );
+    }

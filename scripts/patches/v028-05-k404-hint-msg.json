@@ -1,0 +1,1 @@
+{"id": "V028-05-k404-hint-msg", "description": "v0.2.8 任务2：K404 hint 文案改为真实原因（name/目录不存在）与解法", "file": "runtime/crates/host/src/agents.rs", "anchor_file": "blocks/v028-k404-hint-msg-anchor.txt", "patch_file": "blocks/v028-k404-hint-msg-patch.txt"}

@@ -1,0 +1,13 @@
+    /// K404 + hint 的形状：调度 agent 靠 `hint` 知道下一步怎么纠正参数（PLAN.md §8.3）。
+    /// v0.2.8：hint 不再指向模型手上不存在的 ensure_instance，只讲真实原因与解法。
+    #[test]
+    fn dispatch_k404_carries_actionable_hint() {
+        let v = dispatch_k404("工作区 D:/ws 当前没有在线实例", "workspace");
+        assert_eq!(v["ok"], json!(false));
+        assert_eq!(v["error"]["code"], json!("K404"));
+        assert_eq!(v["error"]["field"], json!("workspace"));
+        let hint = v["hint"].as_str().unwrap_or("");
+        assert!(!hint.contains("ensure_instance"), "hint 不许指向模型没有的工具: {hint}");
+        assert!(hint.contains("name"), "要说出 name 这一真实原因: {hint}");
+        assert!(hint.contains("workspace"), "要说出 workspace 目录不存在这一真实原因: {hint}");
+    }

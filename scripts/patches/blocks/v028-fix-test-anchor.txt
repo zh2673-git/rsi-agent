@@ -1,0 +1,2 @@
+        assert!(d.contains("auto_ensured"), "自动拉起的回执字段要写在描述里: {d}");
+    /// v0.2.8：host 的 dispatch 回执带 auto_ensured（K404 自动拉起标记），

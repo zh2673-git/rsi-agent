@@ -1,0 +1,12 @@
+            Ok(v) if v.get("ok") == Some(&json!(true)) => json!({
+                "ok": true,
+                "dispatched_to": v.get("dispatched_to").cloned().unwrap_or(Value::Null),
+                "delivery_id": v.get("delivery_id").cloned().unwrap_or(Value::Null),
+                "session_id": v.get("session_id").cloned().unwrap_or(Value::Null),
+                "workspace": v.get("workspace").cloned().unwrap_or(Value::Null),
+                // 明确告诉模型「现在**不要**等」：它会看到 ok:true 就想去取结果，
+                // 而结果还没产生。这一行是行为约束，不是装饰。
+                "note": "已投递，对面正在跑。**不要**在这里等结果，也不要重复派活；\
+                         对面跑完会自动给你一条回执（并在本轮之后唤醒你）。可继续处理别的单子，\
+                         或用 inflight 查进度。",
+            }),

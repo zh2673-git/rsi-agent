@@ -1,0 +1,1 @@
+{"id": "V028-03-dispatch-test", "description": "v0.2.8 任务1：单测钉住 auto_ensured 透传（含缺失字段形状）", "file": "runtime/crates/agent-loop/src/dispatch_agent.rs", "anchor_file": "blocks/v028-dispatch-test-anchor.txt", "patch_file": "blocks/v028-dispatch-test-patch.txt"}

@@ -1,0 +1,4 @@
+        // hint 不再指向模型手上没有的 ensure_instance，而是说清「目录不存在」这一真实原因。
+        let hint = v["hint"].as_str().unwrap_or("");
+        assert!(!hint.contains("ensure_instance"), "hint 不该指向模型没有的工具: {hint}");
+        assert!(hint.contains("workspace"), "hint 要说清 workspace 目录问题: {hint}");

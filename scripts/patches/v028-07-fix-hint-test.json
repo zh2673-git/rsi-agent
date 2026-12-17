@@ -1,0 +1,1 @@
+{"id": "V028-07-fix-hint-test", "description": "v0.2.8 修正：K404 hint 测试改断言真实原因且不再提 ensure_instance", "file": "runtime/crates/host/src/agents.rs", "anchor_file": "blocks/v028-fix-hint-test-anchor.txt", "patch_file": "blocks/v028-fix-hint-test-patch.txt"}

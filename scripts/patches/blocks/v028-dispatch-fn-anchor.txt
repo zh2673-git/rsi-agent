@@ -1,0 +1,1 @@
+/// `dispatch_agent` 保留工具的声明（随 tools 下发使模型可见可调）。

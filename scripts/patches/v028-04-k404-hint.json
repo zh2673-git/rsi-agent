@@ -1,0 +1,1 @@
+{"id": "V028-04-k404-hint", "description": "v0.2.8 任务2：K404 hint 不再提 ensure_instance，改说真实原因与解法", "file": "runtime/crates/host/src/agents.rs", "anchor_file": "blocks/v028-k404-hint-anchor.txt", "patch_file": "blocks/v028-k404-hint-patch.txt"}

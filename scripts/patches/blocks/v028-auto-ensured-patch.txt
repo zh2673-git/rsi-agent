@@ -1,0 +1,1 @@
+            Ok(v) if v.get("ok") == Some(&json!(true)) => dispatch_success_result(&v),

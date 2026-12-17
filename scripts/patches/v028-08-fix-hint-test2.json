@@ -1,0 +1,1 @@
+{"id": "V028-08-fix-hint-test2", "description": "v0.2.8 修正：目录不存在 K404 测试改断言新 hint（无 ensure_instance，提 workspace）", "file": "runtime/crates/host/src/agents.rs", "anchor_file": "blocks/v028-fix-hint-test2-anchor.txt", "patch_file": "blocks/v028-fix-hint-test2-patch.txt"}

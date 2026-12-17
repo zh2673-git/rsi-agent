@@ -1,0 +1,1 @@
+"目标工作区当前没有在线实例：先调 agents.call 的 ensure_instance op（传同一个 workspace）把它拉起来，再重新 dispatch；不要退回本机对话"

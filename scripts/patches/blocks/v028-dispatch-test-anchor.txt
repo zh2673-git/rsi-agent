@@ -1,0 +1,3 @@
+        assert!(d.contains("never fall back"), "必须禁止退回本机干活: {d}");
+    }
+}
