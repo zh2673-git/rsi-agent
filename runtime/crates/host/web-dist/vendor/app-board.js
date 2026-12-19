@@ -1015,6 +1015,7 @@ function boardWinOpen() { const w = boardWinEl(); return !!w && !w.hidden; }
 // 弹窗任务卡：**默认展开**详情（与侧栏相反——侧栏省空间要折叠，弹窗就是要看细节）。
 function winTaskCard(t) {
   const card = el("div", `bw-card st-${boardEsc(t.status)}`);
+  card.dataset.tid = t.id;   // P7：openTaskCardById 据此定位并高亮
   const done = Number(t.progress?.done ?? 0), total = Number(t.progress?.total ?? 0);
   const pct = total > 0 ? Math.round((done / total) * 100) : 0;
   const res = t.resourcing ?? {};
@@ -1046,6 +1047,33 @@ function winTaskCard(t) {
     const bar = el("div", "bw-bar");
     bar.innerHTML = `<i style="width:${pct}%"></i><span>${done}/${total}（${pct}%）</span>`;
     card.appendChild(bar);
+  }
+
+  // P7：把这张任务相关的在办派活并进任务卡。左栏 #dispatch-list 仍保留原渲染路径，
+  // 可在「并入任务卡 / 切回列表」之间切换；这里是「摊开细看」的那一面。
+  // 跨文件取数做防御：app-dispatch.js 可能未加载或旧宿主无端点。
+  let dis = [];
+  try {
+    if (typeof window.dispatchItemsForTask === "function") {
+      dis = window.dispatchItemsForTask(t.id) || [];
+    }
+  } catch { dis = []; }
+  if (dis.length) {
+    const sec = el("div", "bw-sec bw-dispatch");
+    const stateText = (s) => {
+      try {
+        if (typeof window.dispatchStateText === "function") return window.dispatchStateText(s);
+      } catch { /* 忽略：退回原状态串 */ }
+      return String(s || "?");
+    };
+    sec.innerHTML = `<b>在办 ${dis.length}</b>` + dis.map((it) => {
+      const agent = boardEsc(it?.agent ?? "?");
+      const st = boardEsc(stateText(it?.status));
+      const err = it?.error ? " · " + boardEsc(it.error.code || it.error.message || "错误") : "";
+      return `<div class="bw-drow"><span class="dstate dstate-${boardEsc(it?.status ?? "")}">${st}</span>` +
+        `<span>${agent}</span><span>${boardEsc((it?.workspace || "").split(/[\\/]/).pop() || "")}</span>${err}</div>`;
+    }).join("");
+    card.appendChild(sec);
   }
 
   // 人财物：模型 / 力度 / 部门（技能）/ 工具 / 预算
@@ -1360,3 +1388,33 @@ function initBoardWin() {
   try { wantOpen = localStorage.getItem(BOARDWIN_KEY) === "1"; } catch { /* 隐私模式 */ }
   if (wantOpen) openBoardWin();
 }
+
+// P7：弹窗升主入口。供左栏「展开全文」与在办行点击调用；找到任务即在弹窗里选中、高亮。
+window.openBoardWin = openBoardWin;
+window.refreshBoardWindow = function () {
+  try { if (boardWinOpen()) renderBoardWin(); } catch { /* 只读视图：渲染失败不打断对话 */ }
+};
+window.openTaskCardById = async function (id) {
+  const win = boardWinEl();
+  if (!win || !id) return false;
+  try {
+    if (!boardData) await refreshBoard();
+    const t = (boardData?.board?.tasks ?? []).find((x) => x.id === id);
+    if (!t) return false;                 // 账本里没有这张卡：让调用方走原路径
+    // 目标必须可见：切回「全部」档与「全部」筛选，否则 mine/open 档下点了像没反应。
+    boardScope = "all"; boardFilter = "all";
+    try { localStorage.setItem(SCOPE_KEY, "all"); } catch { /* 隐私模式 */ }
+    win.dataset.kind = "tasks";
+    winSel = id;
+    openBoardWin();                       // 同步渲染一次，随后自身的 refreshBoard 再校准
+    setTimeout(() => {
+      const cards = document.querySelectorAll("#bw-root .bw-detail .bw-card");
+      const card = [...cards].find((c) => c.dataset.tid === id);
+      if (!card) return;
+      card.scrollIntoView({ block: "nearest" });
+      card.style.outline = "2px solid #5b9dff";
+      setTimeout(() => { card.style.outline = ""; }, 2400);
+    }, 80);
+    return true;
+  } catch { return false; }
+};

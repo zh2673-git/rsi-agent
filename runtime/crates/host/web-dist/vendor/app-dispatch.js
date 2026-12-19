@@ -20,8 +20,16 @@ const DLIST_TICK_MS = 5000;      // 在办是秒级状态：20 秒太慢（派�
 const DLIST_LIMIT = 30;          // 一次最多显示多少条（后端缺省 50，左栏放不下）
 const DLIST_KEEP_DONE_MS = 900000; // 已结束的条目在左栏留 15 分钟，之后只留在 trace 里
 const DLIST_OPEN_KEY = "ra.dlopen";
+// P7：在办默认并进任务卡；老路径（#dispatch-list 完整列表）保留，一键切回。
+const DLIST_MERGE_KEY = "ra.dispatch.merge";
 
 let dlistItems = [];             // 最近一次 /api/dispatch 的 items
+let dlistMerge = true;
+try { dlistMerge = localStorage.getItem(DLIST_MERGE_KEY) !== "0"; } catch { dlistMerge = true; }
+function setDlistMerge(v) {
+  dlistMerge = !!v;
+  try { localStorage.setItem(DLIST_MERGE_KEY, dlistMerge ? "1" : "0"); } catch { /* 隐私模式：忽略 */ }
+}
 let dlistSeq = 0;                // 请求时序令牌：慢响应作废，不覆盖新结果
 let dlistBad = "";               // 最近一次拉取的错误（非空写进空态）
 let dlistGone = false;           // 端点不存在（旧宿主）：静默隐藏，不再每 5 秒打一次 404
@@ -123,15 +131,20 @@ function dlistRow(it) {
   }
   row.appendChild(sub);
 
-  // 点击 → 回到发起方会话：回执（dispatch_receipt）与调度 agent 的汇总都在那条会话里。
-  // 这里的条目一定来自**本宿主**的登记表（派活是发起方 agent 调自己那个宿主的
-  // `agents.call` op `dispatch`，登记与投递都在同一个进程），所以 origin.session
-  // 必然是本机的会话 id，直接 switchSession 即可，不需要判实例。
-  if (origin.session) {
+  // P7：有 task_id 即优先开任务卡（弹窗主入口）；失败或没 id 时回落原路径——
+  // 回到发起方会话，回执（dispatch_receipt）与调度 agent 的汇总都在那条会话里。
+  // 条目来自本宿主登记表，origin.session 必然是本机会话 id，直接 switchSession 即可。
+  const tid = it && it.task_id ? String(it.task_id) : "";
+  if (origin.session || tid) {
     row.classList.add("jump");
-    row.onclick = () => {
+    row.onclick = async () => {
+      if (tid && typeof window.openTaskCardById === "function") {
+        try {
+          if (await window.openTaskCardById(tid)) return;
+        } catch { /* 回落：任务卡打不开就回会话，不让用户点了个空 */ }
+      }
       try {
-        if (origin.session !== session) switchSession(origin.session);
+        if (origin.session && origin.session !== session) switchSession(origin.session);
       } catch (e) {
         setStatus("打开发起会话失败: " + (e && e.message ? e.message : e));
       }
@@ -154,11 +167,38 @@ function renderDispatchList() {
     head.innerHTML =
       `<span class="dlist-ico">${ICO.repeat}</span><span class="dlist-t">在办</span>` +
       `<span class="dlist-count">${nOpen ? nOpen : ""}</span>` +
-      `<span class="dlist-chev"></span>`;
+      `<span class="dlist-chev"></span>` +
+      // P7：老路径保留，开关只是切回；默认「并入任务卡」。
+      `<button type="button" class="dlist-mode" title="${dlistMerge ? "切回原列表" : "并入任务卡"}">${dlistMerge ? "列表" : "并卡"}</button>`;
     head.onclick = () => { setDlistOpen(!dlistOpen); renderDispatchList(); };
+    const modeBtn = head.querySelector(".dlist-mode");
+    modeBtn.onclick = (e) => {
+      e.stopPropagation();
+      setDlistMerge(!dlistMerge);
+      renderDispatchList();
+      try { if (typeof window.refreshBoardWindow === "function") window.refreshBoardWindow(); } catch (_) {}
+    };
     box.appendChild(head);
 
     if (!dlistOpen) return;      // 折叠 = 只留标题行（在办数为 0 时标题行也只有一行）
+
+    // P7：合并态只留一行摘要，详情在任务卡里；老列表代码原样保留在下面，
+    // 点标题上的「列表」即可切回（ra.dispatch.merge=0）。
+    if (dlistMerge) {
+      const em = document.createElement("div");
+      em.className = "dlist-empty";
+      em.textContent = dlistBad
+        ? "在办列表暂不可用（" + dlistBad + "）"
+        : (nOpen ? nOpen + " 件在办已并入任务卡，点开看板查看" : "暂无在办：派活后会并入任务卡");
+      if (!dlistBad) {
+        em.classList.add("jump");
+        em.onclick = () => {
+          try { if (typeof window.openBoardWin === "function") window.openBoardWin(); } catch (_) {}
+        };
+      }
+      box.appendChild(em);
+      return;
+    }
 
     if (!rows.length) {
       const em = document.createElement("div");
@@ -200,6 +240,8 @@ async function refreshDispatchList() {
   dlistItems = items;
   dlistBad = bad;
   renderDispatchList();
+  // P7h: 合并态任务卡里的在办段跟着 5 秒轮询走；弹窗未开时是 no-op。
+  try { if (typeof window.refreshBoardWindow === "function") window.refreshBoardWindow(); } catch (_) {}
 }
 
 function dlistTick() {
@@ -225,3 +267,10 @@ function dlistTick() {
     if (document.visibilityState === "visible") refreshDispatchList();
   });
 })();
+
+// P7：给任务卡供数（只读，不写宿主状态）与状态文案；跨文件调用一律容错。
+window.dispatchItemsForTask = function (tid) {
+  if (!tid) return [];
+  return (dlistItems || []).filter((it) => it && it.task_id === tid && dlistVisible(it));
+};
+window.dispatchStateText = function (s) { return dstateOf(s).text; };
