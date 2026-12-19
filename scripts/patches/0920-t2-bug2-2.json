@@ -1,0 +1,8 @@
+{
+  "id": "T2-BUG2-2",
+  "description": "BUG-2b: push_front 返回 bool 且不自停 + classify_dispatch + dead_letter",
+  "file": "runtime/crates/agent-loop/src/queue.rs",
+  "anchor_file": "blocks/t2-queue-pushfront-old.txt",
+  "patch_file": "blocks/t2-queue-pushfront.txt",
+  "order": -20
+}

@@ -1,0 +1,25 @@
+/// 单消费者：逐条派发 chat；偶发 K409（裸 chat 竞态）有限重试，耗尽放回队首。
+pub fn spawn_pump(host: Arc<dyn HostApi>, sid: String) {
+    tokio::spawn(async move {
+        loop {
+            let Some(it) = next_item(&sid) else { break };
+            let env = Envelope::new(PluginId::new(crate::ID), item_payload(&sid, &it));
+            let mut tries = 0u32;
+            loop {
+                let hit409 = match host.call_plugin(env.clone()).await {
+                    Ok(v) => v.get("error").and_then(|e| e.get("code")).and_then(|c| c.as_str()) == Some("K409"),
+                    Err(_) => false,
+                };
+                if !hit409 {
+                    break;
+                }
+                tries += 1;
+                if tries >= 120 {
+                    push_front(&sid, it);
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+        }
+    });
+}

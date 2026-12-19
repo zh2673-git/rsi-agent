@@ -1,0 +1,8 @@
+{
+  "id": "T2-BUG2-4",
+  "description": "BUG-2d: spawn_pump 自续不再嵌套 tokio::spawn（spawn_pump 自身已 spawn）",
+  "file": "runtime/crates/agent-loop/src/queue.rs",
+  "anchor_file": "blocks/t2-queue-spawnfix-old.txt",
+  "patch_file": "blocks/t2-queue-spawnfix.txt",
+  "order": -5
+}

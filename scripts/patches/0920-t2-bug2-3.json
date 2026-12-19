@@ -1,0 +1,8 @@
+{
+  "id": "T2-BUG2-3",
+  "description": "BUG-2c: spawn_pump 非 K409/耗尽回队首+死信+自续，附 3 个单测",
+  "file": "runtime/crates/agent-loop/src/queue.rs",
+  "anchor_file": "blocks/t2-queue-spawn-old.txt",
+  "patch_file": "blocks/t2-queue-spawn.txt",
+  "order": -10
+}

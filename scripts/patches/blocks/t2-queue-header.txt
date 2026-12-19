@@ -1,0 +1,24 @@
+//! Q 轮 Phase 3：服务端显式队列（跨标签页一致、可观测、可取消）。
+//!
+//! 设计取舍（与方案 §2.4 / 00-PLAN P2 旧裁决一致）：
+//! - **裸并发** `POST /api/chat` 同 session 仍由 `session_chats` 闸返回 K409，不排队；
+//! - 只有显式 `queue/enqueue` 入口的指令才被串行化——「显式队列 vs 隐式排队」不冲突；
+//! - 状态放进程内全局 `Mutex<HashMap>`（不放插件结构体：它有两处构造点 + 单测直构，
+//!   加字段会破坏既有测试）。`concurrent:false` 的 memory 语义不变。
+//! - 有界：每会话 ≤20 项、单条 ≤64KB、pump 重试有上限；destroy 清空（时空闭环）。
+//! - steer 是独立的软注入缓冲：轮次边界由 `chat_run` 取走注入当前工作集，
+//!   不新开 chat、不写 `user` trace 事件（不污染回滚的 user 计数与事件 type 全集）。
+//! - BUG-2（2026-09-20）：非 K409 失败/重试耗尽不再静默丢项——失败项 push_front 回队首，
+//!   死信写 `.rsi/queue-dead-letter.jsonl`，pump 自续；push_front 不再清除 pump 标志。
+use agent_kernel_sdk::{Envelope, HostApi, PluginId};
+use serde_json::{json, Value};
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
+
+const MAX_ITEMS_PER_SESSION: usize = 20;
+const MAX_TEXT_BYTES: usize = 64 * 1024;
+/// K409 退避重试上限：250ms × 120 = 30s，与旧实现同口径，耗尽后不再停摆。
+const MAX_K409_RETRIES: u32 = 120;
+/// 死信留痕（相对工作区根）：只追加，便于事后查「哪项为何没被消费」。
+const DEAD_LETTER_PATH: &str = ".rsi/queue-dead-letter.jsonl";

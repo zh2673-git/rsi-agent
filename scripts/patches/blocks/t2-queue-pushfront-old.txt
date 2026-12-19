@@ -1,0 +1,9 @@
+/// 重试耗尽把队首放回（防极端竞态下丢项）。
+pub fn push_front(sid: &str, it: QueueItem) {
+    let mut m = lock();
+    let s = m.entry(sid.to_string()).or_default();
+    if s.items.len() < MAX_ITEMS_PER_SESSION {
+        s.items.push_front(it);
+    }
+    s.pump = false;
+}

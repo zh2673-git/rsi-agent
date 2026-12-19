@@ -1,0 +1,3 @@
+                if should_spawn_pump(&sid) {
+                    tokio::spawn(spawn_pump(host.clone(), sid.clone()));
+                }

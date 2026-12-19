@@ -1,0 +1,91 @@
+/// 单消费者：逐条派发 chat；偶发 K409（裸 chat 竞态）有限重试；
+/// 非 K409 失败或重试耗尽均 push_front 回队首 + 死信留痕，且 spawn 自续（绝不静默丢项/停摆）。
+pub fn spawn_pump(host: Arc<dyn HostApi>, sid: String) {
+    tokio::spawn(async move {
+        loop {
+            let Some(it) = next_item(&sid) else { break };
+            let env = Envelope::new(PluginId::new(crate::ID), item_payload(&sid, &it));
+            let mut tries = 0u32;
+            let outcome;
+            loop {
+                let result = host.call_plugin(env.clone()).await
+                    .map_err(|e| format!("{:?}", e));
+                match classify_dispatch(&result) {
+                    "retry" => {
+                        tries += 1;
+                        if tries >= MAX_K409_RETRIES {
+                            outcome = "k409_exhausted";
+                            break;
+                        }
+                        tokio::time::sleep(Duration::from_millis(250)).await;
+                    }
+                    "failed" => { outcome = "call_failed"; break; }
+                    _ => { outcome = "done"; break; }
+                }
+            }
+            if outcome != "done" {
+                if !push_front(&sid, it.clone()) {
+                    dead_letter(&sid, &it, "queue_full_on_requeue");
+                } else {
+                    dead_letter(&sid, &it, outcome);
+                }
+                // pump 自续：next_item 未清空泵（失败路径不经过空队列分支），
+                // 但显式再 ensure 一次可覆盖「本次消费后恰有并发 enqueue 取走 pump」的竞态。
+                if should_spawn_pump(&sid) {
+                    tokio::spawn(spawn_pump(host.clone(), sid.clone()));
+                }
+                break;
+            }
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(id: &str) -> QueueItem {
+        QueueItem { id: id.into(), text: "x".into(), attachments: None, target: "followup".into() }
+    }
+
+    #[test]
+    fn classify_non_k409_is_not_retry() {
+        assert_eq!(classify_dispatch(&Ok(json!({"ok": true}))), "done");
+        assert_eq!(classify_dispatch(&Ok(json!({"error": {"code": "K409"}}))), "retry");
+        assert_eq!(classify_dispatch(&Err("boom".into())), "failed");
+    }
+
+    #[test]
+    fn push_front_keeps_item_and_pump_can_reacquire() {
+        let sid = "test-bug2-requeue";
+        let _ = lock().remove(sid);
+        assert!(enqueue(sid, "a".into(), None, "followup").is_ok());
+        assert!(should_spawn_pump(sid));
+        let it = next_item(sid).expect("item present");
+        assert!(push_front(sid, it));
+        // 队列仍有项，pump 标志未清（失败路径不经过 next_item 的空分支），不得再 spawn 第二个消费者
+        assert!(!should_spawn_pump(sid));
+        assert_eq!(status(sid)["pending"].as_array().map(|a| a.len()), Some(1));
+        let _ = next_item(sid);
+        assert!(next_item(sid).is_none()); // 空队列清泵
+        assert!(enqueue(sid, "b".into(), None, "followup").is_ok());
+        assert!(should_spawn_pump(sid)); // 可重新获得消费者——不永久停摆
+        let _ = clear(sid);
+        let _ = lock().remove(sid);
+    }
+
+    #[test]
+    fn push_front_full_queue_does_not_overwrite() {
+        let sid = "test-bug2-full";
+        let _ = lock().remove(sid);
+        for i in 0..MAX_ITEMS_PER_SESSION {
+            assert!(enqueue(sid, format!("i{}", i), None, "followup").is_ok());
+        }
+        assert!(!push_front(sid, item("overflow")));
+        let pend = status(sid)["pending"].as_array().unwrap().clone();
+        assert_eq!(pend.len(), MAX_ITEMS_PER_SESSION);
+        assert!(pend.iter().all(|v| v["id"] != "overflow"));
+        let _ = clear(sid);
+        let _ = lock().remove(sid);
+    }
+}

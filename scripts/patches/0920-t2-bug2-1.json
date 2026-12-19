@@ -1,0 +1,8 @@
+{
+  "id": "T2-BUG2-1",
+  "description": "BUG-2a: queue.rs 头注释与常量（死信/重试上限）",
+  "file": "runtime/crates/agent-loop/src/queue.rs",
+  "anchor_file": "blocks/t2-queue-header-old.txt",
+  "patch_file": "blocks/t2-queue-header.txt",
+  "order": -30
+}
