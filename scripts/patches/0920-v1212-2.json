@@ -1,0 +1,7 @@
+{
+  "id": "V1212-2",
+  "description": "bump 0.2.12: runtime/Cargo.lock react-agent-agent-loop",
+  "file": "runtime/Cargo.lock",
+  "anchor": "name = \"react-agent-agent-loop\"\nversion = \"0.2.11\"",
+  "patch": "name = \"react-agent-agent-loop\"\nversion = \"0.2.12\""
+}

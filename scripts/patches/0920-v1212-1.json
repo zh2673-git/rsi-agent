@@ -1,0 +1,7 @@
+{
+  "id": "V1212-1",
+  "description": "bump 0.2.12: runtime/Cargo.toml 包版本",
+  "file": "runtime/Cargo.toml",
+  "anchor": "version = \"0.2.11\"\nedition = \"2021\"",
+  "patch": "version = \"0.2.12\"\nedition = \"2021\""
+}
