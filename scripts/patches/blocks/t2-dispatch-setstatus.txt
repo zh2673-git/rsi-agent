@@ -1,0 +1,5 @@
+    if !status.is_open() {
+        d.finished = Some(Instant::now());
+        // BUG-3：终态立即落盘，不等进程退出（否则重启后查不到这条派活的结果）。
+        persist_delivery(d);
+    }

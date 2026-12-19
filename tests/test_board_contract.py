@@ -589,6 +589,21 @@ class ChildWindowBoardTest(unittest.TestCase):
             self.assertTrue(order[0] != -1 and order[1] != -1, f"{rel} 两个 env 都要有")
             self.assertLess(order[0], order[1], f"{rel}: RSI_HOME 必须优先于 WORKSPACE_ROOT")
 
+    def test_bug3_stale_annotation_is_read_only(self):
+        """BUG-3：doing 任务超阈值只标注 stale=True，不改 status、不写板。"""
+        import importlib.util
+        from datetime import datetime as DT, timedelta as TD, timezone as TZ
+        spec = importlib.util.spec_from_file_location("board_bug3", BOARD_PY)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        old = (DT.now(TZ.utc) - TD(minutes=30)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        fresh = mod.now_iso()
+        self.assertTrue(mod.task_is_stale({"status": "doing", "updated_at": old}))
+        self.assertFalse(mod.task_is_stale({"status": "doing", "updated_at": fresh}))
+        self.assertFalse(mod.task_is_stale({"status": "done", "updated_at": old}))
+        self.assertFalse(mod.task_is_stale({"status": "doing", "updated_at": ""}))
+        self.assertEqual(mod.stale_minutes(), 20)
+
 
 if __name__ == "__main__":
     unittest.main()

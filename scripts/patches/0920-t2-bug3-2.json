@@ -1,0 +1,8 @@
+{
+  "id": "T2-BUG3-2",
+  "description": "BUG-3b: set_status 终态时调用 persist_delivery",
+  "file": "runtime/crates/host/src/dispatch.rs",
+  "anchor_file": "blocks/t2-dispatch-setstatus-old.txt",
+  "patch_file": "blocks/t2-dispatch-setstatus.txt",
+  "order": -20
+}

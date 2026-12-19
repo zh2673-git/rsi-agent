@@ -220,6 +220,28 @@ def now_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def stale_minutes() -> int:
+    """BUG-3：doing 任务多久没更新算 stale（默认 20 分钟，RSI_BOARD_STALE_MINUTES 可配）。"""
+    try:
+        return max(1, int(os.environ.get("RSI_BOARD_STALE_MINUTES", "20")))
+    except (TypeError, ValueError):
+        return 20
+
+
+def task_is_stale(t: dict) -> bool:
+    """只标注不改状态：任务仍 doing 且 updated_at 距今超过阈值即 True。"""
+    if str(t.get("status", "")) != "doing":
+        return False
+    raw = str(t.get("updated_at", "") or "")
+    if not raw:
+        return False
+    try:
+        ts = datetime.strptime(raw[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return False
+    return (datetime.now(timezone.utc) - ts).total_seconds() > stale_minutes() * 60
+
+
 def today() -> str:
     return datetime.now().strftime("%Y%m%d")
 
@@ -1081,11 +1103,15 @@ def cmd_list(args: argparse.Namespace) -> dict:
                                          str(t.get("updated_at", ""))), reverse=False)
     order = {s: i for i, s in enumerate(TASK_STATUSES)}
     tasks = sorted(tasks, key=lambda t: order.get(str(t.get("status", "planning")), 99))
+    # BUG-3：只标注不改状态——doing 任务超阈值没更新即 stale=True（前端/ agent 据此催进度）。
+    for t in tasks:
+        t["stale"] = task_is_stale(t)
     if args.compact:
-        tasks = [{k: t.get(k) for k in ("id", "title", "status", "priority", "progress", "workspace")}
+        tasks = [{k: t.get(k) for k in ("id", "title", "status", "priority", "progress", "workspace", "stale")}
                  for t in tasks]
     out = {"ok": True, "path": str(board_path()), "tasks": tasks, "total": len(tasks),
-           "workspace": want or None, "current_workspace": workspace_tag()}
+           "workspace": want or None, "current_workspace": workspace_tag(),
+           "stale_minutes": stale_minutes()}
     if board.get("corrupt"):
         out["corrupt"] = True
         out["note"] = "board.json 解析失败，已按空板返回；原文件未改动，请人工核对"

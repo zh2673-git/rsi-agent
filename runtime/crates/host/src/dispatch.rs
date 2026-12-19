@@ -222,6 +222,8 @@ pub(crate) fn set_status(
     }
     if !status.is_open() {
         d.finished = Some(Instant::now());
+        // BUG-3：终态立即落盘，不等进程退出（否则重启后查不到这条派活的结果）。
+        persist_delivery(d);
     }
     // 淘汰最旧的已结束条目；在办条目一条都不动（否则用户看不到正在跑的活）。
     let mut closed: Vec<(u64, String)> = map
@@ -286,7 +288,34 @@ pub(crate) async fn wait_for_turn(agent: &str, session_id: &str, my_delivery_id:
     }
 }
 
+/// BUG-3：投递终态落盘（`.rsi/dispatch-deliveries.jsonl`，只追加）。
+/// 进程内存登记表重启即失；落盘让「这条派活的最终状态/时间」可事后核对，
+/// 也是 board.py stale 标注判定「最近有无回执」的数据源之一。失败只 warn，不影响主流程。
+fn persist_delivery(d: &Delivery) {
+    let root = std::env::var("WORKSPACE_ROOT").unwrap_or_else(|_| ".".into());
+    let path = std::path::Path::new(&root).join(".rsi/dispatch-deliveries.jsonl");
+    let line = json!({
+        "delivery_id": d.delivery_id,
+        "agent": d.agent,
+        "session_id": d.session_id,
+        "workspace": d.workspace,
+        "origin_session": d.origin_session,
+        "task_id": d.task_id,
+        "status": d.status.as_str(),
+        "created_ms": d.created_ms,
+        "finished_ms": d.finished.map(|_| now_ms()),
+        "error": d.error,
+    });
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        let _ = writeln!(f, "{}", line);
+    } else {
+        tracing::warn!(target: "dispatch", delivery_id = %d.delivery_id, "投递终态落盘失败");
+    }
+}
+
 /// 起投递任务：**立即返回**，真正往返在 `tokio::spawn` 里。
+
 ///
 /// `host` 用于回执写 trace 与唤醒队列；拿不到 `host` 时（插件未 init）只登记不唤醒——
 /// 宁可少一次唤醒，也不要凭空造一条「看起来跑完了」的回执。

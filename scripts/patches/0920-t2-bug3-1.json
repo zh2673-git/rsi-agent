@@ -1,0 +1,8 @@
+{
+  "id": "T2-BUG3-1",
+  "description": "BUG-3a: dispatch.rs 终态落盘 persist_delivery",
+  "file": "runtime/crates/host/src/dispatch.rs",
+  "anchor": "/// 起投递任务：**立即返回**，真正往返在 `tokio::spawn` 里。",
+  "patch_file": "blocks/t2-dispatch-persist.txt",
+  "order": -30
+}

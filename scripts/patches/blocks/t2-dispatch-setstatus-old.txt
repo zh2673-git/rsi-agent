@@ -1,0 +1,3 @@
+    if !status.is_open() {
+        d.finished = Some(Instant::now());
+    }
