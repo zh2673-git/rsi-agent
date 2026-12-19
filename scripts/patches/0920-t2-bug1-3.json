@@ -1,0 +1,8 @@
+{
+  "id": "T2-BUG1-3",
+  "description": "BUG-1c: start 在 post_chat 前等同目标在办结束（消除 K409）",
+  "file": "runtime/crates/host/src/dispatch.rs",
+  "anchor_file": "blocks/t2-dispatch-start-old.txt",
+  "patch_file": "blocks/t2-dispatch-start.txt",
+  "order": -10
+}

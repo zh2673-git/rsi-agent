@@ -1,0 +1,20 @@
+    /// K1/K2：task_id 从 DispatchPlan 进 Delivery，随 /api/dispatch item 透传；
+    /// 未带 task_id 的旧式 plan 必须得到 null（读侧向后兼容）。
+    #[test]
+    fn task_id_is_carried_and_missing_is_null() {
+        let sid = "t-taskid";
+        let mut with = plan(sid, "worker-a");
+        with.task_id = Some("T-20261219-27".to_string());
+        let id = begin(&with);
+        let items = snapshot(Some(sid), 10);
+        assert_eq!(items[0]["task_id"], json!("T-20261219-27"));
+        assert_eq!(items[0]["delivery_id"], json!(id));
+
+        let mut without = plan(sid, "worker-b");
+        without.task_id = None;
+        begin(&without);
+        let all = snapshot(Some(sid), 10);
+        let none_item = all.iter().find(|v| v["agent"] == json!("worker-b")).unwrap();
+        assert_eq!(none_item["task_id"], Value::Null, "缺字段必须是 null，不能是空串或省略");
+    }
+}

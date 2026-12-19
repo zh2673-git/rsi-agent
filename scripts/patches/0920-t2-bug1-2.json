@@ -1,0 +1,8 @@
+{
+  "id": "T2-BUG1-2",
+  "description": "BUG-1b: wait_for_turn 同目标串行化等待",
+  "file": "runtime/crates/host/src/dispatch.rs",
+  "anchor_file": "blocks/t2-dispatch-anchor.txt",
+  "patch_file": "blocks/t2-dispatch-wait.txt",
+  "order": -20
+}

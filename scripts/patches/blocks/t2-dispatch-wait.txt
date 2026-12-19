@@ -1,0 +1,26 @@
+    items.into_iter().take(limit.max(1)).map(Delivery::to_json).collect()
+}
+
+/// BUG-1：同目标（agent + session_id）串行化——等早于我的在办投递结束再放行，
+/// 避免第二个 dispatch 打同一个 session 触发 K409。只看 registry，不探活、不改状态。
+/// 返回 false 表示我自己被淘汰（取消），调用方应直接结束。
+pub(crate) async fn wait_for_turn(agent: &str, session_id: &str, my_delivery_id: &str) -> bool {
+    loop {
+        let (blocked, mine_exists) = {
+            let Ok(map) = registry().lock() else { return true };
+            let Some(mine) = map.get(my_delivery_id) else { return false };
+            let mine_created = mine.created_ms;
+            let blocked = map.values().any(|d|
+                d.delivery_id != my_delivery_id
+                && d.status.is_open()
+                && d.created_ms < mine_created
+                && d.agent == agent
+                && d.session_id == session_id
+            );
+            (blocked, true)
+        };
+        let _ = mine_exists;
+        if !blocked { return true; }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+}

@@ -1,0 +1,8 @@
+{
+  "id": "T2-BUG1-1",
+  "description": "BUG-1a: dispatch.rs 导入 Duration",
+  "file": "runtime/crates/host/src/dispatch.rs",
+  "anchor": "use std::time::{Instant, SystemTime, UNIX_EPOCH};",
+  "patch": "use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};",
+  "order": -30
+}

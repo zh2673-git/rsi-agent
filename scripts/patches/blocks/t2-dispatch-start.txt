@@ -1,0 +1,21 @@
+    tokio::spawn(async move {
+        let DispatchPlan {
+            port,
+            agent,
+            session_id,
+            message,
+            timeout_ms,
+            origin_session,
+            ..
+        } = plan;
+        // BUG-1：同目标（agent + session）已有更早的在办投递时先排队等它结束，
+        // 不并发打同一个 session（根因：to_session 固定键 → 第二个请求 K409 直接失败）。
+        // 等待期间自己保持 Pending（仍是 open），靠 created_ms 只认「更早的」避免自锁。
+        let waited = wait_for_turn(&agent, &session_id, &delivery_id).await;
+        if !waited {
+            set_status(&delivery_id, Status::Failed, Some(json!({
+                "code": "K409", "message": "同目标投递被取消（等待期间登记项已淘汰）"
+            })), None);
+            return;
+        }
+        set_status(&delivery_id, Status::Running, None, None);

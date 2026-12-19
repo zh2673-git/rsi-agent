@@ -29,7 +29,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// 缺省投递预算：30 分钟。
 ///
@@ -262,13 +262,36 @@ pub(crate) fn snapshot(origin_session: Option<&str>, limit: usize) -> Vec<Value>
     items.into_iter().take(limit.max(1)).map(Delivery::to_json).collect()
 }
 
+/// BUG-1：同目标（agent + session_id）串行化——等早于我的在办投递结束再放行，
+/// 避免第二个 dispatch 打同一个 session 触发 K409。只看 registry，不探活、不改状态。
+/// 返回 false 表示我自己被淘汰（取消），调用方应直接结束。
+pub(crate) async fn wait_for_turn(agent: &str, session_id: &str, my_delivery_id: &str) -> bool {
+    loop {
+        let (blocked, mine_exists) = {
+            let Ok(map) = registry().lock() else { return true };
+            let Some(mine) = map.get(my_delivery_id) else { return false };
+            let mine_created = mine.created_ms;
+            let blocked = map.values().any(|d|
+                d.delivery_id != my_delivery_id
+                && d.status.is_open()
+                && d.created_ms < mine_created
+                && d.agent == agent
+                && d.session_id == session_id
+            );
+            (blocked, true)
+        };
+        let _ = mine_exists;
+        if !blocked { return true; }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+}
+
 /// 起投递任务：**立即返回**，真正往返在 `tokio::spawn` 里。
 ///
 /// `host` 用于回执写 trace 与唤醒队列；拿不到 `host` 时（插件未 init）只登记不唤醒——
 /// 宁可少一次唤醒，也不要凭空造一条「看起来跑完了」的回执。
 pub(crate) fn start(host: Option<Arc<dyn HostApi>>, delivery_id: String, plan: DispatchPlan) {
     tokio::spawn(async move {
-        set_status(&delivery_id, Status::Running, None, None);
         let DispatchPlan {
             port,
             agent,
@@ -278,6 +301,17 @@ pub(crate) fn start(host: Option<Arc<dyn HostApi>>, delivery_id: String, plan: D
             origin_session,
             ..
         } = plan;
+        // BUG-1：同目标（agent + session）已有更早的在办投递时先排队等它结束，
+        // 不并发打同一个 session（根因：to_session 固定键 → 第二个请求 K409 直接失败）。
+        // 等待期间自己保持 Pending（仍是 open），靠 created_ms 只认「更早的」避免自锁。
+        let waited = wait_for_turn(&agent, &session_id, &delivery_id).await;
+        if !waited {
+            set_status(&delivery_id, Status::Failed, Some(json!({
+                "code": "K409", "message": "同目标投递被取消（等待期间登记项已淘汰）"
+            })), None);
+            return;
+        }
+        set_status(&delivery_id, Status::Running, None, None);
         let agent_for_io = agent.clone();
         let sid_for_io = session_id.clone();
         // 复用 agents.rs 的 post_chat：同一份 TCP/解析/错误形状，不抄第二份。
@@ -587,5 +621,22 @@ mod tests {
         let all = snapshot(Some(sid), 10);
         let none_item = all.iter().find(|v| v["agent"] == json!("worker-b")).unwrap();
         assert_eq!(none_item["task_id"], Value::Null, "缺字段必须是 null，不能是空串或省略");
+    }
+
+    /// BUG-1：同目标串行化——不同 agent/不同 session 不阻塞；自己也不该阻塞自己。
+    #[tokio::test]
+    async fn wait_for_turn_ignores_other_targets_and_self() {
+        let sid = "t-wait-turn";
+        let mine = begin(&plan(sid, "worker-a"));
+        // 同一 agent、不同 session：不阻塞；不同 agent、同 session：不阻塞。
+        assert!(wait_for_turn("worker-a", sid, &mine).await);
+        let other = begin(&plan(sid, "worker-other"));
+        assert!(wait_for_turn("worker-other", sid, &other).await);
+        let other_session = begin(&plan("t-other-session", "worker-a"));
+        assert!(wait_for_turn("worker-a", "t-other-session", &other_session).await);
+        // 清理，避免污染其它测试
+        set_status(&mine, Status::Done, None, None);
+        set_status(&other, Status::Done, None, None);
+        set_status(&other_session, Status::Done, None, None);
     }
 }

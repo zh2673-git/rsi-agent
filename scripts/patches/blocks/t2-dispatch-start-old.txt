@@ -1,0 +1,11 @@
+    tokio::spawn(async move {
+        set_status(&delivery_id, Status::Running, None, None);
+        let DispatchPlan {
+            port,
+            agent,
+            session_id,
+            message,
+            timeout_ms,
+            origin_session,
+            ..
+        } = plan;

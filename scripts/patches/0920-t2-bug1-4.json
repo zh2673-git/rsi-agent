@@ -1,0 +1,8 @@
+{
+  "id": "T2-BUG1-4",
+  "description": "BUG-1d: wait_for_turn 单测（不同目标不阻塞，自己不阻塞自己）",
+  "file": "runtime/crates/host/src/dispatch.rs",
+  "anchor_file": "blocks/t2-dispatch-tests-old.txt",
+  "patch_file": "blocks/t2-dispatch-tests.txt",
+  "order": 0
+}
