@@ -47,6 +47,17 @@ try {
 let boardTimer = null;
 const boardOpen = new Set(); // 展开中的任务行 id（轮询重绘不丢展开态）
 
+// P4：任务行详情默认只显示 3 行摘要（状态 / verdict / 进度），全文只在弹窗主入口看。
+// `ra.dlopen` 与左栏在办共用同一个「展开详情」记忆键：缺省收起（摘要态），
+// 手动点「展开全文」写 1 才铺开；写回 0 即恢复默认。
+const TD_DETAIL_KEY = "ra.dlopen";
+let tdDetailOpen = false;
+try { tdDetailOpen = localStorage.getItem(TD_DETAIL_KEY) === "1"; } catch { tdDetailOpen = false; }
+function setTdDetailOpen(v) {
+  tdDetailOpen = !!v;
+  try { localStorage.setItem(TD_DETAIL_KEY, tdDetailOpen ? "1" : "0"); } catch { /* 隐私模式忽略 */ }
+}
+
 function boardEsc(s) { return esc(String(s ?? "")); }
 
 function boardReq(method, url, body) {
@@ -521,46 +532,28 @@ function checkLine(c) {
 }
 
 function fillTaskDetail(box, t) {
-  const plan = (t.plan ?? []).map((s) => `<li><span class="pdot ${boardEsc(s.status)}"></span>${boardEsc(s.step)}</li>`).join("");
-  const acc = (t.acceptance ?? []).map((a) => `<li>${boardEsc(a)}</li>`).join("");
-  const checks = (t.checks ?? []).map(checkLine).join("");
+  // P4（§5.1）：侧栏任务行只保留 3 行摘要——状态 / verdict / 进度。
+  // 原 12 类字段（结果/目标/计划/验收/可执行检查/人财物/进度备注/产物/id）
+  // 与弹窗 winTaskCard 完全重复，且把左侧首屏撑过一屏。全文走弹窗主入口；
+  // `ra.dlopen` 记忆「展开全文」开关，缺省收起。
   const ev = t.evaluation ?? {};
-  const res = t.resourcing ?? {};
-  // G5（I-20261108-04 第 3 条）：**结论放最前**，且分两条线。
-  // 用户原话：「任务完成后其实应该是两条线。一条是确认任务是否专业的、按照计划、需求
-  // 完成了。另一条是需要把任务的结果通俗化的呈现出来，这才是看板的终极意义」。
-  // 所以顺序是：先说给人听的（一句话，白话），再说给 agent 看的（专业结论）。
-  // 之前的详情页一上来是「目标 / 计划 / 验收标准」——全是过程，看完仍不知道做成了没有。
-  const outs = t.outcomes ?? {};
-  const briefTxt = String(outs.brief ?? "").trim();
-  const proTxt = String(outs.pro ?? "").trim();
-  const outcomeBlock = (briefTxt || proTxt)
-    ? `<div class="dsec doutcome">` +
-      (briefTxt ? `<b>结果</b><p class="obrief">${boardEsc(briefTxt)}</p>` : "") +
-      (proTxt ? `<details class="opro"><summary>专业结论（给 agent 归纳用）</summary><p>${boardEsc(proTxt)}</p></details>` : "") +
-      `</div>`
-    : t.status === "done"
-      ? `<div class="dsec doutcome"><b>结果</b><p class="obrief empty-inline">这件已完成，但没有留下结论——「完成了」不等于「结果是什么」</p></div>`
-      : "";
+  const verdict = ev.verdict ? (VERDICT_LABEL[ev.verdict] ?? ev.verdict) : "未跑";
+  const verdictBits = [String(verdict)];
+  if (ev.pass || ev.fail || ev.skip) verdictBits.push(`pass ${Number(ev.pass)} / fail ${Number(ev.fail)} / skip ${Number(ev.skip)}`);
+  const progress = t.progress?.done != null && t.progress?.total != null
+    ? `${Number(t.progress.done)}/${Number(t.progress.total)}` : "—";
+  const status = t.status ?? "planning";
   box.innerHTML =
-    outcomeBlock +
-    (t.goal ? `<div class="dsec"><b>目标</b><p>${boardEsc(t.goal)}</p></div>` : "") +
-    (plan ? `<div class="dsec"><b>计划</b><ul class="dplan">${plan}</ul></div>` : "") +
-    (acc ? `<div class="dsec"><b>验收标准</b><ul class="dacc">${acc}</ul></div>` : "") +
-    (checks
-      ? `<div class="dsec"><b>可执行检查</b><ul class="dchecks">${checks}</ul>` +
-        `<p class="dverdict v-${boardEsc(ev.verdict ?? "none")}">结论 ${boardEsc(VERDICT_LABEL[ev.verdict] ?? ev.verdict ?? "未跑")}` +
-        (ev.pass || ev.fail || ev.skip ? ` · pass ${Number(ev.pass)} / fail ${Number(ev.fail)} / skip ${Number(ev.skip)}` : "") +
-        (ev.ran_at ? ` · ${boardEsc(ev.ran_at)}` : "") + `</p></div>`
-      : "") +
-    `<div class="dsec"><b>人财物</b><p>模型 ${boardEsc(res.model ?? "current")} · 力度 ${boardEsc(res.effort ?? "medium")}` +
-    (res.skills?.length ? ` · 技能 ${boardEsc(res.skills.join("、"))}` : "") +
-    (res.tools?.length ? ` · 工具 ${boardEsc(res.tools.join("、"))}` : "") + `</p></div>` +
-    (t.progress?.note ? `<div class="dsec"><b>进度备注</b><p>${boardEsc(t.progress.note)}</p></div>` : "") +
-    ((t.artifacts ?? []).length
-      ? `<div class="dsec"><b>产物</b><p>${t.artifacts.map((a) => `<a href="/files/${encodeURI(a)}" target="_blank" rel="noopener">${boardEsc(a.split("/").pop())}</a>`).join(" · ")}</p></div>`
-      : "") +
-    `<div class="dsec"><span class="did">${boardEsc(t.id)}</span></div>`;
+    `<div class="dsec tsum"><b>状态</b><span class="tsum-v">${boardEsc(status)}</span></div>` +
+    `<div class="dsec tsum"><b>verdict</b><span class="tsum-v v-${boardEsc(ev.verdict ?? "none")}">${boardEsc(verdictBits.join(" · "))}</span></div>` +
+    `<div class="dsec tsum"><b>进度</b><span class="tsum-v">${progress}</span></div>` +
+    `<button type="button" class="tdetail-full" title="在弹窗中查看完整任务卡">展开全文 ↗</button>`;
+  const btn = box.querySelector(".tdetail-full");
+  if (btn) btn.onclick = (e) => {
+    e.stopPropagation();
+    setTdDetailOpen(true);
+    if (typeof window.openTaskCardById === "function") window.openTaskCardById(t.id);
+  };
 }
 
 function toggleTaskDetail(row, t) {
