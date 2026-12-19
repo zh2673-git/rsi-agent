@@ -71,6 +71,16 @@ impl AgentLoopPlugin {
             .map(str::trim)
             .filter(|s| !s.is_empty());
 
+        // K1：被派任务ID（可选）。透传给 host，写进 Delivery / 回执，让派活行能跳任务卡。
+        // 非法/缺失一律 null，不编造；读侧缺字段即 null（向后兼容）。
+        let task_id = tc
+            .arguments
+            .get("task_id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+
         // trace：前端据此画「派给了谁」。事件名与 `call_agent` 的 `agent_call` **分开**——
         // 一个是「我等着它答」，一个是「我已经往下走了」，在时间轴上不是同一种框。
         self.trace(
@@ -97,6 +107,9 @@ impl AgentLoopPlugin {
         }
         if let Some(t) = tc.arguments.get("timeout_ms").and_then(Value::as_u64) {
             payload["timeout_ms"] = json!(t);
+        }
+        if let Some(tid) = task_id {
+            payload["task_id"] = json!(tid);
         }
         // deadline 只约束**这一次调用**（校验 + 目标解析 + 登记），不约束对面跑多久：
         // 投递是异步的，把对面的预算塞进本调用的 deadline 等于让「对面在跑」变成超时失败。
@@ -149,6 +162,7 @@ fn dispatch_success_result(v: &Value) -> Value {
         // 区分「复用已有窗」与「顺手拉起一个窗」的字段，必须原样交给模型——
         // 漏掉它就与 dispatch_agent_spec() 里的 auto_ensured 说明自相矛盾。
         "auto_ensured": v.get("auto_ensured").cloned().unwrap_or(Value::Null),
+        "task_id": v.get("task_id").cloned().unwrap_or(Value::Null),
         // 明确告诉模型「现在**不要**等」：它会看到 ok:true 就想去取结果，
         // 而结果还没产生。这一行是行为约束，不是装饰。
         "note": "已投递，对面正在跑。**不要**在这里等结果，也不要重复派活；\
@@ -182,7 +196,8 @@ yourself and must never fall back to doing the work locally."
                 "message": {"type": "string", "description": "Self-contained task description with all needed context; the target agent cannot see this conversation"},
                 "name": {"type": "string", "description": "Optional instance name; omit to use whichever instance owns the workspace"},
                 "session_id": {"type": "string", "description": "Optional conversation key on the target side; reuse it to continue the same thread (default: derived from your instance and the target)"},
-                "timeout_ms": {"type": "integer", "description": "Optional budget for the remote turn (default 1800000 = 30min). A timeout is a STATUS, not a failure: the target may still be running"}
+                "timeout_ms": {"type": "integer", "description": "Optional budget for the remote turn (default 1800000 = 30min). A timeout is a STATUS, not a failure: the target may still be running"},
+                "task_id": {"type": "string", "description": "Optional task id this dispatch belongs to (e.g. T-20261219-27); carried into the receipt so the dispatch row can link to the task card"}
             },
             "required": ["workspace", "message"]
         }),
@@ -251,5 +266,19 @@ mod tests {
         let out = dispatch_success_result(&json!({"ok": true}));
         assert!(out.get("auto_ensured").is_some(), "缺字段时也要保留 key");
         assert_eq!(out["auto_ensured"], Value::Null);
+    }
+
+    /// K1：task_id 必须与 auto_ensured 同口径转发——有值原样给，缺省保留 key=null。
+    #[test]
+    fn success_result_forwards_task_id_nullable() {
+        let out = dispatch_success_result(&json!({"ok": true, "task_id": "T-20261219-27"}));
+        assert_eq!(out["task_id"], json!("T-20261219-27"));
+        let missing = dispatch_success_result(&json!({"ok": true}));
+        assert!(missing.get("task_id").is_some(), "缺 task_id 也要保留 key");
+        assert_eq!(missing["task_id"], Value::Null);
+        let spec = dispatch_agent_spec();
+        assert!(spec.parameters["properties"].get("task_id").is_some());
+        let req = spec.parameters["required"].as_array().expect("required 数组");
+        assert!(!req.iter().any(|v| v.as_str() == Some("task_id")), "task_id 可选，不进 required");
     }
 }

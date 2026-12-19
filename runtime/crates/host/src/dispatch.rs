@@ -84,6 +84,8 @@ struct Delivery {
     workspace: String,
     origin_instance: String,
     origin_session: String,
+    /// 可选：被派任务ID（K1），随回执与 /api/dispatch item 透传；缺省 None => null。
+    task_id: Option<String>,
     status: Status,
     created_ms: u64,
     started: Instant,
@@ -113,6 +115,8 @@ impl Delivery {
             // origin 形状与 `dispatch` 入参的 `origin{instance,session}` 对齐，
             // 使「同一个对象进、同一个对象出」——前端不必记两套字段名。
             "origin": { "instance": self.origin_instance, "session": self.origin_session },
+            // K2：新增字段，缺省 null；不改任何已有字段语义（读侧缺字段即 null）。
+            "task_id": self.task_id.as_deref().map(Value::from).unwrap_or(Value::Null),
         });
         if let Some(e) = &self.error {
             v["error"] = e.clone();
@@ -138,6 +142,8 @@ pub(crate) struct DispatchPlan {
     pub workspace: String,
     pub origin_instance: String,
     pub origin_session: String,
+    /// K1：可选任务ID，从 dispatch_agent 入参一路透传到 Delivery 与回执。
+    pub task_id: Option<String>,
 }
 
 fn registry() -> &'static Mutex<HashMap<String, Delivery>> {
@@ -179,6 +185,7 @@ pub(crate) fn begin(plan: &DispatchPlan) -> String {
         workspace: plan.workspace.clone(),
         origin_instance: plan.origin_instance.clone(),
         origin_session: plan.origin_session.clone(),
+        task_id: plan.task_id.clone(),
         status: Status::Pending,
         created_ms: now_ms(),
         started: Instant::now(),
@@ -338,6 +345,8 @@ async fn notify_origin(host: &Arc<dyn HostApi>, origin_session: &str, item: &Val
         "elapsed_ms": item.get("elapsed_ms").cloned().unwrap_or(Value::Null),
         "answer_preview": item.get("answer_preview").cloned().unwrap_or(Value::Null),
         "error": item.get("error").cloned().unwrap_or(Value::Null),
+        // K1：新增字段，缺 task_id 即 null（向后兼容老 item）。
+        "task_id": item.get("task_id").cloned().unwrap_or(Value::Null),
     });
     if let Err(e) = host
         .call_plugin(Envelope::new(
@@ -431,6 +440,7 @@ mod tests {
             workspace: "D:/ws".to_string(),
             origin_instance: "main".to_string(),
             origin_session: origin_session.to_string(),
+            task_id: None,
         }
     }
 
@@ -557,5 +567,25 @@ mod tests {
         assert!(!wake_text(&bad).contains("@T-"));
         let none = json!({"delivery_id":"dlv-4", "status":"done"});
         assert!(!wake_text(&none).contains("@T-"));
+    }
+
+    /// K1/K2：task_id 从 DispatchPlan 进 Delivery，随 /api/dispatch item 透传；
+    /// 未带 task_id 的旧式 plan 必须得到 null（读侧向后兼容）。
+    #[test]
+    fn task_id_is_carried_and_missing_is_null() {
+        let sid = "t-taskid";
+        let mut with = plan(sid, "worker-a");
+        with.task_id = Some("T-20261219-27".to_string());
+        let id = begin(&with);
+        let items = snapshot(Some(sid), 10);
+        assert_eq!(items[0]["task_id"], json!("T-20261219-27"));
+        assert_eq!(items[0]["delivery_id"], json!(id));
+
+        let mut without = plan(sid, "worker-b");
+        without.task_id = None;
+        begin(&without);
+        let all = snapshot(Some(sid), 10);
+        let none_item = all.iter().find(|v| v["agent"] == json!("worker-b")).unwrap();
+        assert_eq!(none_item["task_id"], Value::Null, "缺字段必须是 null，不能是空串或省略");
     }
 }

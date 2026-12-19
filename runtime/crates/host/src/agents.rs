@@ -249,7 +249,6 @@ impl AgentsPlugin {
                 return err("K500", &format!("dispatch 目标解析任务失败: {e}"), None)
             }
         };
-
         let session_id = payload
             .get("session_id")
             .and_then(Value::as_str)
@@ -257,6 +256,14 @@ impl AgentsPlugin {
             .filter(|s| !s.is_empty())
             .map(str::to_string)
             .unwrap_or_else(|| to_session(&agent));
+
+        // K1：task_id 原样带进 DispatchPlan（缺省 null，不改其他字段语义）。
+        let task_id = payload
+            .get("task_id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
         let plan = crate::dispatch::DispatchPlan {
             port,
             agent: agent.clone(),
@@ -266,6 +273,7 @@ impl AgentsPlugin {
             workspace: workspace.clone(),
             origin_instance,
             origin_session,
+            task_id: task_id.clone(),
         };
         let delivery_id = crate::dispatch::begin(&plan);
         // host 拿不到（插件未 init）时只登记不唤醒：少一次唤醒好过凭空造一条假回执。
@@ -280,6 +288,7 @@ impl AgentsPlugin {
             // 明确告诉调用方「这个窗是我刚拉起来的」：模型据此不再自己去找窗/建窗，
             // 也是唯一能在日志里区分「复用已有窗」与「顺手拉起一个窗」的字段。
             "auto_ensured": auto_ensured,
+            "task_id": json!(task_id.clone()),
         })
     }
 
