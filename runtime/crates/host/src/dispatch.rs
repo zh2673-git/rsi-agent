@@ -381,6 +381,22 @@ fn wake_text(item: &Value) -> String {
         elapsed / 60_000,
         (elapsed % 60_000) / 1000
     );
+    // K3(a)（§3.2）：回执用户文本里带 @T-<任务ID>，让 extract_refs 能把这条回执
+    // 与看板任务绑起来（board/link 侧读侧已支持，无需新字段）。严格按 board_ctx
+    // 的 @T-YYYYMMDD-NN 形状输出；非法/缺失 task_id 就不写，绝不编一个出来。
+    if let Some(tid) = item.get("task_id").and_then(Value::as_str) {
+        let tid = tid.trim();
+        let valid = tid.strip_prefix("T-")
+            .map(|rest| {
+                let (d, n) = rest.split_once('-').unwrap_or(("", ""));
+                d.len() == 8 && d.bytes().all(|b| b.is_ascii_digit())
+                    && (2..=3).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit())
+            })
+            .unwrap_or(false);
+        if valid {
+            text = format!("@{tid} {text}");
+        }
+    }
     if let Some(a) = item.get("answer_preview").and_then(Value::as_str) {
         if !a.trim().is_empty() {
             text.push_str(&format!("\n答复摘要：{a}"));
@@ -521,5 +537,25 @@ mod tests {
         assert!(t.contains("K504"));
         assert!(t.contains("拍板"), "必须带上「能自行拍板就继续」的指令");
         assert!(t.contains("核对"), "必须带上「先核对初始需求」的指令");
+    }
+
+    #[test]
+    fn wake_text_includes_task_ref_when_task_id_present() {
+        let item = json!({
+            "delivery_id": "dlv-2", "agent": "worker-a", "session_id": "s1",
+            "status": "done", "elapsed_ms": 1_000,
+            "task_id": "T-20261219-27",
+        });
+        let t = wake_text(&item);
+        assert!(t.starts_with("@T-20261219-27 "), "回执用户文本须以可解析的任务引用开头: {t}");
+        assert!(t.contains("[派活回执]"));
+    }
+
+    #[test]
+    fn wake_text_omits_invalid_or_missing_task_ref() {
+        let bad = json!({"delivery_id":"dlv-3", "status":"done", "task_id":"T-foo-bar"});
+        assert!(!wake_text(&bad).contains("@T-"));
+        let none = json!({"delivery_id":"dlv-4", "status":"done"});
+        assert!(!wake_text(&none).contains("@T-"));
     }
 }
