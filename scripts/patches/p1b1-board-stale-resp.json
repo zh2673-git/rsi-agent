@@ -1,0 +1,9 @@
+{
+  "id": "P1B1-BOARD-STALE-RESP",
+  "description": "board.rs get_board 响应：顶层回显 stale_minutes 阈值（前端据此解释 stale）",
+  "file": "runtime/crates/host/src/web/api/board.rs",
+  "anchor_file": "blocks/p1b1-board-stale-resp-anchor.txt",
+  "patch_file": "blocks/p1b1-board-stale-resp-patch.txt",
+  "applied_marker": "\"stale_minutes\": stale_minutes,",
+  "order": 4
+}

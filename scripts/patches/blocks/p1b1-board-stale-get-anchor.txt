@@ -1,0 +1,3 @@
+    let mut board = board;
+    board["layout"] = layout;
+    json_resp(

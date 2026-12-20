@@ -143,6 +143,63 @@ pub(super) fn board_path() -> PathBuf {
     }
 }
 
+/// `2026-12-20T08:09:04Z` → Unix 秒（UTC）。
+///
+/// 只取前 19 字符，与 `scripts/board.py::task_is_stale`（:242）的 `raw[:19]` 同源：
+/// 时区后缀（`Z` / `+08:00`）**不参与**解析——板里的时间戳一律按 UTC 写，这是既有契约。
+/// 长度不足 / 分隔符不对 / 字段越界 / 非数字 → `None`（调用方据此判 false，不 panic）。
+fn parse_utc_secs(raw: &str) -> Option<u64> {
+    let s = raw.trim();
+    if s.len() < 19 || !s.is_ascii() {
+        return None;
+    }
+    let b = s.as_bytes();
+    if b[4] != b'-' || b[7] != b'-' || b[10] != b'T' || b[13] != b':' || b[16] != b':' {
+        return None;
+    }
+    let num = |from: usize, to: usize| -> Option<i64> { s.get(from..to)?.parse::<i64>().ok() };
+    let (y, mo, d) = (num(0, 4)?, num(5, 7)?, num(8, 10)?);
+    let (h, mi, se) = (num(11, 13)?, num(14, 16)?, num(17, 19)?);
+    if !(1..=12).contains(&mo) || !(1..=31).contains(&d) {
+        return None;
+    }
+    if !(0..=23).contains(&h) || !(0..=59).contains(&mi) || !(0..=60).contains(&se) {
+        return None;
+    }
+    // Howard Hinnant 的 days_from_civil（与 agent-loop::memory_ctx 同款算法）：不引 chrono 依赖。
+    let yy = if mo <= 2 { y - 1 } else { y };
+    let era = if yy >= 0 { yy } else { yy - 399 } / 400;
+    let yoe = yy - era * 400;
+    let mp = (mo + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    let secs = days * 86_400 + h * 3600 + mi * 60 + se;
+    if secs < 0 {
+        None
+    } else {
+        Some(secs as u64)
+    }
+}
+
+/// stale 判定（纯函数）：**只标注不改状态**，也不写盘。
+///
+/// 语义与 `scripts/board.py::task_is_stale`（:234-245）逐字同源，四条缺一不可：
+/// 1. 只有 `status == "doing"` 才可能 stale（verifying/done 再旧也是 false）；
+/// 2. `updated_at` 缺失 / 非字符串 / 解析失败 → false（宁可漏标，不误标）；
+/// 3. 距今秒数**严格大于** `minutes * 60` 才是 true（等于阈值不算）；
+/// 4. 未来时间戳（ts > now）算 false（`saturating_sub` 归零）。
+fn task_is_stale(t: &Value, now_secs: u64, minutes: u64) -> bool {
+    if t.get("status").and_then(Value::as_str) != Some("doing") {
+        return false;
+    }
+    let raw = t.get("updated_at").and_then(Value::as_str).unwrap_or("");
+    let Some(ts) = parse_utc_secs(raw) else {
+        return false;
+    };
+    now_secs.saturating_sub(ts) > minutes * 60
+}
+
 fn now_iso() -> String {
     // 无 chrono 依赖（不新增 crate）：用 SystemTime 秒数拼一个可排序的固定宽度时间戳。
     // 前端只做展示与排序，不需要人类可读的 RFC3339——但为了与 board.py 的
@@ -440,6 +497,23 @@ pub(crate) async fn get_board(stream: &mut TcpStream) -> anyhow::Result<()> {
     }
     let mut board = board;
     board["layout"] = layout;
+    // P1-B①：stale 标注（**只标注不改状态、不写盘**）。
+    // 语义与 `scripts/board.py::cmd_list`（:1115-1117）同源：只标 `board["tasks"]` 里的
+    // 热区任务——archived_tasks 不标，board.py 那边同样不标。
+    // 阈值来源同源：env `RSI_BOARD_STALE_MINUTES` 优先，其次 config.json `board.stale_minutes`。
+    let stale_minutes = config::board_stale_minutes();
+    let now_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    if let Some(items) = board.get_mut("tasks").and_then(Value::as_array_mut) {
+        for t in items.iter_mut() {
+            let stale = task_is_stale(t, now_secs, stale_minutes);
+            if let Some(obj) = t.as_object_mut() {
+                obj.insert("stale".to_string(), json!(stale));
+            }
+        }
+    }
     json_resp(
         stream,
         200,
@@ -457,6 +531,8 @@ pub(crate) async fn get_board(stream: &mut TcpStream) -> anyhow::Result<()> {
                 "inspirations": {"total": insps.len(), "by_status": Value::Object(insp_by)},
             },
             "limits": {"tasks": MAX_TASKS, "inspirations": MAX_INSP, "sections": MAX_SECTIONS},
+            // 阈值回显：前端据此解释 stale（与 board.py list 的 stale_minutes 同一字段名）。
+            "stale_minutes": stale_minutes,
         }),
     )
     .await
@@ -1147,5 +1223,68 @@ mod tests {
             Some(v) => std::env::set_var("WORKSPACE_ROOT", v),
             None => std::env::remove_var("WORKSPACE_ROOT"),
         }
+    }
+
+    /// P1-B①：ISO 时间 → Unix 秒必须与 `scripts/board.py::task_is_stale`（:242 `raw[:19]`）同源。
+    /// 只取前 19 字符、按 UTC 解析；坏值一律 None（不 panic，调用方据此判 false）。
+    #[test]
+    fn parse_utc_secs_matches_known_timestamps() {
+        assert_eq!(parse_utc_secs("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(parse_utc_secs("2026-11-07T00:00:00Z"), Some(1_794_009_600));
+        assert_eq!(parse_utc_secs("2024-02-29T12:34:56Z"), Some(1_709_210_096));
+        // 时区后缀不参与解析（板里的时间一律按 UTC 写，这是既有契约）
+        assert_eq!(parse_utc_secs("2026-11-07T00:00:00+08:00"), Some(1_794_009_600));
+        // 坏值：空 / 太短 / 字段越界 / 非 ASCII —— 全部 None
+        assert_eq!(parse_utc_secs(""), None);
+        assert_eq!(parse_utc_secs("2026-11-07"), None);
+        assert_eq!(parse_utc_secs("2026-13-07T00:00:00Z"), None);
+        assert_eq!(parse_utc_secs("2026-11-07T25:00:00Z"), None);
+        assert_eq!(parse_utc_secs("二〇二六-11-07T00:00:00Z"), None);
+    }
+
+    /// P1-B① 核心语义：只有「doing 且超阈值」才 stale；只标注不改状态。
+    #[test]
+    fn stale_marks_only_old_doing_tasks() {
+        let now = 1_795_000_000u64;
+        let iso = |secs: u64| {
+            let (y, m, d, hh, mm, ss) = civil_from_unix(secs);
+            format!("{y:04}-{m:02}-{d:02}T{hh:02}:{mm:02}:{ss:02}Z")
+        };
+        let old = iso(now - 3600); // 1 小时前
+        let fresh = iso(now); // 刚刚
+
+        // ① doing 且超阈值（60 分钟 > 20 分钟）→ stale
+        assert!(task_is_stale(&json!({"status": "doing", "updated_at": old}), now, 20));
+        // ② doing 但未超阈值 → false
+        assert!(!task_is_stale(&json!({"status": "doing", "updated_at": fresh}), now, 20));
+        // ③ 非 doing 即便很旧也不 stale（verifying / done / planning 一律 false）
+        assert!(!task_is_stale(&json!({"status": "verifying", "updated_at": old}), now, 20));
+        assert!(!task_is_stale(&json!({"status": "done", "updated_at": old}), now, 20));
+        assert!(!task_is_stale(&json!({"status": "planning", "updated_at": old}), now, 20));
+        // ④ updated_at 缺失 / 非字符串 / 解析失败 → false（宁可漏标，不误标）
+        assert!(!task_is_stale(&json!({"status": "doing"}), now, 20));
+        assert!(!task_is_stale(&json!({"status": "doing", "updated_at": null}), now, 20));
+        assert!(!task_is_stale(&json!({"status": "doing", "updated_at": "not-a-date"}), now, 20));
+        // ⑤ 阈值边界：恰好等于阈值不算（严格大于），多 1 秒才算
+        let edge = iso(now - 20 * 60);
+        assert!(!task_is_stale(&json!({"status": "doing", "updated_at": edge}), now, 20));
+        assert!(task_is_stale(&json!({"status": "doing", "updated_at": edge}), now + 1, 20));
+        // ⑥ 未来时间戳（时钟回拨）不 stale：saturating_sub 归零
+        assert!(!task_is_stale(&json!({"status": "doing", "updated_at": iso(now + 600)}), now, 20));
+    }
+
+    /// P1-B①：阈值解析与 `scripts/board.py::stale_minutes`（:226-231）同源——
+    /// 整数取 max(1, v)，非整数/空/缺失回落 20，绝不 panic。
+    #[test]
+    fn board_stale_minutes_parse_matches_python() {
+        use crate::config::{parse_board_stale_minutes, DEFAULT_BOARD_STALE_MINUTES};
+        assert_eq!(DEFAULT_BOARD_STALE_MINUTES, 20);
+        assert_eq!(parse_board_stale_minutes(None), 20, "缺失 → 默认 20");
+        assert_eq!(parse_board_stale_minutes(Some("")), 20, "空串 → 默认 20");
+        assert_eq!(parse_board_stale_minutes(Some("abc")), 20, "非法值回落 20，不 panic");
+        assert_eq!(parse_board_stale_minutes(Some(" 7 ")), 7, "首尾空白被裁");
+        assert_eq!(parse_board_stale_minutes(Some("0")), 1, "下限 1 分钟（与 max(1, v) 同源）");
+        assert_eq!(parse_board_stale_minutes(Some("-5")), 1, "负值同样归到 1");
+        assert_eq!(parse_board_stale_minutes(Some("90")), 90);
     }
 }

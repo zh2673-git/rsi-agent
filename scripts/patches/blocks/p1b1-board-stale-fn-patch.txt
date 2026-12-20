@@ -1,0 +1,59 @@
+/// `2026-12-20T08:09:04Z` → Unix 秒（UTC）。
+///
+/// 只取前 19 字符，与 `scripts/board.py::task_is_stale`（:242）的 `raw[:19]` 同源：
+/// 时区后缀（`Z` / `+08:00`）**不参与**解析——板里的时间戳一律按 UTC 写，这是既有契约。
+/// 长度不足 / 分隔符不对 / 字段越界 / 非数字 → `None`（调用方据此判 false，不 panic）。
+fn parse_utc_secs(raw: &str) -> Option<u64> {
+    let s = raw.trim();
+    if s.len() < 19 || !s.is_ascii() {
+        return None;
+    }
+    let b = s.as_bytes();
+    if b[4] != b'-' || b[7] != b'-' || b[10] != b'T' || b[13] != b':' || b[16] != b':' {
+        return None;
+    }
+    let num = |from: usize, to: usize| -> Option<i64> { s.get(from..to)?.parse::<i64>().ok() };
+    let (y, mo, d) = (num(0, 4)?, num(5, 7)?, num(8, 10)?);
+    let (h, mi, se) = (num(11, 13)?, num(14, 16)?, num(17, 19)?);
+    if !(1..=12).contains(&mo) || !(1..=31).contains(&d) {
+        return None;
+    }
+    if !(0..=23).contains(&h) || !(0..=59).contains(&mi) || !(0..=60).contains(&se) {
+        return None;
+    }
+    // Howard Hinnant 的 days_from_civil（与 agent-loop::memory_ctx 同款算法）：不引 chrono 依赖。
+    let yy = if mo <= 2 { y - 1 } else { y };
+    let era = if yy >= 0 { yy } else { yy - 399 } / 400;
+    let yoe = yy - era * 400;
+    let mp = (mo + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    let secs = days * 86_400 + h * 3600 + mi * 60 + se;
+    if secs < 0 {
+        None
+    } else {
+        Some(secs as u64)
+    }
+}
+
+/// stale 判定（纯函数）：**只标注不改状态**，也不写盘。
+///
+/// 语义与 `scripts/board.py::task_is_stale`（:234-245）逐字同源，四条缺一不可：
+/// 1. 只有 `status == "doing"` 才可能 stale（verifying/done 再旧也是 false）；
+/// 2. `updated_at` 缺失 / 非字符串 / 解析失败 → false（宁可漏标，不误标）；
+/// 3. 距今秒数**严格大于** `minutes * 60` 才是 true（等于阈值不算）；
+/// 4. 未来时间戳（ts > now）算 false（`saturating_sub` 归零）。
+fn task_is_stale(t: &Value, now_secs: u64, minutes: u64) -> bool {
+    if t.get("status").and_then(Value::as_str) != Some("doing") {
+        return false;
+    }
+    let raw = t.get("updated_at").and_then(Value::as_str).unwrap_or("");
+    let Some(ts) = parse_utc_secs(raw) else {
+        return false;
+    };
+    now_secs.saturating_sub(ts) > minutes * 60
+}
+
+fn now_iso() -> String {
+    // 无 chrono 依赖（不新增 crate）：用 SystemTime 秒数拼一个可排序的固定宽度时间戳。

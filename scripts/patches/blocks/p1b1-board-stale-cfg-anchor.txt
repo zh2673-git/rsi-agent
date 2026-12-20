@@ -1,0 +1,2 @@
+/// 写 config.json（PUT /api/config 全成后调用）。
+pub fn persist_config(v: &Value) -> anyhow::Result<()> {

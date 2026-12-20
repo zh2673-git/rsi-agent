@@ -1,0 +1,9 @@
+{
+  "id": "P1B1-BOARD-STALE-TESTS",
+  "description": "board.rs tests：stale 判定 3 组用例（doing+超阈值→true / doing+未超→false / 非 doing 再旧也 false）+ 阈值解析同源断言",
+  "file": "runtime/crates/host/src/web/api/board.rs",
+  "anchor_file": "blocks/p1b1-board-stale-tests-anchor.txt",
+  "patch_file": "blocks/p1b1-board-stale-tests-patch.txt",
+  "applied_marker": "fn stale_marks_only_old_doing_tasks()",
+  "order": 5
+}

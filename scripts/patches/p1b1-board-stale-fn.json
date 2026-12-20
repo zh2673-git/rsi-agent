@@ -1,0 +1,9 @@
+{
+  "id": "P1B1-BOARD-STALE-FN",
+  "description": "board.rs：新增 parse_utc_secs / task_is_stale 纯函数（与 scripts/board.py::task_is_stale 同源，无新依赖）",
+  "file": "runtime/crates/host/src/web/api/board.rs",
+  "anchor_file": "blocks/p1b1-board-stale-fn-anchor.txt",
+  "patch_file": "blocks/p1b1-board-stale-fn-patch.txt",
+  "applied_marker": "fn task_is_stale(t: &Value, now_secs: u64, minutes: u64) -> bool",
+  "order": 2
+}

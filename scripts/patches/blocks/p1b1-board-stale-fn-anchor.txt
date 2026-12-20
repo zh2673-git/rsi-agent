@@ -1,0 +1,2 @@
+fn now_iso() -> String {
+    // 无 chrono 依赖（不新增 crate）：用 SystemTime 秒数拼一个可排序的固定宽度时间戳。

@@ -1,0 +1,9 @@
+{
+  "id": "P1B1-BOARD-STALE-CFG",
+  "description": "config.rs：新增 board.stale_minutes 读取（env RSI_BOARD_STALE_MINUTES 优先，默认 20，非法值回落不 panic）",
+  "file": "runtime/crates/host/src/config.rs",
+  "anchor_file": "blocks/p1b1-board-stale-cfg-anchor.txt",
+  "patch_file": "blocks/p1b1-board-stale-cfg-patch.txt",
+  "applied_marker": "pub fn board_stale_minutes() -> u64",
+  "order": 1
+}

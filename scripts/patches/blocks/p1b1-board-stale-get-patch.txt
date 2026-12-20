@@ -1,0 +1,20 @@
+    let mut board = board;
+    board["layout"] = layout;
+    // P1-B①：stale 标注（**只标注不改状态、不写盘**）。
+    // 语义与 `scripts/board.py::cmd_list`（:1115-1117）同源：只标 `board["tasks"]` 里的
+    // 热区任务——archived_tasks 不标，board.py 那边同样不标。
+    // 阈值来源同源：env `RSI_BOARD_STALE_MINUTES` 优先，其次 config.json `board.stale_minutes`。
+    let stale_minutes = config::board_stale_minutes();
+    let now_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    if let Some(items) = board.get_mut("tasks").and_then(Value::as_array_mut) {
+        for t in items.iter_mut() {
+            let stale = task_is_stale(t, now_secs, stale_minutes);
+            if let Some(obj) = t.as_object_mut() {
+                obj.insert("stale".to_string(), json!(stale));
+            }
+        }
+    }
+    json_resp(

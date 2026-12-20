@@ -1,0 +1,4 @@
+            "limits": {"tasks": MAX_TASKS, "inspirations": MAX_INSP, "sections": MAX_SECTIONS},
+            // 阈值回显：前端据此解释 stale（与 board.py list 的 stale_minutes 同一字段名）。
+            "stale_minutes": stale_minutes,
+        }),

@@ -1,0 +1,9 @@
+{
+  "id": "P1B1-BOARD-STALE-GET",
+  "description": "board.rs get_board：给 board.tasks 每条打 stale 标注（只标注不改状态、不写盘）",
+  "file": "runtime/crates/host/src/web/api/board.rs",
+  "anchor_file": "blocks/p1b1-board-stale-get-anchor.txt",
+  "patch_file": "blocks/p1b1-board-stale-get-patch.txt",
+  "applied_marker": "let stale_minutes = config::board_stale_minutes();",
+  "order": 3
+}

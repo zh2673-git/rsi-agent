@@ -1,0 +1,8 @@
+        std::env::set_var("WORKSPACE_ROOT", format!("D:/tmp/{}", "x".repeat(200)));
+        assert!(workspace_tag().chars().count() <= 64, "标签必须 ≤64 字符");
+        match saved {
+            Some(v) => std::env::set_var("WORKSPACE_ROOT", v),
+            None => std::env::remove_var("WORKSPACE_ROOT"),
+        }
+    }
+}
