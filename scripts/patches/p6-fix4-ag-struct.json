@@ -1,0 +1,1 @@
+{"id":"p6-fix4-ag-struct","description":"P6 repair: clone task_id into DispatchPlan so response can still use it","file":"runtime/crates/host/src/agents.rs","anchor_file":"blocks/p6-fix4-ag-struct-anchor.txt","patch_file":"blocks/p6-fix4-ag-struct-patch.txt","applied_marker":"task_id: task_id.clone(),","order":-2}

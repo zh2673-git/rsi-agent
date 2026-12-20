@@ -1,0 +1,7 @@
+  if (total > 0) {
+    const bar = el("div", "bw-bar");
+    bar.innerHTML = `<i style="width:${pct}%"></i><span>${done}/${total}（${pct}%）</span>`;
+    card.appendChild(bar);
+  }
+
+  // 人财物：模型 / 力度 / 部门（技能）/ 工具 / 预算

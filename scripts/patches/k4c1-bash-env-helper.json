@@ -1,0 +1,8 @@
+{
+ "id": "K4C1-BASH-ENV-HELPER",
+ "description": "bash.py：新增 _child_env()，把当前会话 id 写进子进程环境 RSI_SESSION（K4 会话锚点）",
+ "file": "runtime/plugins/tools/tools/bash.py",
+ "anchor": "def _sandboxed() -> bool:\n    return bool(_sandbox_helper())\n\ndef _shell_cwd() -> str:",
+ "patch": "def _sandboxed() -> bool:\n    return bool(_sandbox_helper())\n\ndef _child_env() -> dict:\n    \"\"\"子进程环境：继承当前环境，并把本调用所属会话写进 RSI_SESSION（K4 原始会话锚点）。\n\n    tools 插件是全会话共享进程，进程级 env 区分不了会话；会话 id 由 tools_plugin 每次\n    调用绑进 tools.current_session()，这里按调用快照进 bash 子进程。board.py 新建任务\n    未显式传 session 时回退读 RSI_SESSION（否则任务永远记成 main，前端「原始会话」入口失效）。\n    \"\"\"\n    env = os.environ.copy()\n    try:\n        from tools import current_session\n        sid = (current_session() or \"\").strip()\n    except Exception:\n        sid = \"\"\n    if sid:\n        env[\"RSI_SESSION\"] = sid\n    else:\n        env.pop(\"RSI_SESSION\", None)\n    return env\n\n\ndef _shell_cwd() -> str:",
+ "applied_marker": "_child_env"
+}

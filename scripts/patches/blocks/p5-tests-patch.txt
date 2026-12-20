@@ -1,0 +1,20 @@
+    #[test]
+    fn wake_text_includes_task_ref_when_task_id_present() {
+        let item = json!({
+            "delivery_id": "dlv-2", "agent": "worker-a", "session_id": "s1",
+            "status": "done", "elapsed_ms": 1_000,
+            "task_id": "T-20261219-27",
+        });
+        let t = wake_text(&item);
+        assert!(t.starts_with("@T-20261219-27 "), "回执用户文本须以可解析的任务引用开头: {t}");
+        assert!(t.contains("[派活回执]"));
+    }
+
+    #[test]
+    fn wake_text_omits_invalid_or_missing_task_ref() {
+        let bad = json!({"delivery_id":"dlv-3", "status":"done", "task_id":"T-foo-bar"});
+        assert!(!wake_text(&bad).contains("@T-"));
+        let none = json!({"delivery_id":"dlv-4", "status":"done"});
+        assert!(!wake_text(&none).contains("@T-"));
+    }
+}

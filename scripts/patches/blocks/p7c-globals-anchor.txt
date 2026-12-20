@@ -1,0 +1,4 @@
+  let wantOpen = false;
+  try { wantOpen = localStorage.getItem(BOARDWIN_KEY) === "1"; } catch { /* 隐私模式 */ }
+  if (wantOpen) openBoardWin();
+}

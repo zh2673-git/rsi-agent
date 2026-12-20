@@ -1,0 +1,3 @@
+function winTaskCard(t) {
+  const card = el("div", `bw-card st-${boardEsc(t.status)}`);
+  card.dataset.tid = t.id;   // P7：openTaskCardById 据此定位并高亮

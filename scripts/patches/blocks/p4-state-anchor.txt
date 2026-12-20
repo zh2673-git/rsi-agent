@@ -1,0 +1,4 @@
+let boardTimer = null;
+const boardOpen = new Set(); // 展开中的任务行 id（轮询重绘不丢展开态）
+
+function boardEsc(s) { return esc(String(s ?? "")); }

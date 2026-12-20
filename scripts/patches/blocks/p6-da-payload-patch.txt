@@ -1,0 +1,6 @@
+        if let Some(t) = tc.arguments.get("timeout_ms").and_then(Value::as_u64) {
+            payload["timeout_ms"] = json!(t);
+        }
+        if let Some(tid) = task_id {
+            payload["task_id"] = json!(tid);
+        }

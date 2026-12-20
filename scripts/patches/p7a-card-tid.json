@@ -1,0 +1,1 @@
+{"id":"p7a-card-tid-anchor","description":"P7: task card root carries data-tid for openTaskCardById","file":"runtime/crates/host/web-dist/vendor/app-board.js","anchor_file":"blocks/p7a-card-tid-anchor.txt","patch_file":"blocks/p7a-card-tid-patch.txt","order":-10,"applied_marker":"card.dataset.tid = t.id;"}

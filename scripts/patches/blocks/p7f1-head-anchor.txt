@@ -1,0 +1,9 @@
+    const head = document.createElement("div");
+    head.className = "dlist-title" + (dlistOpen ? "" : " shut");
+    head.title = dlistOpen ? "收起在办" : "展开在办";
+    head.innerHTML =
+      `<span class="dlist-ico">${ICO.repeat}</span><span class="dlist-t">在办</span>` +
+      `<span class="dlist-count">${nOpen ? nOpen : ""}</span>` +
+      `<span class="dlist-chev"></span>`;
+    head.onclick = () => { setDlistOpen(!dlistOpen); renderDispatchList(); };
+    box.appendChild(head);

@@ -1,0 +1,7 @@
+(function initDispatchList() {
+  refreshDispatchList();
+  setInterval(dlistTick, DLIST_TICK_MS);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") refreshDispatchList();
+  });
+})();

@@ -1,0 +1,1 @@
+{"id":"p6-04-da-spec","description":"P6: add optional task_id to tool spec","file":"runtime/crates/agent-loop/src/dispatch_agent.rs","anchor_file":"blocks/p6-da-spec-anchor.txt","patch_file":"blocks/p6-da-spec-patch.txt","order":-21}

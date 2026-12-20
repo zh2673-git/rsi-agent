@@ -1,0 +1,11 @@
+.doutcome .opro p { font-size: 12px; line-height: 1.6; color: var(--muted); margin: 4px 0 0; white-space: pre-wrap; }
+
+/* P4：任务行 3 行摘要 + 展开全文按钮。缺省收起，左侧首屏不被 12 类字段撑过一屏。 */
+.tdetail .tsum { display: flex; gap: 8px; align-items: baseline; }
+.tdetail .tsum b { flex: 0 0 52px; margin: 0; }
+.tdetail .tsum-v { flex: 1; min-width: 0; color: var(--text); }
+.tdetail .tsum-v.v-pass { color: var(--ok); }
+.tdetail .tsum-v.v-fail { color: var(--err, var(--point)); }
+.tdetail-full { align-self: flex-start; margin-top: 2px; background: none; border: 1px solid var(--border-soft);
+  border-radius: 6px; padding: 2px 8px; color: var(--accent); font-size: 11px; cursor: pointer; }
+.tdetail-full:hover { border-color: var(--accent); }

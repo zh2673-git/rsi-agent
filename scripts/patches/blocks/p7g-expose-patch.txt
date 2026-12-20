@@ -1,0 +1,14 @@
+(function initDispatchList() {
+  refreshDispatchList();
+  setInterval(dlistTick, DLIST_TICK_MS);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") refreshDispatchList();
+  });
+})();
+
+// P7：给任务卡供数（只读，不写宿主状态）与状态文案；跨文件调用一律容错。
+window.dispatchItemsForTask = function (tid) {
+  if (!tid) return [];
+  return (dlistItems || []).filter((it) => it && it.task_id === tid && dlistVisible(it));
+};
+window.dispatchStateText = function (s) { return dstateOf(s).text; };

@@ -1,0 +1,6 @@
+  dlistItems = items;
+  dlistBad = bad;
+  renderDispatchList();
+  // P7h: 合并态任务卡里的在办段跟着 5 秒轮询走；弹窗未开时是 no-op。
+  try { if (typeof window.refreshBoardWindow === "function") window.refreshBoardWindow(); } catch (_) {}
+}

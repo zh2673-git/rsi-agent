@@ -1,0 +1,1 @@
+{"id": "p4a-board-state-head", "description": "P4: add ra.dlopen detail-open state in app-board.js", "file": "runtime/crates/host/web-dist/vendor/app-board.js", "anchor_file": "blocks/p4-state-anchor.txt", "patch_file": "blocks/p4-board-state-head.txt", "order": -30}

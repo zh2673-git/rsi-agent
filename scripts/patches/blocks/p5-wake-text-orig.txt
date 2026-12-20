@@ -1,0 +1,9 @@
+    let mut text = format!(
+        "[派活回执] {}｜目标 {}（会话 {}）｜状态 {}｜用时 {} 分 {} 秒",
+        s("delivery_id"),
+        s("agent"),
+        s("session_id"),
+        s("status"),
+        elapsed / 60_000,
+        (elapsed % 60_000) / 1000
+    );

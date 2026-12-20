@@ -1,0 +1,1 @@
+{"id":"p6-12-dp-begin","description":"P6: propagate task_id into Delivery at begin","file":"runtime/crates/host/src/dispatch.rs","anchor_file":"blocks/p6-dp-begin-anchor.txt","patch_file":"blocks/p6-dp-begin-patch.txt","order":-13}

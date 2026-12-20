@@ -1,0 +1,1 @@
+{"id":"p6-05-da-test","description":"P6: test task_id forwarding (nullable)","file":"runtime/crates/agent-loop/src/dispatch_agent.rs","anchor_file":"blocks/p6-da-test-anchor.txt","patch_file":"blocks/p6-da-test-patch.txt","order":-20}

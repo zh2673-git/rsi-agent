@@ -1,0 +1,1 @@
+{"id":"p7i-refresh-bridge","description":"P7: refreshDispatchList 桥接 refreshBoardWindow（独立 marker，避免与模式按钮误判）","file":"runtime/crates/host/web-dist/vendor/app-dispatch.js","anchor_file":"blocks/p7i-refresh-anchor.txt","patch_file":"blocks/p7i-refresh-patch.txt","applied_marker":"P7h: 合并态任务卡"}

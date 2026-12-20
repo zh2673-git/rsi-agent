@@ -1,0 +1,2 @@
+        "auto_ensured": v.get("auto_ensured").cloned().unwrap_or(Value::Null),
+        "task_id": v.get("task_id").cloned().unwrap_or(Value::Null),

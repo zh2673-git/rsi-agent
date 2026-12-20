@@ -1,0 +1,1 @@
+                "timeout_ms": {"type": "integer", "description": "Optional budget for the remote turn (default 1800000 = 30min). A timeout is a STATUS, not a failure: the target may still be running"}

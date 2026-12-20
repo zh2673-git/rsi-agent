@@ -1,0 +1,1 @@
+{"id":"p6-09-dp-delivery","description":"P6 K2: task_id field in Delivery","file":"runtime/crates/host/src/dispatch.rs","anchor_file":"blocks/p6-dp-delivery-anchor.txt","patch_file":"blocks/p6-dp-delivery-patch.txt","order":-16}

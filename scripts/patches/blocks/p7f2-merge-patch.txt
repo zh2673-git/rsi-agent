@@ -1,0 +1,21 @@
+    if (!dlistOpen) return;      // 折叠 = 只留标题行（在办数为 0 时标题行也只有一行）
+
+    // P7：合并态只留一行摘要，详情在任务卡里；老列表代码原样保留在下面，
+    // 点标题上的「列表」即可切回（ra.dispatch.merge=0）。
+    if (dlistMerge) {
+      const em = document.createElement("div");
+      em.className = "dlist-empty";
+      em.textContent = dlistBad
+        ? "在办列表暂不可用（" + dlistBad + "）"
+        : (nOpen ? nOpen + " 件在办已并入任务卡，点开看板查看" : "暂无在办：派活后会并入任务卡");
+      if (!dlistBad) {
+        em.classList.add("jump");
+        em.onclick = () => {
+          try { if (typeof window.openBoardWin === "function") window.openBoardWin(); } catch (_) {}
+        };
+      }
+      box.appendChild(em);
+      return;
+    }
+
+    if (!rows.length) {

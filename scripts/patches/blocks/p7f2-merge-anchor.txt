@@ -1,0 +1,3 @@
+    if (!dlistOpen) return;      // 折叠 = 只留标题行（在办数为 0 时标题行也只有一行）
+
+    if (!rows.length) {

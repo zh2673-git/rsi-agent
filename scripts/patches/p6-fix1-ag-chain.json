@@ -1,0 +1,1 @@
+{"id":"p6-fix1-ag-chain","description":"P6 repair: restore session_id chain accidentally replaced by p6-06","file":"runtime/crates/host/src/agents.rs","anchor_file":"blocks/p6-ag-repair-anchor.txt","patch_file":"blocks/p6-ag-repair-patch.txt","applied_marker":".map(str::to_string)\n            .unwrap_or_else(|| to_session(&agent));\n\n        // K1：task_id","order":-5}

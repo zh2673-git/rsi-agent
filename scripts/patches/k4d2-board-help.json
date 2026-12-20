@@ -1,0 +1,8 @@
+{
+ "id": "K4D2-BOARD-HELP-RSISESSION",
+ "description": "board.py task-upsert schema 说明：session 缺省取 RSI_SESSION（bash 注入的当前会话），无则 main；更新存量沿用原值",
+ "file": "scripts/board.py",
+ "anchor": "  session       可选，发布该任务的会话 id（≤64 字符）；缺省 \"main\"。\n                前端「发布会话」入口读此字段：非 main 才显示跳转按钮。\n                新建任务时显式带当前会话 id 即为 K4 锚点；存量任务不清洗。",
+ "patch": "  session       可选，发布该任务的会话 id（≤64 字符）；缺省取当前会话（bash 工具注入的\n                RSI_SESSION，子代理会话归到父会话），无则 \"main\"；更新存量任务沿用原值。\n                前端「发布会话」入口读此字段：非 main 才显示跳转按钮；存量任务不清洗。",
+ "applied_marker": "缺省取当前会话"
+}

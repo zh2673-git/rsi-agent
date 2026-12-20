@@ -698,6 +698,13 @@ class ToolsPlugin:
             worker_token = set_worker_root(payload.get("session_id"))
         except Exception:
             worker_token = None
+        # K4：把本调用的会话 id 绑进 contextvar（bash.py 读它注入 RSI_SESSION，board.py 据此锚定任务原始会话）
+        session_token = None
+        try:
+            from tools import set_current_session
+            session_token = set_current_session(payload.get("session_id"))
+        except Exception:
+            session_token = None
         try:
             if not isinstance(args, dict):
                 return _err(f"args 必须是对象，收到: {type(args).__name__}", code="BAD_ARGS", field="args")
@@ -710,6 +717,9 @@ class ToolsPlugin:
             if worker_token is not None:
                 from tools import _WORKER_ROOT
                 _WORKER_ROOT.reset(worker_token)
+            if session_token is not None:
+                from tools import _CURRENT_SESSION
+                _CURRENT_SESSION.reset(session_token)
 
     def destroy(self) -> None:
         # §八：MCP server 随插件退出**逆序**回收

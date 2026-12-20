@@ -1,0 +1,34 @@
+  if (total > 0) {
+    const bar = el("div", "bw-bar");
+    bar.innerHTML = `<i style="width:${pct}%"></i><span>${done}/${total}（${pct}%）</span>`;
+    card.appendChild(bar);
+  }
+
+  // P7：把这张任务相关的在办派活并进任务卡。左栏 #dispatch-list 仍保留原渲染路径，
+  // 可在「并入任务卡 / 切回列表」之间切换；这里是「摊开细看」的那一面。
+  // 跨文件取数做防御：app-dispatch.js 可能未加载或旧宿主无端点。
+  let dis = [];
+  try {
+    if (typeof window.dispatchItemsForTask === "function") {
+      dis = window.dispatchItemsForTask(t.id) || [];
+    }
+  } catch { dis = []; }
+  if (dis.length) {
+    const sec = el("div", "bw-sec bw-dispatch");
+    const stateText = (s) => {
+      try {
+        if (typeof window.dispatchStateText === "function") return window.dispatchStateText(s);
+      } catch { /* 忽略：退回原状态串 */ }
+      return String(s || "?");
+    };
+    sec.innerHTML = `<b>在办 ${dis.length}</b>` + dis.map((it) => {
+      const agent = boardEsc(it?.agent ?? "?");
+      const st = boardEsc(stateText(it?.status));
+      const err = it?.error ? " · " + boardEsc(it.error.code || it.error.message || "错误") : "";
+      return `<div class="bw-drow"><span class="dstate dstate-${boardEsc(it?.status ?? "")}">${st}</span>` +
+        `<span>${agent}</span><span>${boardEsc((it?.workspace || "").split(/[\\/]/).pop() || "")}</span>${err}</div>`;
+    }).join("");
+    card.appendChild(sec);
+  }
+
+  // 人财物：模型 / 力度 / 部门（技能）/ 工具 / 预算

@@ -1,0 +1,1 @@
+{"id":"p6-08-ag-reply","description":"P6: task_id in dispatch response","file":"runtime/crates/host/src/agents.rs","anchor_file":"blocks/p6-ag-reply-anchor.txt","patch_file":"blocks/p6-ag-reply-patch.txt","order":-17}

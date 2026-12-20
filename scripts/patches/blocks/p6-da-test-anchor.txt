@@ -1,0 +1,4 @@
+        assert!(out.get("auto_ensured").is_some(), "缺字段时也要保留 key");
+        assert_eq!(out["auto_ensured"], Value::Null);
+    }
+}

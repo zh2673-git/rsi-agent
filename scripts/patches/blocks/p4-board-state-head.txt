@@ -1,0 +1,15 @@
+let boardTimer = null;
+const boardOpen = new Set(); // 展开中的任务行 id（轮询重绘不丢展开态）
+
+// P4：任务行详情默认只显示 3 行摘要（状态 / verdict / 进度），全文只在弹窗主入口看。
+// `ra.dlopen` 与左栏在办共用同一个「展开详情」记忆键：缺省收起（摘要态），
+// 手动点「展开全文」写 1 才铺开；写回 0 即恢复默认。
+const TD_DETAIL_KEY = "ra.dlopen";
+let tdDetailOpen = false;
+try { tdDetailOpen = localStorage.getItem(TD_DETAIL_KEY) === "1"; } catch { tdDetailOpen = false; }
+function setTdDetailOpen(v) {
+  tdDetailOpen = !!v;
+  try { localStorage.setItem(TD_DETAIL_KEY, tdDetailOpen ? "1" : "0"); } catch { /* 隐私模式忽略 */ }
+}
+
+function boardEsc(s) { return esc(String(s ?? "")); }

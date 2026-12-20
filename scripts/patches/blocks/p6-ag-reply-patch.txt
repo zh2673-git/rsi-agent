@@ -1,0 +1,3 @@
+            "auto_ensured": auto_ensured,
+            "task_id": json!(task_id),
+        })

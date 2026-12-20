@@ -13,6 +13,24 @@ pub(super) async fn sse_events(mut stream: TcpStream, kernel: std::sync::Arc<Ker
     let params = parse_query(query);
     let session = params.get("session").cloned().unwrap_or_else(|| "default".into());
     let mut after: u64 = params.get("after").and_then(|v| v.parse().ok()).unwrap_or(0);
+    // 首屏全量重放可带 tail=N：after=0 时只回放 trace 末尾 N 条事件。
+    // 为什么：长会话 trace 会累积到数万事件 / 上百 MB（main 实测 7 万条、140MB），
+    // 全量重放 + 渲染会把浏览器主线程卡死（页面卡住、发消息无反应）。历史仍完整
+    // 留在 trace 里（回滚/审计/搜索不受影响），只是首屏不重放；实时增量照常。
+    let tail: u64 = params.get("tail").and_then(|v| v.parse().ok()).unwrap_or(0);
+    if after == 0 && tail > 0 {
+        let meta = kernel
+            .dispatch(Envelope::new(
+                PluginId::new("memory"),
+                json!({"op": "trace.meta", "session_id": session}),
+            ))
+            .await;
+        if let Ok(v) = meta {
+            if let Some(end) = v.get("end_cursor").and_then(Value::as_u64) {
+                after = end.saturating_sub(tail);
+            }
+        }
+    }
 
     // 写 SSE 响应头
     let head = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream; charset=utf-8\r\ncache-control: no-cache\r\nconnection: keep-alive\r\n\r\n";

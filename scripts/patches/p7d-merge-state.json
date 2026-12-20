@@ -1,0 +1,1 @@
+{"id":"p7d-merge-state","description":"P7: dispatch merge toggle state ra.dispatch.merge (default 1)","file":"runtime/crates/host/web-dist/vendor/app-dispatch.js","anchor_file":"blocks/p7d-merge-anchor.txt","patch_file":"blocks/p7d-merge-patch.txt","order":-7,"applied_marker":"DLIST_MERGE_KEY = \"ra.dispatch.merge\""}

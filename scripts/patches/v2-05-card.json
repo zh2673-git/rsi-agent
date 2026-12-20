@@ -1,0 +1,1 @@
+{"id":"V2-05","description":"V2 任务卡：显式第 X/Y 步 + 步骤完成态 + 原始/对接会话入口","file":"runtime/crates/host/web-dist/vendor/app-board.js","anchor_file":"blocks/v2-card-head.txt","patch_file":"blocks/v2-card-head-new.txt","applied_marker":"title=\"跳到发布该任务的原始会话\""}

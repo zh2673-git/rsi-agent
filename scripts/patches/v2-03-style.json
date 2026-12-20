@@ -1,0 +1,1 @@
+{"id":"V2-03","description":"V2 静态样式：左栏三合一 + 全景卡墙 + 宏观提示 + 任务详情","file":"runtime/crates/host/web-dist/style.css","anchor_file":"blocks/v2-style-head.txt","patch_file":"blocks/v2-style.txt","applied_marker":"#macro-hints .mh-live { color: var(--ok); }"}

@@ -1,0 +1,8 @@
+{
+ "id": "K4D1-BOARD-SESSION-FALLBACK",
+ "description": "board.py validate_task：新建任务未显式传 session 时回退取 RSI_SESSION（子代理 #sub- 归到父会话），仍无则 main；存量沿用原值",
+ "file": "scripts/board.py",
+ "anchor": "    task[\"session\"] = _str(raw.get(\"session\", base.get(\"session\", \"main\")), \"session\", 64, required=False) or \"main\"",
+ "patch": "    # K4：显式 session > 存量原值（在别的会话里更新任务不能改写锚点）> 当前会话\n    # （bash 工具注入的 RSI_SESSION；子代理会话 \"x#sub-n\" 归到其父会话 x）> \"main\"。\n    _sid = (os.environ.get(\"RSI_SESSION\") or \"\").strip()\n    if \"#sub-\" in _sid:\n        _sid = _sid.split(\"#sub-\", 1)[0]\n    default_session = _sid or \"main\"\n    task[\"session\"] = _str(raw.get(\"session\", base.get(\"session\", default_session)), \"session\", 64, required=False) or default_session",
+ "applied_marker": "default_session = _sid"
+}

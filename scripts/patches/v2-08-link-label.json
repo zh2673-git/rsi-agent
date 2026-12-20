@@ -1,0 +1,1 @@
+{"id":"V2-08","description":"V2 对话按钮改名为引用轮次，避免冒充原始会话入口","file":"runtime/crates/host/web-dist/vendor/app-board.js","anchor":"    `<button class=\"bw-link\" title=\"查哪几轮对话提过它（读 trace 的 refs 字段）\">${ICO.search} 对话</button>`;","patch":"    `<button class=\"bw-link\" title=\"查哪几轮对话提过它（读 trace 的 refs 字段）\">${ICO.search} 引用轮次</button>`;"}

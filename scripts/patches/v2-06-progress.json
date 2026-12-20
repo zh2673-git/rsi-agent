@@ -1,0 +1,1 @@
+{"id":"V2-06","description":"V2 任务卡进度：补显式第 X/Y 步","file":"runtime/crates/host/web-dist/vendor/app-board.js","anchor":"    bar.innerHTML = `<i style=\"width:${pct}%\"></i><span>${done}/${total}（${pct}%）</span>`;","patch":"    bar.innerHTML = `<i style=\"width:${pct}%\"></i><span>第 ${done}/${total} 步（${pct}%）</span>`;"}

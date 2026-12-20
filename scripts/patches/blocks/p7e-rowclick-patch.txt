@@ -1,0 +1,19 @@
+  // P7：有 task_id 即优先开任务卡（弹窗主入口）；失败或没 id 时回落原路径——
+  // 回到发起方会话，回执（dispatch_receipt）与调度 agent 的汇总都在那条会话里。
+  // 条目来自本宿主登记表，origin.session 必然是本机会话 id，直接 switchSession 即可。
+  const tid = it && it.task_id ? String(it.task_id) : "";
+  if (origin.session || tid) {
+    row.classList.add("jump");
+    row.onclick = async () => {
+      if (tid && typeof window.openTaskCardById === "function") {
+        try {
+          if (await window.openTaskCardById(tid)) return;
+        } catch { /* 回落：任务卡打不开就回会话，不让用户点了个空 */ }
+      }
+      try {
+        if (origin.session && origin.session !== session) switchSession(origin.session);
+      } catch (e) {
+        setStatus("打开发起会话失败: " + (e && e.message ? e.message : e));
+      }
+    };
+  }

@@ -1,0 +1,1 @@
+{"id": "p4b-fill-task-detail", "description": "P4: downgrade fillTaskDetail to 3-line summary + full-detail button", "file": "runtime/crates/host/web-dist/vendor/app-board.js", "anchor_file": "blocks/p4-fill-anchor.txt", "patch_file": "blocks/p4-fill-task-detail.txt", "order": -29}

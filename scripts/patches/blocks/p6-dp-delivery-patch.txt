@@ -1,0 +1,5 @@
+    origin_instance: String,
+    origin_session: String,
+    /// 可选：被派任务ID（K1），随回执与 /api/dispatch item 透传；缺省 None => null。
+    task_id: Option<String>,
+    status: Status,

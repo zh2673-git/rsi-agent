@@ -1,0 +1,6 @@
+        assert!(t.contains("拍板"), "必须带上「能自行拍板就继续」的指令");
+        assert!(t.contains("核对"), "必须带上「先核对初始需求」的指令");
+    }
+
+    #[test]
+    fn wake_text_includes_task_ref_when_task_id_present() {

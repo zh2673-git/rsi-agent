@@ -1,0 +1,1 @@
+{"id":"p7b-dispatch-in-card","description":"P7: winTaskCard 在办 N 段（合并进任务卡，只读 dispatch 数据）","file":"runtime/crates/host/web-dist/vendor/app-board.js","anchor_file":"blocks/p7b-dispatch-sec-anchor.txt","patch_file":"blocks/p7b-dispatch-sec-patch.txt","order":-9,"applied_marker":"// P7b: 在办"}

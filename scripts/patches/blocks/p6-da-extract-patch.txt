@@ -1,0 +1,16 @@
+        let session_arg = tc
+            .arguments
+            .get("session_id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+
+        // K1：被派任务ID（可选）。透传给 host，写进 Delivery / 回执，让派活行能跳任务卡。
+        // 非法/缺失一律 null，不编造；读侧缺字段即 null（向后兼容）。
+        let task_id = tc
+            .arguments
+            .get("task_id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);

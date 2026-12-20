@@ -141,6 +141,11 @@ function renderQueue() {
   q.forEach((item, i) => {
     // Q5：第 0 条即「正在执行」的那条（drain 驻留到它跑完）；其余才是真待发。
     const running = st.draining && i === 0;
+    // Q7F：row 必须先声明再给 halted/restored 分支用。原顺序（row 声明在两个 if 之后）
+    // 会触发 TDZ ReferenceError: Cannot access 'row' before initialization；只要队列里
+    // 有暂留/还原项，renderQueue 就抛错，connect() 的 SSE 绑定与 send() 的 drain 全被中断，
+    // 表现为历史会话里发任何消息都没反应。
+    const row = el(`<div class="qitem"><span class="qtext"></span><button class="qexec">⏭</button><button class="qup">↑</button><button class="qedit">✎</button><button class="qcp">⧉</button><button class="qrm">×</button></div>`);
     // Q7：被「停止」留下的待发项——原地保留，标 halted 可一键重发。
     if (item.halted && !running) {
       row.classList.add("halted");
@@ -159,7 +164,6 @@ function renderQueue() {
         : "页面刷新后从本地存储还原";
       row.insertBefore(tag, row.querySelector(".qexec"));
     }
-    const row = el(`<div class="qitem"><span class="qtext"></span><button class="qexec">⏭</button><button class="qup">↑</button><button class="qedit">✎</button><button class="qcp">⧉</button><button class="qrm">×</button></div>`);
     if (running) {
       row.classList.add("running");
       const tag = document.createElement("span");

@@ -1,0 +1,1 @@
+{"id":"p6-02-da-payload","description":"P6 K1: forward task_id into host dispatch payload","file":"runtime/crates/agent-loop/src/dispatch_agent.rs","anchor_file":"blocks/p6-da-payload-anchor.txt","patch_file":"blocks/p6-da-payload-patch.txt","order":-23}

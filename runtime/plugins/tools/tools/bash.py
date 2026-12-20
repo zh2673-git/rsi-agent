@@ -60,6 +60,26 @@ def _sandbox_helper() -> str:
 def _sandboxed() -> bool:
     return bool(_sandbox_helper())
 
+def _child_env() -> dict:
+    """子进程环境：继承当前环境，并把本调用所属会话写进 RSI_SESSION（K4 原始会话锚点）。
+
+    tools 插件是全会话共享进程，进程级 env 区分不了会话；会话 id 由 tools_plugin 每次
+    调用绑进 tools.current_session()，这里按调用快照进 bash 子进程。board.py 新建任务
+    未显式传 session 时回退读 RSI_SESSION（否则任务永远记成 main，前端「原始会话」入口失效）。
+    """
+    env = os.environ.copy()
+    try:
+        from tools import current_session
+        sid = (current_session() or "").strip()
+    except Exception:
+        sid = ""
+    if sid:
+        env["RSI_SESSION"] = sid
+    else:
+        env.pop("RSI_SESSION", None)
+    return env
+
+
 def _shell_cwd() -> str:
     """shell 子进程 cwd：WORKSPACE_ROOT 的「shell 可用」形态，fail-closed。
 
@@ -259,6 +279,7 @@ def _run_direct(command: str, timeout_ms: int) -> dict:
             capture_output=True,
             timeout=timeout_ms / 1000,
             cwd=_shell_cwd(),
+            env=_child_env(),
         )
     except subprocess.TimeoutExpired:
         return _timeout_result(timeout_ms)
@@ -276,26 +297,41 @@ def _run_sandboxed(command: str, timeout_ms: int) -> dict:
             "不回退无沙箱执行；如接受直跑请设 BASH_SANDBOX=off",
             code="SANDBOX_FAILED",
         )
-    try:
-        proc = subprocess.run(
-            [helper, "exec", str(timeout_ms), command],
-            capture_output=True,  # 助手结果走 stdout 单行 JSON；错误细节走 stderr
-            timeout=timeout_ms / 1000 + 10.0,  # 助手自身挂死兜底（超时+10s 余量）
-            cwd=_shell_cwd(),
-        )
-    except subprocess.TimeoutExpired:
-        # fail-closed：助手超限挂死视为沙箱边界不可信，不回退直跑
-        return _timeout_result(timeout_ms + 10_000)
-    except OSError as exc:
+    # 助手启动期失败（典型 0xC0000142 STATUS_DLL_INIT_FAILED）时 stderr 为空、进程根本
+    # 没进 main；旧写法 `(proc.stderr or "")` 拿到 str 再 .decode → AttributeError，
+    # 把真实失败码吞成 bash 工具自身异常。这里按 bytes 解码，并对空 stderr 的启动失败
+    # 做一次有限重试（瞬时桌面堆/句柄紧张可自恢复；持续失败照实报码，不静默降级）。
+    for attempt in range(2):
+        try:
+            proc = subprocess.run(
+                [helper, "exec", str(timeout_ms), command],
+                capture_output=True,  # 助手结果走 stdout 单行 JSON；错误细节走 stderr
+                timeout=timeout_ms / 1000 + 10.0,  # 助手自身挂死兜底（超时+10s 余量）
+                cwd=_shell_cwd(),
+                env=_child_env(),
+            )
+        except subprocess.TimeoutExpired:
+            # fail-closed：助手超限挂死视为沙箱边界不可信，不回退直跑
+            return _timeout_result(timeout_ms + 10_000)
+        except OSError as exc:
+            raise ToolError(
+                f"沙箱助手不可用: {exc}（fail-closed，不回退无沙箱执行；如接受直跑请设 BASH_SANDBOX=off）",
+                code="SANDBOX_FAILED",
+            )
+        if proc.returncode == 0:
+            break
+        if attempt == 0 and not (proc.stderr or b""):
+            time.sleep(0.15)
+            continue
+        rc = proc.returncode
+        detail = _decode_output(proc.stderr or b"").strip().splitlines()
+        rc_hex = f"0x{rc & 0xffffffff:08X}"
+        hint = ""
+        if (rc & 0xffffffff) == 0xC0000142:
+            hint = "（STATUS_DLL_INIT_FAILED：助手进程初始化失败；若反复出现请检查系统桌面堆/句柄资源）"
         raise ToolError(
-            f"沙箱助手不可用: {exc}（fail-closed，不回退无沙箱执行；如接受直跑请设 BASH_SANDBOX=off）",
-            code="SANDBOX_FAILED",
-        )
-    if proc.returncode != 0:
-        detail = (proc.stderr or "").decode(errors="replace").strip().splitlines()
-        raise ToolError(
-            f"沙箱建立失败（助手 exit={proc.returncode}）: {detail[-1] if detail else '未知原因'}。"
-            "fail-closed，不回退无沙箱执行；如接受直跑请设 BASH_SANDBOX=off。",
+            f"沙箱建立失败（助手 exit={rc} / {rc_hex}）: {detail[-1] if detail else '未知原因（助手无 stderr）'}。"
+            f"{hint}fail-closed，不回退无沙箱执行；如接受直跑请设 BASH_SANDBOX=off。",
             code="SANDBOX_FAILED",
         )
     try:

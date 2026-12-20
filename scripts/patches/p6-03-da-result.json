@@ -1,0 +1,1 @@
+{"id":"p6-03-da-result","description":"P6 K1: forward task_id in dispatch_success_result","file":"runtime/crates/agent-loop/src/dispatch_agent.rs","anchor_file":"blocks/p6-da-result-anchor.txt","patch_file":"blocks/p6-da-result-patch.txt","order":-22}

@@ -1,0 +1,1 @@
+{"id":"p6-10-dp-json","description":"P6 K2: task_id in to_json (null when absent)","file":"runtime/crates/host/src/dispatch.rs","anchor_file":"blocks/p6-dp-json-anchor.txt","patch_file":"blocks/p6-dp-json-patch.txt","order":-15}

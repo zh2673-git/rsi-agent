@@ -1,0 +1,33 @@
+function fillTaskDetail(box, t) {
+  // P4（§5.1）：侧栏任务行只保留 3 行摘要——状态 / verdict / 进度。
+  // 原 12 类字段（结果/目标/计划/验收/可执行检查/人财物/进度备注/产物/id）
+  // 与弹窗 winTaskCard 完全重复，且把左侧首屏撑过一屏。全文走弹窗主入口；
+  // `ra.dlopen` 记忆「展开全文」开关，缺省收起。
+  const ev = t.evaluation ?? {};
+  const verdict = ev.verdict ? (VERDICT_LABEL[ev.verdict] ?? ev.verdict) : "未跑";
+  const verdictBits = [String(verdict)];
+  if (ev.pass || ev.fail || ev.skip) verdictBits.push(`pass ${Number(ev.pass)} / fail ${Number(ev.fail)} / skip ${Number(ev.skip)}`);
+  const progress = t.progress?.done != null && t.progress?.total != null
+    ? `${Number(t.progress.done)}/${Number(t.progress.total)}` : "—";
+  const status = t.status ?? "planning";
+  box.innerHTML =
+    `<div class="dsec tsum"><b>状态</b><span class="tsum-v">${boardEsc(status)}</span></div>` +
+    `<div class="dsec tsum"><b>verdict</b><span class="tsum-v v-${boardEsc(ev.verdict ?? "none")}">${boardEsc(verdictBits.join(" · "))}</span></div>` +
+    `<div class="dsec tsum"><b>进度</b><span class="tsum-v">${progress}</span></div>` +
+    `<button type="button" class="tdetail-full" title="在弹窗中查看完整任务卡">展开全文 ↗</button>`;
+  const btn = box.querySelector(".tdetail-full");
+  if (btn) btn.onclick = (e) => {
+    e.stopPropagation();
+    setTdDetailOpen(true);
+    if (typeof window.openTaskCardById === "function") window.openTaskCardById(t.id);
+  };
+}
+
+function toggleTaskDetail(row, t) {
+  const box = row.querySelector(".tdetail");
+  if (!box) return;
+  if (!box.hidden) { box.hidden = true; boardOpen.delete(t.id); return; }
+  fillTaskDetail(box, t);
+  box.hidden = false;
+  boardOpen.add(t.id);
+}

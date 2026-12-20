@@ -1,0 +1,1 @@
+{"id":"p6-07-ag-plan","description":"P6: task_id into DispatchPlan","file":"runtime/crates/host/src/agents.rs","anchor_file":"blocks/p6-ag-plan-anchor.txt","patch_file":"blocks/p6-ag-plan-patch.txt","order":-18}

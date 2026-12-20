@@ -1,0 +1,8 @@
+{
+ "id": "K4C3-BASH-SANDBOX-ENV",
+ "description": "bash.py _run_sandboxed：助手子进程传 env=_child_env()（沙箱路径也带 RSI_SESSION）",
+ "file": "runtime/plugins/tools/tools/bash.py",
+ "anchor": "                timeout=timeout_ms / 1000 + 10.0,  # 助手自身挂死兜底（超时+10s 余量）\n                cwd=_shell_cwd(),\n            )",
+ "patch": "                timeout=timeout_ms / 1000 + 10.0,  # 助手自身挂死兜底（超时+10s 余量）\n                cwd=_shell_cwd(),\n                env=_child_env(),\n            )",
+ "applied_marker": "env=_child_env(),\n            )"
+}

@@ -129,6 +129,9 @@ JSON schema（task-upsert 读 ONE JSON 对象；`--file -` 从 stdin 读）
                 kind 取 {"|".join(CHECK_KINDS)}；grep 另接受 scope（文件或目录，缺省 "." 会扫整个工作区）
                 与 pattern（默认取 target）。
   outcomes      {{brief, pro}}，两条短句，移到 done 时写。
+  session       可选，发布该任务的会话 id（≤64 字符）；缺省取当前会话（bash 工具注入的
+                RSI_SESSION，子代理会话归到父会话），无则 "main"；更新存量任务沿用原值。
+                前端「发布会话」入口读此字段：非 main 才显示跳转按钮；存量任务不清洗。
 
 常见拒因（实测撞过的，照着改就能过）：
   - status: 'in_progress'        → task 级没有它，用 doing / verifying
@@ -670,7 +673,13 @@ def validate_task(raw: dict, existing: dict | None) -> dict:
         "brief": _str(outs.get("brief", prev_outs.get("brief")), "outcomes.brief", MAX_GOAL, required=False),
         "pro": _str(outs.get("pro", prev_outs.get("pro")), "outcomes.pro", MAX_NOTE * 2, required=False),
     }
-    task["session"] = _str(raw.get("session", base.get("session", "main")), "session", 64, required=False) or "main"
+    # K4：显式 session > 存量原值（在别的会话里更新任务不能改写锚点）> 当前会话
+    # （bash 工具注入的 RSI_SESSION；子代理会话 "x#sub-n" 归到其父会话 x）> "main"。
+    _sid = (os.environ.get("RSI_SESSION") or "").strip()
+    if "#sub-" in _sid:
+        _sid = _sid.split("#sub-", 1)[0]
+    default_session = _sid or "main"
+    task["session"] = _str(raw.get("session", base.get("session", default_session)), "session", 64, required=False) or default_session
     # v12：归属工作区标签。规则：
     #   ① 显式给了就用给的（用户/agent 可以纠正归属）；
     #   ② 更新既有任务时**沿用原值**——否则在 A 窗口改一下 B 窗口的任务，归属就被

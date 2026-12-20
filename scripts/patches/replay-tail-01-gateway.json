@@ -1,0 +1,8 @@
+{
+ "id": "REPLAY-TAIL-01",
+ "description": "gateway.rs sse_events：支持 tail=N（after=0 时只回放 trace 末尾 N 条，防长 trace 首屏卡死浏览器）",
+ "file": "runtime/crates/host/src/web/gateway.rs",
+ "anchor": "    let params = parse_query(query);\n    let session = params.get(\"session\").cloned().unwrap_or_else(|| \"default\".into());\n    let mut after: u64 = params.get(\"after\").and_then(|v| v.parse().ok()).unwrap_or(0);\n",
+ "patch": "    let params = parse_query(query);\n    let session = params.get(\"session\").cloned().unwrap_or_else(|| \"default\".into());\n    let mut after: u64 = params.get(\"after\").and_then(|v| v.parse().ok()).unwrap_or(0);\n    // 首屏全量重放可带 tail=N：after=0 时只回放 trace 末尾 N 条事件。\n    // 为什么：长会话 trace 会累积到数万事件 / 上百 MB（main 实测 7 万条、140MB），\n    // 全量重放 + 渲染会把浏览器主线程卡死（页面卡住、发消息无反应）。历史仍完整\n    // 留在 trace 里（回滚/审计/搜索不受影响），只是首屏不重放；实时增量照常。\n    let tail: u64 = params.get(\"tail\").and_then(|v| v.parse().ok()).unwrap_or(0);\n    if after == 0 && tail > 0 {\n        let meta = kernel\n            .dispatch(Envelope::new(\n                PluginId::new(\"memory\"),\n                json!({\"op\": \"trace.meta\", \"session_id\": session}),\n            ))\n            .await;\n        if let Ok(v) = meta {\n            if let Some(end) = v.get(\"end_cursor\").and_then(Value::as_u64) {\n                after = end.saturating_sub(tail);\n            }\n        }\n    }\n",
+ "applied_marker": "let tail: u64 = params.get(\"tail\")"
+}

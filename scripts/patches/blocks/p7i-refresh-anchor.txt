@@ -1,0 +1,4 @@
+  dlistItems = items;
+  dlistBad = bad;
+  renderDispatchList();
+}

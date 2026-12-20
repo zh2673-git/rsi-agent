@@ -1,0 +1,1 @@
+{"id":"p5a-wake-task-ref","description":"P5: wake_text prepends @T-<task_id> when valid (K3a)","file":"runtime/crates/host/src/dispatch.rs","anchor_file":"blocks/p5-wake-text-orig.txt","patch_file":"blocks/p5-wake-text-anchor.txt","order":-27}

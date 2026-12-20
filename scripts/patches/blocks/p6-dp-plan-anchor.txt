@@ -1,0 +1,3 @@
+    pub origin_instance: String,
+    pub origin_session: String,
+}

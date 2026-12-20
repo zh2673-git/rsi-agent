@@ -1,0 +1,1 @@
+{"id":"p6-14-dp-test","description":"P6 K2: test task_id carry + null backward compat","file":"runtime/crates/host/src/dispatch.rs","anchor_file":"blocks/p6-dp-test-anchor.txt","patch_file":"blocks/p6-dp-test-patch.txt","order":-11}

@@ -1,0 +1,1 @@
+{"id":"p7f1-mode-toggle","description":"P7: dispatch header mode toggle button","file":"runtime/crates/host/web-dist/vendor/app-dispatch.js","anchor_file":"blocks/p7f1-head-anchor.txt","patch_file":"blocks/p7f1-head-patch.txt","order":-5,"applied_marker":"dlist-mode"}

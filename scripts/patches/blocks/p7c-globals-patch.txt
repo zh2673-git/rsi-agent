@@ -1,0 +1,34 @@
+  let wantOpen = false;
+  try { wantOpen = localStorage.getItem(BOARDWIN_KEY) === "1"; } catch { /* 隐私模式 */ }
+  if (wantOpen) openBoardWin();
+}
+
+// P7：弹窗升主入口。供左栏「展开全文」与在办行点击调用；找到任务即在弹窗里选中、高亮。
+window.openBoardWin = openBoardWin;
+window.refreshBoardWindow = function () {
+  try { if (boardWinOpen()) renderBoardWin(); } catch { /* 只读视图：渲染失败不打断对话 */ }
+};
+window.openTaskCardById = async function (id) {
+  const win = boardWinEl();
+  if (!win || !id) return false;
+  try {
+    if (!boardData) await refreshBoard();
+    const t = (boardData?.board?.tasks ?? []).find((x) => x.id === id);
+    if (!t) return false;                 // 账本里没有这张卡：让调用方走原路径
+    // 目标必须可见：切回「全部」档与「全部」筛选，否则 mine/open 档下点了像没反应。
+    boardScope = "all"; boardFilter = "all";
+    try { localStorage.setItem(SCOPE_KEY, "all"); } catch { /* 隐私模式 */ }
+    win.dataset.kind = "tasks";
+    winSel = id;
+    openBoardWin();                       // 同步渲染一次，随后自身的 refreshBoard 再校准
+    setTimeout(() => {
+      const cards = document.querySelectorAll("#bw-root .bw-detail .bw-card");
+      const card = [...cards].find((c) => c.dataset.tid === id);
+      if (!card) return;
+      card.scrollIntoView({ block: "nearest" });
+      card.style.outline = "2px solid #5b9dff";
+      setTimeout(() => { card.style.outline = ""; }, 2400);
+    }, 80);
+    return true;
+  } catch { return false; }
+};

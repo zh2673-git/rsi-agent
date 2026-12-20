@@ -1,0 +1,8 @@
+{
+ "id": "REPLAY-TAIL-02",
+ "description": "app-events.js connect：after=0 时带 tail=600（只回放最近 600 条事件，防长 trace 首屏卡死）",
+ "file": "runtime/crates/host/web-dist/vendor/app-events.js",
+ "anchor": "  es = new EventSource(`/api/events?session=${encodeURIComponent(session)}&after=${after}`);",
+ "patch": "  // 长 trace 首屏全量重放会把浏览器主线程卡死（main 实测 7 万事件/140MB → 页面无响应、\n  // 发消息不显示）：after=0 时只回放最后 REPLAY_TAIL 条，更早历史仍留在 trace 里。\n  const REPLAY_TAIL = 600;\n  es = new EventSource(`/api/events?session=${encodeURIComponent(session)}&after=${after}` + (after === 0 ? `&tail=${REPLAY_TAIL}` : \"\"));",
+ "applied_marker": "REPLAY_TAIL = 600"
+}

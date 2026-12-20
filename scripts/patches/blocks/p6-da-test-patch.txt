@@ -1,0 +1,18 @@
+        assert!(out.get("auto_ensured").is_some(), "缺字段时也要保留 key");
+        assert_eq!(out["auto_ensured"], Value::Null);
+    }
+
+    /// K1：task_id 必须与 auto_ensured 同口径转发——有值原样给，缺省保留 key=null。
+    #[test]
+    fn success_result_forwards_task_id_nullable() {
+        let out = dispatch_success_result(&json!({"ok": true, "task_id": "T-20261219-27"}));
+        assert_eq!(out["task_id"], json!("T-20261219-27"));
+        let missing = dispatch_success_result(&json!({"ok": true}));
+        assert!(missing.get("task_id").is_some(), "缺 task_id 也要保留 key");
+        assert_eq!(missing["task_id"], Value::Null);
+        let spec = dispatch_agent_spec();
+        assert!(spec.parameters["properties"].get("task_id").is_some());
+        let req = spec.parameters["required"].as_array().expect("required 数组");
+        assert!(!req.iter().any(|v| v.as_str() == Some("task_id")), "task_id 可选，不进 required");
+    }
+}

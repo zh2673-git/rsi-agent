@@ -1,0 +1,1 @@
+{"id":"p5c-repair","description":"P5 repair: restore dropped assert and closing brace","file":"runtime/crates/host/src/dispatch.rs","anchor_file":"blocks/p5-repair-anchor.txt","patch_file":"blocks/p5-repair-patch.txt","order":-25}

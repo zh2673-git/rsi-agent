@@ -1,0 +1,11 @@
+const DLIST_OPEN_KEY = "ra.dlopen";
+// P7：在办默认并进任务卡；老路径（#dispatch-list 完整列表）保留，一键切回。
+const DLIST_MERGE_KEY = "ra.dispatch.merge";
+
+let dlistItems = [];             // 最近一次 /api/dispatch 的 items
+let dlistMerge = true;
+try { dlistMerge = localStorage.getItem(DLIST_MERGE_KEY) !== "0"; } catch { dlistMerge = true; }
+function setDlistMerge(v) {
+  dlistMerge = !!v;
+  try { localStorage.setItem(DLIST_MERGE_KEY, dlistMerge ? "1" : "0"); } catch { /* 隐私模式：忽略 */ }
+}

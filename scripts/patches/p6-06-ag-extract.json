@@ -1,0 +1,1 @@
+{"id":"p6-06-ag-extract","description":"P6: host parses task_id from dispatch payload","file":"runtime/crates/host/src/agents.rs","anchor_file":"blocks/p6-ag-extract-anchor.txt","patch_file":"blocks/p6-ag-extract-patch.txt","order":-19}

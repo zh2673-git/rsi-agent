@@ -1,0 +1,1 @@
+{"id":"p7c-globals-expose","description":"P7: expose openBoardWin/refreshBoardWindow/openTaskCardById on window","file":"runtime/crates/host/web-dist/vendor/app-board.js","anchor_file":"blocks/p7c-globals-anchor.txt","patch_file":"blocks/p7c-globals-patch.txt","order":-8,"applied_marker":"window.openTaskCardById = function (tid)"}

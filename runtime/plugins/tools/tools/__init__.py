@@ -49,6 +49,20 @@ def set_worker_root(session_id: str | None) -> "contextvars.Token | None":
     return _WORKER_ROOT.set(str(d))
 
 
+# K4（原始会话锚点）：当前工具调用所属会话 id。tools 插件是全会话共享进程，进程级 env
+# 区分不了会话；tools_plugin 每次 builtin call 绑进本 contextvar，bash.py 把它作为
+# RSI_SESSION 注入子进程环境，board.py validate_task 新建任务未显式传 session 时回退取它。
+_CURRENT_SESSION: contextvars.ContextVar[str] = contextvars.ContextVar("CURRENT_SESSION", default="")
+
+
+def current_session() -> str:
+    return _CURRENT_SESSION.get()
+
+
+def set_current_session(session_id: str | None) -> contextvars.Token:
+    return _CURRENT_SESSION.set(session_id or "")
+
+
 def require(args: dict, key: str) -> str:
     v = args.get(key)
     if not isinstance(v, str) or not v.strip():

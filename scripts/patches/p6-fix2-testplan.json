@@ -1,0 +1,1 @@
+{"id":"p6-fix2-testplan","description":"P6 repair: add task_id: None to test plan() helper","file":"runtime/crates/host/src/dispatch.rs","anchor_file":"blocks/p6-fix-testplan-anchor.txt","patch_file":"blocks/p6-fix-testplan-patch.txt","applied_marker":"origin_session: origin_session.to_string(),\n            task_id: None,","order":-4}

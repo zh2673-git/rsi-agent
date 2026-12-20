@@ -1,0 +1,1 @@
+{"id":"p7e-row-click","description":"P7: row click prefers task card when task_id present, fallback unchanged","file":"runtime/crates/host/web-dist/vendor/app-dispatch.js","anchor_file":"blocks/p7e-rowclick-anchor.txt","patch_file":"blocks/p7e-rowclick-patch.txt","order":-6,"applied_marker":"window.openTaskCardById(it.task_id)"}

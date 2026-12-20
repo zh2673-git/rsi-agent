@@ -245,7 +245,10 @@ function connect(after, useCache) {
   if (!cached && after === 0) resetSessionFeed(); // 首屏/切换/回滚后：集中重置（P7），清空后全量重放
   // 清 DOM 后流式句柄一并失效，避免继续写入已移除的气泡
   if (!cached) streamSid = streamCard = streamBody = streamStats = null;
-  es = new EventSource(`/api/events?session=${encodeURIComponent(session)}&after=${after}`);
+  // 长 trace 首屏全量重放会把浏览器主线程卡死（main 实测 7 万事件/140MB → 页面无响应、
+  // 发消息不显示）：after=0 时只回放最后 REPLAY_TAIL 条，更早历史仍留在 trace 里。
+  const REPLAY_TAIL = 600;
+  es = new EventSource(`/api/events?session=${encodeURIComponent(session)}&after=${after}` + (after === 0 ? `&tail=${REPLAY_TAIL}` : ""));
   bindQueueUI(); syncRunUI();
   es.onopen = () => { connEl.classList.add("live"); setStatus(""); };
   // onerror 同时会收到「连接错误」和「服务端 event: error 帧」：带 data 的是业务错误帧，

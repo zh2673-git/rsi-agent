@@ -1,0 +1,1 @@
+{"id":"p6-13-dp-receipt","description":"P6 K1: task_id in dispatch_receipt event (null when absent)","file":"runtime/crates/host/src/dispatch.rs","anchor_file":"blocks/p6-dp-receipt-anchor.txt","patch_file":"blocks/p6-dp-receipt-patch.txt","order":-12}

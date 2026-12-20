@@ -1,0 +1,1 @@
+{"id": "p4c-css", "description": "P4: append 3-line summary styles", "file": "runtime/crates/host/web-dist/style.css", "anchor": ".doutcome .opro p { font-size: 12px; line-height: 1.6; color: var(--muted); margin: 4px 0 0; white-space: pre-wrap; }", "patch_file": "blocks/p4-css.txt", "order": -28}

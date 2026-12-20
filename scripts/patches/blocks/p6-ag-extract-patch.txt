@@ -1,0 +1,9 @@
+            .unwrap_or_else(|| to_session(&agent));
+
+        // K1：task_id 原样带进 DispatchPlan（缺省 null，不改其他字段语义）。
+        let task_id = payload
+            .get("task_id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);

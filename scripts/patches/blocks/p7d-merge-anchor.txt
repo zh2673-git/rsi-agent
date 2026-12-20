@@ -1,0 +1,3 @@
+const DLIST_OPEN_KEY = "ra.dlopen";
+
+let dlistItems = [];             // 最近一次 /api/dispatch 的 items

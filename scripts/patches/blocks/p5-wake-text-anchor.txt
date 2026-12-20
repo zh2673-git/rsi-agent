@@ -1,0 +1,25 @@
+    let mut text = format!(
+        "[派活回执] {}｜目标 {}（会话 {}）｜状态 {}｜用时 {} 分 {} 秒",
+        s("delivery_id"),
+        s("agent"),
+        s("session_id"),
+        s("status"),
+        elapsed / 60_000,
+        (elapsed % 60_000) / 1000
+    );
+    // K3(a)（§3.2）：回执用户文本里带 @T-<任务ID>，让 extract_refs 能把这条回执
+    // 与看板任务绑起来（board/link 侧读侧已支持，无需新字段）。严格按 board_ctx
+    // 的 @T-YYYYMMDD-NN 形状输出；非法/缺失 task_id 就不写，绝不编一个出来。
+    if let Some(tid) = item.get("task_id").and_then(Value::as_str) {
+        let tid = tid.trim();
+        let valid = tid.strip_prefix("T-")
+            .map(|rest| {
+                let (d, n) = rest.split_once('-').unwrap_or(("", ""));
+                d.len() == 8 && d.bytes().all(|b| b.is_ascii_digit())
+                    && (2..=3).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit())
+            })
+            .unwrap_or(false);
+        if valid {
+            text = format!("@{tid} {text}");
+        }
+    }

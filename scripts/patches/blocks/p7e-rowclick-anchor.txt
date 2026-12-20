@@ -1,0 +1,14 @@
+  // 点击 → 回到发起方会话：回执（dispatch_receipt）与调度 agent 的汇总都在那条会话里。
+  // 这里的条目一定来自**本宿主**的登记表（派活是发起方 agent 调自己那个宿主的
+  // `agents.call` op `dispatch`，登记与投递都在同一个进程），所以 origin.session
+  // 必然是本机的会话 id，直接 switchSession 即可，不需要判实例。
+  if (origin.session) {
+    row.classList.add("jump");
+    row.onclick = () => {
+      try {
+        if (origin.session !== session) switchSession(origin.session);
+      } catch (e) {
+        setStatus("打开发起会话失败: " + (e && e.message ? e.message : e));
+      }
+    };
+  }

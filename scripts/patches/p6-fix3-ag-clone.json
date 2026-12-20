@@ -1,0 +1,1 @@
+{"id":"p6-fix3-ag-clone","description":"P6 repair: clone task_id for JSON response after moving into DispatchPlan","file":"runtime/crates/host/src/agents.rs","anchor_file":"blocks/p6-fix3-ag-clone-anchor.txt","patch_file":"blocks/p6-fix3-ag-clone-patch.txt","applied_marker":"\"task_id\": json!(task_id.clone()),","order":-3}

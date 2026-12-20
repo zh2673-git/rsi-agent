@@ -1,0 +1,18 @@
+    const head = document.createElement("div");
+    head.className = "dlist-title" + (dlistOpen ? "" : " shut");
+    head.title = dlistOpen ? "收起在办" : "展开在办";
+    head.innerHTML =
+      `<span class="dlist-ico">${ICO.repeat}</span><span class="dlist-t">在办</span>` +
+      `<span class="dlist-count">${nOpen ? nOpen : ""}</span>` +
+      `<span class="dlist-chev"></span>` +
+      // P7：老路径保留，开关只是切回；默认「并入任务卡」。
+      `<button type="button" class="dlist-mode" title="${dlistMerge ? "切回原列表" : "并入任务卡"}">${dlistMerge ? "列表" : "并卡"}</button>`;
+    head.onclick = () => { setDlistOpen(!dlistOpen); renderDispatchList(); };
+    const modeBtn = head.querySelector(".dlist-mode");
+    modeBtn.onclick = (e) => {
+      e.stopPropagation();
+      setDlistMerge(!dlistMerge);
+      renderDispatchList();
+      try { if (typeof window.refreshBoardWindow === "function") window.refreshBoardWindow(); } catch (_) {}
+    };
+    box.appendChild(head);

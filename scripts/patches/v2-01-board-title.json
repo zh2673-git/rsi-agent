@@ -1,0 +1,1 @@
+{"id":"V2-01","description":"V2 左栏任务章节统一标题：任务看板→任务","file":"runtime/crates/host/web-dist/vendor/app-board.js","anchor":"  { id: \"tasks\", kind: \"tasks\", title: \"任务看板\", group_by: \"status\", filter: \"all\", limit: 30 },","patch":"  { id: \"tasks\", kind: \"tasks\", title: \"任务\", group_by: \"status\", filter: \"all\", limit: 30 },"}

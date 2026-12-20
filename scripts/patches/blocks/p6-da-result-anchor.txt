@@ -1,0 +1,1 @@
+        "auto_ensured": v.get("auto_ensured").cloned().unwrap_or(Value::Null),

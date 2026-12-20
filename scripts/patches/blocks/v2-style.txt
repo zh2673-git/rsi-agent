@@ -1,0 +1,39 @@
+/* ── 统一任务视图 v2（只改静态文件，刷新即生效）────────────────────────────────
+   左栏只留「任务」：#session-tree 整块不再显示；#dispatch-list 的 P7 合并态
+   已把在办并进任务卡，这里只保留一行摘要。不要碰 #stream 的横向滚动护栏。 */
+#session-tree { display: none !important; }
+#dispatch-list .dlist-title { display: none; }
+
+/* 全景卡墙：把任务弹窗从「小浮层」升为「准全屏卡墙」；只覆盖 .board-win 子树。 */
+.board-win { padding: 12px; }
+.board-win .bw-panel { width: min(1440px, 98vw); max-height: 94vh; }
+.board-win .bw-root { padding: 14px 18px 8px; }
+.board-win .bw-body.bw-split { grid-template-columns: minmax(260px, 360px) minmax(0, 1fr); gap: 18px; }
+.board-win .bw-detail .bw-card { grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); }
+.board-win .bw-title { font-size: 15px; }
+.board-win .bw-sec { min-width: 0; }
+
+/* 主对话顶部宏观提示条：独立于消息气泡，不随 resetSessionFeed 之外的事件改动。 */
+#macro-hints {
+  max-width: 820px; margin: 0 auto 6px; padding: 8px 12px;
+  border: 1px solid var(--border-soft); border-radius: 10px;
+  background: var(--card); color: var(--muted); font-size: 12px; line-height: 1.6;
+}
+#macro-hints b { color: var(--text); font-weight: 600; }
+#macro-hints .mh-sep { color: var(--faint); margin: 0 6px; }
+#macro-hints .mh-tid { color: var(--accent); font-family: ui-monospace, monospace; }
+#macro-hints .mh-live { color: var(--ok); }
+#macro-hints .mh-empty { color: var(--faint); }
+
+/* 任务详情：步骤完成状态 + 两个会话入口 */
+.bw-sec .dplan li { display: flex; align-items: center; gap: 6px; }
+.bw-sec .dplan .pdot { flex: 0 0 auto; }
+.bw-sec .dplan .pdot.completed { background: var(--ok); }
+.bw-step-state { font-size: 11px; color: var(--faint); }
+.bw-sessions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.bw-sessions button {
+  background: var(--card-2); border: 1px solid var(--border); color: var(--accent);
+  border-radius: 8px; padding: 4px 10px; font-size: 11px; cursor: pointer;
+}
+.bw-sessions button:hover { border-color: var(--accent); }
+.bw-sessions .bw-sess-none { color: var(--faint); font-size: 11px; }

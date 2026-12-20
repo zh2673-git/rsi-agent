@@ -1,0 +1,8 @@
+{
+ "id": "K4C2-BASH-DIRECT-ENV",
+ "description": "bash.py _run_direct：子进程传 env=_child_env()（直跑路径也带 RSI_SESSION）",
+ "file": "runtime/plugins/tools/tools/bash.py",
+ "anchor": "            timeout=timeout_ms / 1000,\n            cwd=_shell_cwd(),\n        )",
+ "patch": "            timeout=timeout_ms / 1000,\n            cwd=_shell_cwd(),\n            env=_child_env(),\n        )",
+ "applied_marker": "env=_child_env(),\n        )"
+}

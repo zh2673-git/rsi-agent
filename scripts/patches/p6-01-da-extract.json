@@ -1,0 +1,1 @@
+{"id":"p6-01-da-extract","description":"P6 K1: extract optional task_id from dispatch_agent args","file":"runtime/crates/agent-loop/src/dispatch_agent.rs","anchor_file":"blocks/p6-da-extract-anchor.txt","patch_file":"blocks/p6-da-extract-patch.txt","order":-24}

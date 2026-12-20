@@ -1,0 +1,4 @@
+        "error": item.get("error").cloned().unwrap_or(Value::Null),
+        // K1：新增字段，缺 task_id 即 null（向后兼容老 item）。
+        "task_id": item.get("task_id").cloned().unwrap_or(Value::Null),
+    });

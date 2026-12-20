@@ -1,0 +1,1 @@
+{"id":"p7g-expose-dispatch","description":"P7: expose dispatchItemsForTask/dispatchStateText for task card","file":"runtime/crates/host/web-dist/vendor/app-dispatch.js","anchor_file":"blocks/p7g-expose-anchor.txt","patch_file":"blocks/p7g-expose-patch.txt","order":-3,"applied_marker":"window.dispatchItemsForTask = function"}
