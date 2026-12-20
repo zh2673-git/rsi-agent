@@ -1,0 +1,7 @@
+{
+  "id": "T29-12-AGENTS-CANCEL",
+  "description": "agents.rs：新增 post_cancel（向目标实例 POST /api/chat/cancel?session=，复用 parse_resp 解析）。",
+  "file": "runtime/crates/host/src/agents.rs",
+  "anchor": "/// 解析 HTTP 响应 → 取 `answer`。\n",
+  "patch_file": "blocks/t29-12-agents-cancel.txt"
+}

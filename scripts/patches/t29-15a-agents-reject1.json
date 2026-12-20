@@ -1,0 +1,7 @@
+{
+  "id": "T29-15A-AGENTS-REJECT1",
+  "description": "agents.rs：dispatch 目标解析失败（显式 name / 目录不存在）前写一条 reject 决策事件。",
+  "file": "runtime/crates/host/src/agents.rs",
+  "anchor": "                if want_name.is_some() || !std::path::Path::new(&workspace).is_dir() {\n                    return dispatch_k404(&first_err, field);\n                }",
+  "patch": "                if want_name.is_some() || !std::path::Path::new(&workspace).is_dir() {\n                    crate::dispatch::emit_reject(\n                        self.host.get().cloned(),\n                        &origin_session,\n                        &workspace,\n                        want_name.as_deref().unwrap_or(\"\"),\n                        if want_name.is_some() { \"target_not_found\" } else { \"workspace_missing\" },\n                    )\n                    .await;\n                    return dispatch_k404(&first_err, field);\n                }"
+}

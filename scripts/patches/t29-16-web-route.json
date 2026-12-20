@@ -1,0 +1,7 @@
+{
+  "id": "T29-16-WEB-ROUTE",
+  "description": "web/mod.rs：新增 POST /api/dispatch/stop 路由（转发 agents stop op）。",
+  "file": "runtime/crates/host/src/web/mod.rs",
+  "anchor": "            json_resp(&mut stream, 200, resp).await\n        }\n        // Q7 会话树：跨实例会话聚合（本机 + 注册实例，各带 workspace/online）与单实例会话清单。",
+  "patch_file": "blocks/t29-16-web-route.txt"
+}

@@ -1,0 +1,7 @@
+{
+  "id": "T29-02-DISPATCH-BEGIN-PORT",
+  "description": "dispatch.rs：begin_with_id 把 plan.port 写进登记项。",
+  "file": "runtime/crates/host/src/dispatch.rs",
+  "anchor": "        agent: plan.agent.clone(),\n        session_id: plan.session_id.clone(),\n        workspace: plan.workspace.clone(),",
+  "patch": "        agent: plan.agent.clone(),\n        session_id: plan.session_id.clone(),\n        port: plan.port,\n        workspace: plan.workspace.clone(),"
+}

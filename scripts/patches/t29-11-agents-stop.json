@@ -1,0 +1,7 @@
+{
+  "id": "T29-11-AGENTS-STOP",
+  "description": "agents.rs：新增 stop op（排队单直接出队标 K499；running 单向目标实例发 /api/chat/cancel；终态回 K409）。",
+  "file": "runtime/crates/host/src/agents.rs",
+  "anchor": "        json!({\n            \"ok\": true,\n            \"items\": crate::dispatch::snapshot(Some(origin), limit),\n            \"lanes\": crate::dispatch::lanes(),\n        })\n    }\n",
+  "patch_file": "blocks/t29-11-agents-stop.txt"
+}

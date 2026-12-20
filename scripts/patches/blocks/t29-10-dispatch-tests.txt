@@ -1,0 +1,130 @@
+        set_status(&second, Status::Done, None, None);
+    }
+
+    /// T-29：排队中的单被 stop → 直接标 failed（K499）+ stopped_by="user"、出队（position=0、
+    /// blocked_by=null），且 `wait_for_turn` 不再放行（返回 false），start() 不得用 K409 覆盖它。
+    #[tokio::test]
+    async fn stopped_pending_delivery_fails_k499_and_never_starts() {
+        let sid = "t-stop-pending";
+        let mut p1 = plan(sid, "worker-a");
+        p1.lane = "L-stop".to_string();
+        let first = begin(&p1);
+        let mut p2 = plan(sid, "worker-a");
+        p2.lane = "L-stop".to_string();
+        let second = begin(&p2);
+
+        // 第二单正在等第一单（先让 wait_for_turn 写一轮排位）。
+        let waiting_id = second.clone();
+        let handle = tokio::spawn(async move {
+            wait_for_turn("worker-a", "L-stop", &waiting_id).await
+        });
+        tokio::time::sleep(Duration::from_millis(350)).await;
+
+        // 模拟 stop：先记 stopped_by，再推进终态。
+        assert!(mark_stopped(&second, "user"));
+        set_status(
+            &second,
+            Status::Failed,
+            Some(json!({"code": "K499", "message": "用户停止（未起跑即取消）"})),
+            None,
+        );
+        assert!(!handle.await.unwrap_or(true), "被停的单必须立刻停止等待、不得放行");
+
+        let items = snapshot(Some(sid), 10);
+        let it = items
+            .iter()
+            .find(|v| v["delivery_id"] == json!(second))
+            .expect("被停的单仍在列表里");
+        assert_eq!(it["status"], json!("failed"), "{it}");
+        assert_eq!(it["queue_state"], json!("failed"), "{it}");
+        assert_eq!(it["error"]["code"], json!("K499"), "{it}");
+        assert_eq!(it["stopped_by"], json!("user"), "{it}");
+        assert_eq!(it["position"], json!(0), "出队后排位归 0: {it}");
+        assert_eq!(it["blocked_by"], Value::Null, "出队后不再被谁挡住: {it}");
+        assert!(!is_open(&second), "终态后 is_open 必须为 false（start() 据此不覆盖 K499）");
+
+        // 第一单收尾后，被停的第二单也不会被当成 running 再跑。
+        set_status(&first, Status::Done, None, None);
+        assert_eq!(snapshot(Some(sid), 10).iter().find(|v| v["delivery_id"] == json!(second)).unwrap()["status"], json!("failed"));
+    }
+
+    /// T-31：排队中（pending / queue_state=queued）的单 `stale` 恒 false、`ui_state=queued`。
+    #[test]
+    fn ui_state_queued_is_never_stale() {
+        let sid = "t-ui-queued";
+        let id = begin(&plan(sid, "worker-a"));
+        let items = snapshot(Some(sid), 10);
+        let it = items.iter().find(|v| v["delivery_id"] == json!(id)).unwrap();
+        assert_eq!(it["stale"], json!(false), "排队不算卡住: {it}");
+        assert_eq!(it["ui_state"], json!("queued"), "{it}");
+        set_status(&id, Status::Done, None, None);
+    }
+
+    /// T-31：真中断可判——running 且超过 STALE_MS 无新活动 → stale=true / ui_state=stale。
+    #[test]
+    fn ui_state_running_without_activity_is_stale() {
+        let ws = std::env::temp_dir().join(format!("rsi-stale-{}", now_ms()));
+        std::fs::create_dir_all(ws.join(".rsi").join("turns")).unwrap();
+        std::fs::write(
+            ws.join(".rsi").join("turns").join("t-1-x.json"),
+            r#"{"session_id":"s-stale","status":"running","started_at":1,"ended_at":null,"rounds":1}"#,
+        )
+        .unwrap();
+        let mut p = plan("t-ui-stale", "worker-a");
+        p.workspace = ws.to_string_lossy().into_owned();
+        p.session_id = "s-stale".to_string();
+        let id = begin(&p);
+        set_status(&id, Status::Running, None, None);
+        {
+            let mut map = registry().lock().unwrap();
+            let d = map.get_mut(&id).unwrap();
+            d.started_ms = 1_000;
+            // 现在（真实）没有超过 30s → active。
+            let (stale_now, ui_now) = d.ui_state();
+            assert!(!stale_now, "刚有活动不应判 stale");
+            assert_eq!(ui_now, "active");
+            // 注入「60 秒之后」→ 超过 30s 阈值 → stale。
+            let (stale_later, ui_later) = d.ui_state_at(now_ms() + 60_000);
+            assert!(stale_later, "running 且 60s 无新活动必须判 stale");
+            assert_eq!(ui_later, "stale");
+        }
+        set_status(&id, Status::Done, None, None);
+        let _ = std::fs::remove_dir_all(&ws);
+    }
+
+    /// T-31：读不到 turn 文件（跨机 / 未落盘）→ 退化 stale=false + ui_state=unknown，不抛错。
+    #[test]
+    fn ui_state_missing_turn_degrades_to_unknown() {
+        let ws = std::env::temp_dir().join(format!("rsi-noturn-{}", now_ms()));
+        std::fs::create_dir_all(&ws).unwrap();
+        let mut p = plan("t-ui-unknown", "worker-a");
+        p.workspace = ws.to_string_lossy().into_owned();
+        p.session_id = "s-missing".to_string();
+        let id = begin(&p);
+        set_status(&id, Status::Running, None, None);
+        let items = snapshot(Some("t-ui-unknown"), 10);
+        let it = items.iter().find(|v| v["delivery_id"] == json!(id)).unwrap();
+        assert_eq!(it["stale"], json!(false), "不知道 ≠ 卡住: {it}");
+        assert_eq!(it["ui_state"], json!("unknown"), "{it}");
+        set_status(&id, Status::Done, None, None);
+        let _ = std::fs::remove_dir_all(&ws);
+    }
+
+    /// T-31 验收 A6：paused 夹具（status=paused）→ stale=false && ui_state=awaiting_user，
+    /// 绝不能把「等你回答（ask_user）」误报成中断。
+    #[test]
+    fn ui_state_paused_fixture_is_awaiting_user() {
+        let fixture = std::path::Path::new("D:/software/rsi-agent/.rsi/turns/t-1797750941303-c9ab61.json");
+        assert!(fixture.is_file(), "paused 夹具必须在盘上: {}", fixture.display());
+        let mut p = plan("t-ui-paused", "worker-a");
+        p.workspace = "D:/software/rsi-agent".to_string();
+        p.session_id = "to-rsi-agent-ui3-p1".to_string();
+        let id = begin(&p);
+        set_status(&id, Status::Running, None, None);
+        let items = snapshot(Some("t-ui-paused"), 10);
+        let it = items.iter().find(|v| v["delivery_id"] == json!(id)).unwrap();
+        assert_eq!(it["stale"], json!(false), "paused 不是中断: {it}");
+        assert_eq!(it["ui_state"], json!("awaiting_user"), "paused 必须报 awaiting_user: {it}");
+        set_status(&id, Status::Done, None, None);
+    }
+}

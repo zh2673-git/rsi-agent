@@ -1,0 +1,126 @@
+        v
+    }
+
+    /// T-31：**疑似中断判据 + 细粒度 UI 态**（服务端派生；前端只投影）。
+    ///
+    /// 口径（设计方案 4.4）：
+    /// - 已终态：`stale=false`，`ui_state=status`（done/failed/timeout）；
+    /// - 排队中（pending）：`stale=false`，`ui_state=queued`——排队不是卡住；
+    /// - 运行中（running）：读目标工作区最新 turn 文件：
+    ///   - `paused` → `stale=false, ui_state=awaiting_user`（ask_user 等你回答，**不是**中断）；
+    ///   - `done`/`failed` → `stale=false, ui_state=turn_ended`；
+    ///   - `running`/`idle`/其它 → 取「最后活动时间」= max(trace 文件 mtime, turn 文件 mtime,
+    ///     turn.started_at, started_ms)，超过 STALE_MS（缺省 30s）即 `stale=true`；
+    ///   - 读不到 turn 文件（跨机 / 未落盘）→ `stale=false, ui_state=unknown`（不抛错、不瞎判）。
+    fn ui_state(&self) -> (bool, &'static str) {
+        self.ui_state_at(now_ms())
+    }
+
+    /// T-31：与 [`Delivery::ui_state`] 同口径，但「现在」由调用方给（单测可注入未来时刻，
+    /// 不必改文件 mtime 就能验 stale 分支）。
+    fn ui_state_at(&self, now: u64) -> (bool, &'static str) {
+        if !self.status.is_open() {
+            return (false, self.status.as_str());
+        }
+        if self.status == Status::Pending {
+            return (false, "queued");
+        }
+        let Some((turn, turn_mtime)) = latest_turn(&self.workspace, &self.session_id) else {
+            return (false, "unknown");
+        };
+        match turn.get("status").and_then(Value::as_str).unwrap_or("") {
+            "paused" => (false, "awaiting_user"),
+            "done" | "failed" => (false, "turn_ended"),
+            _ => {
+                let last = last_activity_ms(self, &turn, turn_mtime);
+                let stale = now.saturating_sub(last) > stale_ms();
+                if stale { (true, "stale") } else { (false, "active") }
+            }
+        }
+    }
+}
+
+/// T-31：STALE_MS（缺省 30_000；env `RSI_STALE_MS` 可覆盖，<1000 视为误配回退）。
+fn stale_ms() -> u64 {
+    std::env::var("RSI_STALE_MS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|n| *n >= 1_000)
+        .unwrap_or(30_000)
+}
+
+/// T-31：目标工作区 `.rsi/turns/` 里该会话**最新**的一个 turn 文件（按 mtime 倒序找）。
+/// 只读；读不到 / 坏文件一律跳过（返回 None → 上层退化 unknown）。
+fn latest_turn(workspace: &str, session_id: &str) -> Option<(Value, u64)> {
+    let dir = std::path::Path::new(workspace).join(".rsi").join("turns");
+    let rd = std::fs::read_dir(&dir).ok()?;
+    let mut files: Vec<(u64, std::path::PathBuf)> = rd
+        .flatten()
+        .filter(|e| e.path().extension().and_then(|s| s.to_str()) == Some("json"))
+        .filter_map(|e| {
+            let m = e.metadata().ok()?;
+            let ms = m
+                .modified()
+                .ok()?
+                .duration_since(UNIX_EPOCH)
+                .ok()?
+                .as_millis() as u64;
+            Some((ms, e.path()))
+        })
+        .collect();
+    files.sort_by(|a, b| b.0.cmp(&a.0));
+    for (ms, path) in files.into_iter().take(40) {
+        let Ok(text) = std::fs::read_to_string(&path) else { continue };
+        let Ok(v) = serde_json::from_str::<Value>(&text) else { continue };
+        if v.get("session_id").and_then(Value::as_str) == Some(session_id) {
+            return Some((v, ms));
+        }
+    }
+    None
+}
+
+/// T-31：最后活动时间 = max(started_ms, turn.started_at, turn 文件 mtime, 该会话 trace mtime)。
+/// trace 候选路径覆盖主实例（`<workspace>/runtime/plugins/memory/data/traces`）与
+/// 命名实例（`<workspace>/runtime/.instances/<agent>/...`、`<WORKSPACE_ROOT>/runtime/.instances/...`）。
+fn last_activity_ms(d: &Delivery, turn: &Value, turn_mtime: u64) -> u64 {
+    let mut last = d.started_ms.max(turn_mtime);
+    if let Some(s) = turn.get("started_at").and_then(Value::as_u64) {
+        last = last.max(s);
+    }
+    let safe: String = d
+        .session_id
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') { c } else { '_' })
+        .collect();
+    let mut cands: Vec<std::path::PathBuf> = vec![
+        std::path::Path::new(&d.workspace)
+            .join("runtime/plugins/memory/data/traces")
+            .join(format!("{safe}.jsonl")),
+        std::path::Path::new(&d.workspace)
+            .join("runtime/.instances")
+            .join(&d.agent)
+            .join("memory/traces")
+            .join(format!("{safe}.jsonl")),
+    ];
+    if let Ok(root) = std::env::var("WORKSPACE_ROOT") {
+        cands.push(
+            std::path::Path::new(&root)
+                .join("runtime/.instances")
+                .join(&d.agent)
+                .join("memory/traces")
+                .join(format!("{safe}.jsonl")),
+        );
+    }
+    for p in cands {
+        if let Ok(m) = std::fs::metadata(&p) {
+            if let Ok(t) = m.modified() {
+                if let Ok(dur) = t.duration_since(UNIX_EPOCH) {
+                    last = last.max(dur.as_millis() as u64);
+                }
+            }
+        }
+    }
+    last
+}
+
+/// 投递计划：`agents.rs` 校验完参数、解析完端口后交给本模块的**自包含**快照。

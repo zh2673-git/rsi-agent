@@ -1,0 +1,27 @@
+fn latest_turn(workspace: &str, session_id: &str) -> Option<(Value, u64)> {
+    let dir = std::path::Path::new(workspace).join(".rsi").join("turns");
+    let rd = std::fs::read_dir(&dir).ok()?;
+    let mut files: Vec<(u64, std::path::PathBuf)> = rd
+        .flatten()
+        .filter(|e| e.path().extension().and_then(|s| s.to_str()) == Some("json"))
+        .filter_map(|e| {
+            let m = e.metadata().ok()?;
+            let ms = m
+                .modified()
+                .ok()?
+                .duration_since(UNIX_EPOCH)
+                .ok()?
+                .as_millis() as u64;
+            Some((ms, e.path()))
+        })
+        .collect();
+    files.sort_by(|a, b| b.0.cmp(&a.0));
+    for (ms, path) in files.into_iter().take(40) {
+        let Ok(text) = std::fs::read_to_string(&path) else { continue };
+        let Ok(v) = serde_json::from_str::<Value>(&text) else { continue };
+        if v.get("session_id").and_then(Value::as_str) == Some(session_id) {
+            return Some((v, ms));
+        }
+    }
+    None
+}

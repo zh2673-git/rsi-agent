@@ -1,0 +1,7 @@
+{
+  "id": "T29-15C-AGENTS-REJECT3",
+  "description": "agents.rs：自动拉起失败时写 reject 决策事件。",
+  "file": "runtime/crates/host/src/agents.rs",
+  "anchor": "                    Err(ensure_err) => {\n                        return dispatch_k404(\n                            &format!(\"目标工作区没有在线实例，自动拉起也失败：{ensure_err}（原始原因：{first_err}）\"),\n                            field,\n                        )\n                    }",
+  "patch": "                    Err(ensure_err) => {\n                        crate::dispatch::emit_reject(\n                            self.host.get().cloned(),\n                            &origin_session,\n                            &workspace,\n                            want_name.as_deref().unwrap_or(\"\"),\n                            \"auto_ensure_failed\",\n                        )\n                        .await;\n                        return dispatch_k404(\n                            &format!(\"目标工作区没有在线实例，自动拉起也失败：{ensure_err}（原始原因：{first_err}）\"),\n                            field,\n                        )\n                    }"
+}

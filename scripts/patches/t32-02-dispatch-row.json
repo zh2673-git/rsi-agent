@@ -1,0 +1,7 @@
+{
+  "id": "T32-02-DISPATCH-ROW",
+  "description": "app-dispatch.js：dlistRow 优先按 queue_state=queued 取文案。",
+  "file": "runtime/crates/host/web-dist/vendor/app-dispatch.js",
+  "anchor": "  const st = dstateOf(it && it.status);\n  const row = document.createElement(\"div\");",
+  "patch": "  // T-32：后端 queue_state=queued 时优先按「排队中」文案（status 仍是 pending）。\n  const qs = (it && it.queue_state === \"queued\") ? \"queued\" : (it && it.status);\n  const st = dstateOf(qs);\n  const row = document.createElement(\"div\");"
+}

@@ -1,0 +1,7 @@
+{
+  "id": "T32-07-BOARD-LINKPANE",
+  "description": "app-board.js：linkPaneHtml 补 position 徽标、等待时长、停止按钮、stale/等你回答徽标。",
+  "file": "runtime/crates/host/web-dist/vendor/app-board.js",
+  "anchor_file": "blocks/t32-07-anchor.txt",
+  "patch_file": "blocks/t32-07-board-linkpane.txt"
+}

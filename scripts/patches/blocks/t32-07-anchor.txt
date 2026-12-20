@@ -1,0 +1,23 @@
+  // 对接会话面板：只在办登记表（宿主内存，重启即空）里同 task_id 的条目。
+  function linkPaneHtml() {
+    if (!dItems.length) {
+      return `<div class="bw-sess-empty">暂无对接记录` +
+        `<span class="bw-sess-why">对接记录来自宿主内存登记表，重启后清空</span></div>`;
+    }
+    const head = `<div class="bw-sess-meta">` +
+      `<span class="bw-mono">${boardEsc(linkSess || "未记录会话 id")}</span>` +
+      `<span class="bw-k"> · ${dItems.length} 条对接</span></div>`;
+    const rows = dItems.map((it) => {
+      const st = it?.status ?? "";
+      const err = it?.error ? `<span class="bw-tl-bad">${boardEsc(it.error.message || it.error.code || "失败")}</span>` : "";
+      const prev = it?.answer_preview ? `<div class="bw-tl-prev">${boardEsc(it.answer_preview)}</div>` : "";
+      return `<div class="bw-tl-row">` +
+          `<span class="bw-tl-k">${boardEsc(it?.agent || "未记录 agent")}</span>` +
+          `<span class="bw-tl-st st-${boardEsc(st)}">${boardEsc(sessStateText(st))}</span>` +
+          // v3 P1：已跑时长 / 超时预算（started_ms / timeout_ms），排队与已开跑可区分
+          `<span class="bw-tl-k">${boardEsc(sessRunInfo(it))}</span>` +
+          `<span class="bw-tl-k bw-mono">${boardEsc(it?.delivery_id || "")}</span>${err}` +
+        `</div>${prev}`;
+    }).join("");
+    return head + `<div class="bw-tl">` + rows + `</div>`;
+  }

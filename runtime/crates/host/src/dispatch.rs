@@ -91,6 +91,8 @@ struct Delivery {
     delivery_id: String,
     agent: String,
     session_id: String,
+    /// T-29：目标实例端口（stop 时向它发 /api/chat/cancel，不必再探活）。
+    port: u16,
     workspace: String,
     origin_instance: String,
     origin_session: String,
@@ -141,6 +143,8 @@ impl Delivery {
     }
 
     fn to_json(&self) -> Value {
+        // T-31：stale / ui_state 在快照时派生（取决于当前时间与目标 turn 文件）。
+        let ui = self.ui_state();
         let mut v = json!({
             "delivery_id": self.delivery_id,
             "agent": self.agent,
@@ -167,6 +171,9 @@ impl Delivery {
             "wait_ms": self.wait_ms,
             "blocked_by": self.blocked_by.as_deref().map(Value::from).unwrap_or(Value::Null),
             "stopped_by": self.stopped_by.as_deref().map(Value::from).unwrap_or(Value::Null),
+            // T-31：疑似中断判定 + 细粒度 UI 态（读侧直接渲染，前端不重算）。
+            "stale": ui.0,
+            "ui_state": ui.1,
         });
         if let Some(e) = &self.error {
             v["error"] = e.clone();
@@ -176,6 +183,161 @@ impl Delivery {
         }
         v
     }
+
+    /// T-31：**疑似中断判据 + 细粒度 UI 态**（服务端派生；前端只投影）。
+    ///
+    /// 口径（设计方案 4.4）：
+    /// - 已终态：`stale=false`，`ui_state=status`（done/failed/timeout）；
+    /// - 排队中（pending）：`stale=false`，`ui_state=queued`——排队不是卡住；
+    /// - 运行中（running）：读目标工作区最新 turn 文件：
+    ///   - `paused` → `stale=false, ui_state=awaiting_user`（ask_user 等你回答，**不是**中断）；
+    ///   - `done`/`failed` → `stale=false, ui_state=turn_ended`；
+    ///   - `running`/`idle`/其它 → 取「最后活动时间」= max(trace 文件 mtime, turn 文件 mtime,
+    ///     turn.started_at, started_ms)，超过 STALE_MS（缺省 30s）即 `stale=true`；
+    ///   - 读不到 turn 文件（跨机 / 未落盘）→ `stale=false, ui_state=unknown`（不抛错、不瞎判）。
+    fn ui_state(&self) -> (bool, &'static str) {
+        self.ui_state_at(now_ms())
+    }
+
+    /// T-31：与 [`Delivery::ui_state`] 同口径，但「现在」由调用方给（单测可注入未来时刻，
+    /// 不必改文件 mtime 就能验 stale 分支）。
+    fn ui_state_at(&self, now: u64) -> (bool, &'static str) {
+        if !self.status.is_open() {
+            return (false, self.status.as_str());
+        }
+        if self.status == Status::Pending {
+            return (false, "queued");
+        }
+        let Some((turn, turn_mtime)) = latest_turn(&self.workspace, &self.session_id) else {
+            return (false, "unknown");
+        };
+        match turn.get("status").and_then(Value::as_str).unwrap_or("") {
+            "paused" => (false, "awaiting_user"),
+            "done" | "failed" => (false, "turn_ended"),
+            _ => {
+                let last = last_activity_ms(self, &turn, turn_mtime);
+                let stale = now.saturating_sub(last) > stale_ms();
+                if stale { (true, "stale") } else { (false, "active") }
+            }
+        }
+    }
+}
+
+/// T-31：STALE_MS（缺省 30_000；env `RSI_STALE_MS` 可覆盖，<1000 视为误配回退）。
+fn stale_ms() -> u64 {
+    std::env::var("RSI_STALE_MS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|n| *n >= 1_000)
+        .unwrap_or(30_000)
+}
+
+/// T-31：目标工作区 `.rsi/turns/` 里该会话**最新**的一个 turn 文件（按 mtime 倒序找）。
+/// 只读；读不到 / 坏文件一律跳过（返回 None → 上层退化 unknown）。
+fn latest_turn(workspace: &str, session_id: &str) -> Option<(Value, u64)> {
+    use std::path::PathBuf;
+    // 缓存：(目录, 会话) -> (命中文件, 扫描时目录 mtime)。目录新增/删除 turn 文件时 mtime 变，
+    // 触发重扫；稳态只读一个文件（每 5s 轮询不扫全目录）。扫描本身必须扫**全部** turn 文件
+    // 按 mtime 倒序找——旧实现只取前 40 个会漏掉更早的 paused 夹具（实测踩到）。
+    static CACHE: OnceLock<Mutex<HashMap<String, (PathBuf, u64)>>> = OnceLock::new();
+    let dir = std::path::Path::new(workspace).join(".rsi").join("turns");
+    let dir_mtime = std::fs::metadata(&dir)
+        .ok()
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let key = format!("{}|{session_id}", dir.display());
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let cached = cache.lock().ok().and_then(|m| m.get(&key).cloned());
+    if let Some((path, seen_dir_mtime)) = cached {
+        if seen_dir_mtime == dir_mtime {
+            if let Ok(text) = std::fs::read_to_string(&path) {
+                if let Ok(v) = serde_json::from_str::<Value>(&text) {
+                    if v.get("session_id").and_then(Value::as_str) == Some(session_id) {
+                        let ms = std::fs::metadata(&path)
+                            .ok()
+                            .and_then(|m| m.modified().ok())
+                            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                            .map(|d| d.as_millis() as u64)
+                            .unwrap_or(0);
+                        return Some((v, ms));
+                    }
+                }
+            }
+        }
+    }
+    let rd = std::fs::read_dir(&dir).ok()?;
+    let mut files: Vec<(u64, PathBuf)> = rd
+        .flatten()
+        .filter(|e| e.path().extension().and_then(|s| s.to_str()) == Some("json"))
+        .filter_map(|e| {
+            let m = e.metadata().ok()?;
+            let ms = m
+                .modified()
+                .ok()?
+                .duration_since(UNIX_EPOCH)
+                .ok()?
+                .as_millis() as u64;
+            Some((ms, e.path()))
+        })
+        .collect();
+    files.sort_by(|a, b| b.0.cmp(&a.0));
+    for (ms, path) in files {
+        let Ok(text) = std::fs::read_to_string(&path) else { continue };
+        let Ok(v) = serde_json::from_str::<Value>(&text) else { continue };
+        if v.get("session_id").and_then(Value::as_str) == Some(session_id) {
+            if let Ok(mut m) = cache.lock() {
+                m.insert(key, (path, dir_mtime));
+            }
+            return Some((v, ms));
+        }
+    }
+    None
+}
+
+/// T-31：最后活动时间 = max(started_ms, turn.started_at, turn 文件 mtime, 该会话 trace mtime)。
+/// trace 候选路径覆盖主实例（`<workspace>/runtime/plugins/memory/data/traces`）与
+/// 命名实例（`<workspace>/runtime/.instances/<agent>/...`、`<WORKSPACE_ROOT>/runtime/.instances/...`）。
+fn last_activity_ms(d: &Delivery, turn: &Value, turn_mtime: u64) -> u64 {
+    let mut last = d.started_ms.max(turn_mtime);
+    if let Some(s) = turn.get("started_at").and_then(Value::as_u64) {
+        last = last.max(s);
+    }
+    let safe: String = d
+        .session_id
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') { c } else { '_' })
+        .collect();
+    let mut cands: Vec<std::path::PathBuf> = vec![
+        std::path::Path::new(&d.workspace)
+            .join("runtime/plugins/memory/data/traces")
+            .join(format!("{safe}.jsonl")),
+        std::path::Path::new(&d.workspace)
+            .join("runtime/.instances")
+            .join(&d.agent)
+            .join("memory/traces")
+            .join(format!("{safe}.jsonl")),
+    ];
+    if let Ok(root) = std::env::var("WORKSPACE_ROOT") {
+        cands.push(
+            std::path::Path::new(&root)
+                .join("runtime/.instances")
+                .join(&d.agent)
+                .join("memory/traces")
+                .join(format!("{safe}.jsonl")),
+        );
+    }
+    for p in cands {
+        if let Ok(m) = std::fs::metadata(&p) {
+            if let Ok(t) = m.modified() {
+                if let Ok(dur) = t.duration_since(UNIX_EPOCH) {
+                    last = last.max(dur.as_millis() as u64);
+                }
+            }
+        }
+    }
+    last
 }
 
 /// 投递计划：`agents.rs` 校验完参数、解析完端口后交给本模块的**自包含**快照。
@@ -271,6 +433,7 @@ pub(crate) fn begin_with_id(plan: &DispatchPlan, delivery_id: String) -> String 
         delivery_id: delivery_id.clone(),
         agent: plan.agent.clone(),
         session_id: plan.session_id.clone(),
+        port: plan.port,
         workspace: plan.workspace.clone(),
         origin_instance: plan.origin_instance.clone(),
         origin_session: plan.origin_session.clone(),
@@ -433,6 +596,10 @@ pub(crate) async fn wait_for_turn(agent: &str, lane: &str, my_delivery_id: &str)
         let blocker = {
             let Ok(mut map) = registry().lock() else { return true };
             let Some(mine) = map.get(my_delivery_id) else { return false };
+            // T-29：排队期间被 stop（已标 failed）→ 不再放行，直接让调用方收尾。
+            if mine.status != Status::Pending {
+                return false;
+            }
             let (my_ordinal, my_enqueued) = (mine.ordinal, mine.enqueued_ms);
             // 本车道里排在我前面的在办单子，按登记序排：最早的那一单挡我。
             let mut ahead: Vec<(u64, String)> = map
@@ -460,7 +627,151 @@ pub(crate) async fn wait_for_turn(agent: &str, lane: &str, my_delivery_id: &str)
     }
 }
 
+/// T-30：本车道里排在我前面的在办单（与 `wait_for_turn` 同一判据）：
+/// `(前面几单, 最早挡我的那单)`。只读登记表，不写排位（排位仍由 `wait_for_turn` 写）。
+fn lane_ahead(agent: &str, lane: &str, my_delivery_id: &str) -> (usize, Option<String>) {
+    let Ok(map) = registry().lock() else { return (0, None) };
+    let Some(mine) = map.get(my_delivery_id) else { return (0, None) };
+    let mut ahead: Vec<(u64, String)> = map
+        .values()
+        .filter(|d| {
+            d.delivery_id != my_delivery_id
+                && d.status.is_open()
+                && d.ordinal < mine.ordinal
+                && d.agent == agent
+                && d.lane == lane
+        })
+        .map(|d| (d.ordinal, d.delivery_id.clone()))
+        .collect();
+    ahead.sort();
+    (ahead.len(), ahead.first().map(|(_, id)| id.clone()))
+}
+
+/// T-30：**决策事件落盘**（`.rsi/dispatch-queue.jsonl`，append-only 一行一事件）。
+/// 与 `dispatch-deliveries.jsonl` 分开：那边是「一单一行」的终态账，这里是在办过程流水。
+fn persist_decision(ev: &Value) {
+    let root = std::env::var("WORKSPACE_ROOT").unwrap_or_else(|_| ".".into());
+    let path = std::path::Path::new(&root).join(".rsi/dispatch-queue.jsonl");
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        let _ = writeln!(f, "{}", ev);
+    } else {
+        tracing::warn!(target: "dispatch", "决策事件落盘失败");
+    }
+}
+
+/// T-30：写一条 `dispatch_decision`（文件 + 调度台会话 trace）。
+/// 字段口径见设计方案 4.2；`blocked_by` 恒为数组（缺省空数组）。
+pub(crate) async fn emit_decision(
+    host: Option<Arc<dyn HostApi>>,
+    delivery_id: &str,
+    action: &str,
+    reason: &str,
+    actor: &str,
+    position: usize,
+    blocked_by: Option<&str>,
+) {
+    let (ev, origin) = {
+        let Ok(map) = registry().lock() else { return };
+        let Some(d) = map.get(delivery_id) else { return };
+        (
+            json!({
+                "type": "dispatch_decision",
+                "ts": now_ms(),
+                "delivery_id": d.delivery_id,
+                "action": action,
+                "reason": reason,
+                "lane": d.lane,
+                "position": position,
+                "blocked_by": blocked_by.map(|s| vec![s.to_string()]).unwrap_or_default(),
+                "task_id": d.task_id,
+                "session_id": d.session_id,
+                "actor": actor,
+            }),
+            d.origin_session.clone(),
+        )
+    };
+    persist_decision(&ev);
+    if let Some(h) = host {
+        if !origin.trim().is_empty() {
+            if let Err(e) = h
+                .call_plugin(Envelope::new(
+                    PluginId::new("memory"),
+                    json!({ "op": "trace.append", "session_id": origin, "events": [ev] }),
+                ))
+                .await
+            {
+                tracing::warn!("决策事件写入调度会话 trace 失败（会话 {origin}）: {e}");
+            }
+        }
+    }
+}
+
+/// T-30：派发在**登记前**被拒（K404 等）——没有 Delivery 可依，单独出事件。
+pub(crate) async fn emit_reject(
+    host: Option<Arc<dyn HostApi>>,
+    origin_session: &str,
+    workspace: &str,
+    target: &str,
+    reason: &str,
+) {
+    let ev = json!({
+        "type": "dispatch_decision",
+        "ts": now_ms(),
+        "delivery_id": Value::Null,
+        "action": "reject",
+        "reason": reason,
+        "lane": "",
+        "position": 0,
+        "blocked_by": Vec::<String>::new(),
+        "task_id": Value::Null,
+        "session_id": "",
+        "actor": "dispatch",
+        "workspace": workspace,
+        "target": target,
+    });
+    persist_decision(&ev);
+    if let Some(h) = host {
+        if !origin_session.trim().is_empty() {
+            if let Err(e) = h
+                .call_plugin(Envelope::new(
+                    PluginId::new("memory"),
+                    json!({ "op": "trace.append", "session_id": origin_session, "events": [ev] }),
+                ))
+                .await
+            {
+                tracing::warn!("reject 决策事件写入调度会话 trace 失败: {e}");
+            }
+        }
+    }
+}
+
+/// T-29：这一单还在办吗（登记表里不存在或已终态都算 false）。
+pub(crate) fn is_open(delivery_id: &str) -> bool {
+    registry()
+        .lock()
+        .ok()
+        .and_then(|m| m.get(delivery_id).map(|d| d.status.is_open()))
+        .unwrap_or(false)
+}
+
+/// T-29：停止前查一单的去向：`(端口, agent, 会话, 状态串)`。不存在返回 None。
+pub(crate) fn stop_target(delivery_id: &str) -> Option<(u16, String, String, &'static str)> {
+    let map = registry().lock().ok()?;
+    let d = map.get(delivery_id)?;
+    Some((d.port, d.agent.clone(), d.session_id.clone(), d.status.as_str()))
+}
+
+/// T-29：记录「谁停的」。只改这一个字段——状态推进仍走 `set_status`（保证终态落盘/淘汰同口径）。
+pub(crate) fn mark_stopped(delivery_id: &str, by: &str) -> bool {
+    let Ok(mut map) = registry().lock() else { return false };
+    let Some(d) = map.get_mut(delivery_id) else { return false };
+    d.stopped_by = Some(by.to_string());
+    true
+}
+
 /// BUG-3：投递终态落盘（`.rsi/dispatch-deliveries.jsonl`，只追加）。
+
 /// 进程内存登记表重启即失；落盘让「这条派活的最终状态/时间」可事后核对，
 /// 也是 board.py stale 标注判定「最近有无回执」的数据源之一。失败只 warn，不影响主流程。
 fn persist_delivery(d: &Delivery) {
@@ -509,17 +820,38 @@ pub(crate) fn start(host: Option<Arc<dyn HostApi>>, delivery_id: String, plan: D
             origin_session,
             ..
         } = plan;
+        // T-30：入队可见——同车道已有更早的在办单时先写一条 queue 决策（文件 + 调度台 trace）。
+        let (ahead, blocker) = lane_ahead(&agent, &lane, &delivery_id);
+        let was_blocked = blocker.is_some();
+        if let Some(ref b) = blocker {
+            emit_decision(host.clone(), &delivery_id, "queue", "lane_busy", "dispatch", ahead, Some(b.as_str())).await;
+        }
         // T-28：同车道（agent + lane）已有更早的在办投递时先排队等它结束。等待期间自己
         // 保持 Pending（仍是 open），靠 ordinal 只认「更早的」避免自锁；排位与挡住我的那单
         // 由 wait_for_turn 写回登记项，左栏据此显示「排队第 N 位」。
         let waited = wait_for_turn(&agent, &lane, &delivery_id).await;
         if !waited {
-            set_status(&delivery_id, Status::Failed, Some(json!({
-                "code": "K409", "message": "同目标投递被取消（等待期间登记项已淘汰）"
-            })), None);
+            // T-29：排队期间被 stop 的单已是终态（K499），这里绝不能再用 K409 覆盖它。
+            if is_open(&delivery_id) {
+                set_status(&delivery_id, Status::Failed, Some(json!({
+                    "code": "K409", "message": "同目标投递被取消（等待期间登记项已淘汰）"
+                })), None);
+            }
             return;
         }
         set_status(&delivery_id, Status::Running, None, None);
+        // T-30：起跑可见——reason 区分「等过」与「没等」。
+        emit_decision(
+            host.clone(),
+            &delivery_id,
+            "start",
+            if was_blocked { "after_wait" } else { "lane_free" },
+            "dispatch",
+            0,
+            None,
+        )
+        .await;
+
         let agent_for_io = agent.clone();
         let sid_for_io = session_id.clone();
         // 复用 agents.rs 的 post_chat：同一份 TCP/解析/错误形状，不抄第二份。
@@ -605,7 +937,7 @@ fn receipt_target_session(origin_session: &str, item: &Value) -> String {
 ///
 /// 两步都**不重试**：trace 写失败只是少一条气泡（`tracing::warn` 留痕），
 /// 队列写失败说明 agent-loop 不可用，重试也只会堆更多失败——把原因留在日志里比静默重试好查。
-async fn notify_origin(host: &Arc<dyn HostApi>, origin_session: &str, item: &Value) {
+pub(crate) async fn notify_origin(host: &Arc<dyn HostApi>, origin_session: &str, item: &Value) {
     if origin_session.trim().is_empty() {
         return;
     }
@@ -1062,5 +1394,132 @@ mod tests {
         assert_eq!(it2["position"], json!(0), "离队后排位归 0: {it2}");
         assert_eq!(it2["blocked_by"], Value::Null, "离队后不再被谁挡住: {it2}");
         set_status(&second, Status::Done, None, None);
+    }
+
+    /// T-29：排队中的单被 stop → 直接标 failed（K499）+ stopped_by="user"、出队（position=0、
+    /// blocked_by=null），且 `wait_for_turn` 不再放行（返回 false），start() 不得用 K409 覆盖它。
+    #[tokio::test]
+    async fn stopped_pending_delivery_fails_k499_and_never_starts() {
+        let sid = "t-stop-pending";
+        let mut p1 = plan(sid, "worker-a");
+        p1.lane = "L-stop".to_string();
+        let first = begin(&p1);
+        let mut p2 = plan(sid, "worker-a");
+        p2.lane = "L-stop".to_string();
+        let second = begin(&p2);
+
+        // 第二单正在等第一单（先让 wait_for_turn 写一轮排位）。
+        let waiting_id = second.clone();
+        let handle = tokio::spawn(async move {
+            wait_for_turn("worker-a", "L-stop", &waiting_id).await
+        });
+        tokio::time::sleep(Duration::from_millis(350)).await;
+
+        // 模拟 stop：先记 stopped_by，再推进终态。
+        assert!(mark_stopped(&second, "user"));
+        set_status(
+            &second,
+            Status::Failed,
+            Some(json!({"code": "K499", "message": "用户停止（未起跑即取消）"})),
+            None,
+        );
+        assert!(!handle.await.unwrap_or(true), "被停的单必须立刻停止等待、不得放行");
+
+        let items = snapshot(Some(sid), 10);
+        let it = items
+            .iter()
+            .find(|v| v["delivery_id"] == json!(second))
+            .expect("被停的单仍在列表里");
+        assert_eq!(it["status"], json!("failed"), "{it}");
+        assert_eq!(it["queue_state"], json!("failed"), "{it}");
+        assert_eq!(it["error"]["code"], json!("K499"), "{it}");
+        assert_eq!(it["stopped_by"], json!("user"), "{it}");
+        assert_eq!(it["position"], json!(0), "出队后排位归 0: {it}");
+        assert_eq!(it["blocked_by"], Value::Null, "出队后不再被谁挡住: {it}");
+        assert!(!is_open(&second), "终态后 is_open 必须为 false（start() 据此不覆盖 K499）");
+
+        // 第一单收尾后，被停的第二单也不会被当成 running 再跑。
+        set_status(&first, Status::Done, None, None);
+        assert_eq!(snapshot(Some(sid), 10).iter().find(|v| v["delivery_id"] == json!(second)).unwrap()["status"], json!("failed"));
+    }
+
+    /// T-31：排队中（pending / queue_state=queued）的单 `stale` 恒 false、`ui_state=queued`。
+    #[test]
+    fn ui_state_queued_is_never_stale() {
+        let sid = "t-ui-queued";
+        let id = begin(&plan(sid, "worker-a"));
+        let items = snapshot(Some(sid), 10);
+        let it = items.iter().find(|v| v["delivery_id"] == json!(id)).unwrap();
+        assert_eq!(it["stale"], json!(false), "排队不算卡住: {it}");
+        assert_eq!(it["ui_state"], json!("queued"), "{it}");
+        set_status(&id, Status::Done, None, None);
+    }
+
+    /// T-31：真中断可判——running 且超过 STALE_MS 无新活动 → stale=true / ui_state=stale。
+    #[test]
+    fn ui_state_running_without_activity_is_stale() {
+        let ws = std::env::temp_dir().join(format!("rsi-stale-{}", now_ms()));
+        std::fs::create_dir_all(ws.join(".rsi").join("turns")).unwrap();
+        std::fs::write(
+            ws.join(".rsi").join("turns").join("t-1-x.json"),
+            r#"{"session_id":"s-stale","status":"running","started_at":1,"ended_at":null,"rounds":1}"#,
+        )
+        .unwrap();
+        let mut p = plan("t-ui-stale", "worker-a");
+        p.workspace = ws.to_string_lossy().into_owned();
+        p.session_id = "s-stale".to_string();
+        let id = begin(&p);
+        set_status(&id, Status::Running, None, None);
+        {
+            let mut map = registry().lock().unwrap();
+            let d = map.get_mut(&id).unwrap();
+            d.started_ms = 1_000;
+            // 现在（真实）没有超过 30s → active。
+            let (stale_now, ui_now) = d.ui_state();
+            assert!(!stale_now, "刚有活动不应判 stale");
+            assert_eq!(ui_now, "active");
+            // 注入「60 秒之后」→ 超过 30s 阈值 → stale。
+            let (stale_later, ui_later) = d.ui_state_at(now_ms() + 60_000);
+            assert!(stale_later, "running 且 60s 无新活动必须判 stale");
+            assert_eq!(ui_later, "stale");
+        }
+        set_status(&id, Status::Done, None, None);
+        let _ = std::fs::remove_dir_all(&ws);
+    }
+
+    /// T-31：读不到 turn 文件（跨机 / 未落盘）→ 退化 stale=false + ui_state=unknown，不抛错。
+    #[test]
+    fn ui_state_missing_turn_degrades_to_unknown() {
+        let ws = std::env::temp_dir().join(format!("rsi-noturn-{}", now_ms()));
+        std::fs::create_dir_all(&ws).unwrap();
+        let mut p = plan("t-ui-unknown", "worker-a");
+        p.workspace = ws.to_string_lossy().into_owned();
+        p.session_id = "s-missing".to_string();
+        let id = begin(&p);
+        set_status(&id, Status::Running, None, None);
+        let items = snapshot(Some("t-ui-unknown"), 10);
+        let it = items.iter().find(|v| v["delivery_id"] == json!(id)).unwrap();
+        assert_eq!(it["stale"], json!(false), "不知道 ≠ 卡住: {it}");
+        assert_eq!(it["ui_state"], json!("unknown"), "{it}");
+        set_status(&id, Status::Done, None, None);
+        let _ = std::fs::remove_dir_all(&ws);
+    }
+
+    /// T-31 验收 A6：paused 夹具（status=paused）→ stale=false && ui_state=awaiting_user，
+    /// 绝不能把「等你回答（ask_user）」误报成中断。
+    #[test]
+    fn ui_state_paused_fixture_is_awaiting_user() {
+        let fixture = std::path::Path::new("D:/software/rsi-agent/.rsi/turns/t-1797750941303-c9ab61.json");
+        assert!(fixture.is_file(), "paused 夹具必须在盘上: {}", fixture.display());
+        let mut p = plan("t-ui-paused", "worker-a");
+        p.workspace = "D:/software/rsi-agent".to_string();
+        p.session_id = "to-rsi-agent-ui3-p1".to_string();
+        let id = begin(&p);
+        set_status(&id, Status::Running, None, None);
+        let items = snapshot(Some("t-ui-paused"), 10);
+        let it = items.iter().find(|v| v["delivery_id"] == json!(id)).unwrap();
+        assert_eq!(it["stale"], json!(false), "paused 不是中断: {it}");
+        assert_eq!(it["ui_state"], json!("awaiting_user"), "paused 必须报 awaiting_user: {it}");
+        set_status(&id, Status::Done, None, None);
     }
 }

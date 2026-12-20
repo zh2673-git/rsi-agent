@@ -1,0 +1,149 @@
+        if blocker.is_none() { return true; }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+}
+
+/// T-30：本车道里排在我前面的在办单（与 `wait_for_turn` 同一判据）：
+/// `(前面几单, 最早挡我的那单)`。只读登记表，不写排位（排位仍由 `wait_for_turn` 写）。
+fn lane_ahead(agent: &str, lane: &str, my_delivery_id: &str) -> (usize, Option<String>) {
+    let Ok(map) = registry().lock() else { return (0, None) };
+    let Some(mine) = map.get(my_delivery_id) else { return (0, None) };
+    let mut ahead: Vec<(u64, String)> = map
+        .values()
+        .filter(|d| {
+            d.delivery_id != my_delivery_id
+                && d.status.is_open()
+                && d.ordinal < mine.ordinal
+                && d.agent == agent
+                && d.lane == lane
+        })
+        .map(|d| (d.ordinal, d.delivery_id.clone()))
+        .collect();
+    ahead.sort();
+    (ahead.len(), ahead.first().map(|(_, id)| id.clone()))
+}
+
+/// T-30：**决策事件落盘**（`.rsi/dispatch-queue.jsonl`，append-only 一行一事件）。
+/// 与 `dispatch-deliveries.jsonl` 分开：那边是「一单一行」的终态账，这里是在办过程流水。
+fn persist_decision(ev: &Value) {
+    let root = std::env::var("WORKSPACE_ROOT").unwrap_or_else(|_| ".".into());
+    let path = std::path::Path::new(&root).join(".rsi/dispatch-queue.jsonl");
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        let _ = writeln!(f, "{}", ev);
+    } else {
+        tracing::warn!(target: "dispatch", "决策事件落盘失败");
+    }
+}
+
+/// T-30：写一条 `dispatch_decision`（文件 + 调度台会话 trace）。
+/// 字段口径见设计方案 4.2；`blocked_by` 恒为数组（缺省空数组）。
+pub(crate) async fn emit_decision(
+    host: Option<Arc<dyn HostApi>>,
+    delivery_id: &str,
+    action: &str,
+    reason: &str,
+    actor: &str,
+    position: usize,
+    blocked_by: Option<&str>,
+) {
+    let (ev, origin) = {
+        let Ok(map) = registry().lock() else { return };
+        let Some(d) = map.get(delivery_id) else { return };
+        (
+            json!({
+                "type": "dispatch_decision",
+                "ts": now_ms(),
+                "delivery_id": d.delivery_id,
+                "action": action,
+                "reason": reason,
+                "lane": d.lane,
+                "position": position,
+                "blocked_by": blocked_by.map(|s| vec![s.to_string()]).unwrap_or_default(),
+                "task_id": d.task_id,
+                "session_id": d.session_id,
+                "actor": actor,
+            }),
+            d.origin_session.clone(),
+        )
+    };
+    persist_decision(&ev);
+    if let Some(h) = host {
+        if !origin.trim().is_empty() {
+            if let Err(e) = h
+                .call_plugin(Envelope::new(
+                    PluginId::new("memory"),
+                    json!({ "op": "trace.append", "session_id": origin, "events": [ev] }),
+                ))
+                .await
+            {
+                tracing::warn!("决策事件写入调度会话 trace 失败（会话 {origin}）: {e}");
+            }
+        }
+    }
+}
+
+/// T-30：派发在**登记前**被拒（K404 等）——没有 Delivery 可依，单独出事件。
+pub(crate) async fn emit_reject(
+    host: Option<Arc<dyn HostApi>>,
+    origin_session: &str,
+    workspace: &str,
+    target: &str,
+    reason: &str,
+) {
+    let ev = json!({
+        "type": "dispatch_decision",
+        "ts": now_ms(),
+        "delivery_id": Value::Null,
+        "action": "reject",
+        "reason": reason,
+        "lane": "",
+        "position": 0,
+        "blocked_by": Vec::<String>::new(),
+        "task_id": Value::Null,
+        "session_id": "",
+        "actor": "dispatch",
+        "workspace": workspace,
+        "target": target,
+    });
+    persist_decision(&ev);
+    if let Some(h) = host {
+        if !origin_session.trim().is_empty() {
+            if let Err(e) = h
+                .call_plugin(Envelope::new(
+                    PluginId::new("memory"),
+                    json!({ "op": "trace.append", "session_id": origin_session, "events": [ev] }),
+                ))
+                .await
+            {
+                tracing::warn!("reject 决策事件写入调度会话 trace 失败: {e}");
+            }
+        }
+    }
+}
+
+/// T-29：这一单还在办吗（登记表里不存在或已终态都算 false）。
+pub(crate) fn is_open(delivery_id: &str) -> bool {
+    registry()
+        .lock()
+        .ok()
+        .and_then(|m| m.get(delivery_id).map(|d| d.status.is_open()))
+        .unwrap_or(false)
+}
+
+/// T-29：停止前查一单的去向：`(端口, agent, 会话, 状态串)`。不存在返回 None。
+pub(crate) fn stop_target(delivery_id: &str) -> Option<(u16, String, String, &'static str)> {
+    let map = registry().lock().ok()?;
+    let d = map.get(delivery_id)?;
+    Some((d.port, d.agent.clone(), d.session_id.clone(), d.status.as_str()))
+}
+
+/// T-29：记录「谁停的」。只改这一个字段——状态推进仍走 `set_status`（保证终态落盘/淘汰同口径）。
+pub(crate) fn mark_stopped(delivery_id: &str, by: &str) -> bool {
+    let Ok(mut map) = registry().lock() else { return false };
+    let Some(d) = map.get_mut(delivery_id) else { return false };
+    d.stopped_by = Some(by.to_string());
+    true
+}
+
+/// BUG-3：投递终态落盘（`.rsi/dispatch-deliveries.jsonl`，只追加）。

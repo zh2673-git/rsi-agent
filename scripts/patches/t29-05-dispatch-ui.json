@@ -1,0 +1,7 @@
+{
+  "id": "T29-05-DISPATCH-UI-STATE",
+  "description": "dispatch.rs：T-31 疑似中断判据 ui_state_at + latest_turn/last_activity_ms（paused→awaiting_user，读不到→unknown）。",
+  "file": "runtime/crates/host/src/dispatch.rs",
+  "anchor": "        v\n    }\n}\n\n/// 投递计划：`agents.rs` 校验完参数、解析完端口后交给本模块的**自包含**快照。\n",
+  "patch_file": "blocks/t29-05-dispatch-ui.txt"
+}

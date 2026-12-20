@@ -1,0 +1,7 @@
+{
+  "id": "T32-06-BOARD-WAITINFO",
+  "description": "app-board.js：新增 sessWaitInfo（排队等待时长文本）。",
+  "file": "runtime/crates/host/web-dist/vendor/app-board.js",
+  "anchor": "  if (budget > 0) parts.push(\"预算 \" + fmt(budget));\n  return parts.join(\" / \");\n}\n",
+  "patch_file": "blocks/t32-06-board-waitinfo.txt"
+}

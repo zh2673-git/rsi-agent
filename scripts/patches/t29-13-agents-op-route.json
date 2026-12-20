@@ -1,0 +1,7 @@
+{
+  "id": "T29-13-AGENTS-OP-ROUTE",
+  "description": "agents.rs：op 路由新增 stop 分支。",
+  "file": "runtime/crates/host/src/agents.rs",
+  "anchor": "            \"dispatch\" => Ok(self.dispatch_op(&env.payload).await),\n            \"inflight\" => Ok(Self::inflight_op(&env.payload)),",
+  "patch": "            \"dispatch\" => Ok(self.dispatch_op(&env.payload).await),\n            // T-29：按 delivery_id 停一单（协作式中断；排队中直接出队）。\n            \"stop\" => Ok(self.stop_op(&env.payload).await),\n            \"inflight\" => Ok(Self::inflight_op(&env.payload)),"
+}

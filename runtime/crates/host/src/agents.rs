@@ -217,6 +217,14 @@ impl AgentsPlugin {
             Err(TargetErr::NotFound(first_err)) => {
                 let field = if want_name.is_some() { "name" } else { "workspace" };
                 if want_name.is_some() || !std::path::Path::new(&workspace).is_dir() {
+                    crate::dispatch::emit_reject(
+                        self.host.get().cloned(),
+                        &origin_session,
+                        &workspace,
+                        want_name.as_deref().unwrap_or(""),
+                        if want_name.is_some() { "target_not_found" } else { "workspace_missing" },
+                    )
+                    .await;
                     return dispatch_k404(&first_err, field);
                 }
                 match ensure_workspace_instance(workspace.clone()).await {
@@ -228,6 +236,14 @@ impl AgentsPlugin {
                         // 拉起来了却仍找不到在线实例：两段原因都给出来，别让模型只看后半句
                         // ——「找不到实例」在拉起成功之后是另一件事（窗起了但没就绪 / 端口被占）。
                         Err(TargetErr::NotFound(second)) => {
+                            crate::dispatch::emit_reject(
+                                self.host.get().cloned(),
+                                &origin_session,
+                                &workspace,
+                                want_name.as_deref().unwrap_or(""),
+                                "auto_ensure_failed",
+                            )
+                            .await;
                             return dispatch_k404(
                                 &format!("自动拉起后仍无法派活：{second}（原始原因：{first_err}）"),
                                 field,
@@ -238,6 +254,14 @@ impl AgentsPlugin {
                         }
                     },
                     Err(ensure_err) => {
+                        crate::dispatch::emit_reject(
+                            self.host.get().cloned(),
+                            &origin_session,
+                            &workspace,
+                            want_name.as_deref().unwrap_or(""),
+                            "auto_ensure_failed",
+                        )
+                        .await;
                         return dispatch_k404(
                             &format!("目标工作区没有在线实例，自动拉起也失败：{ensure_err}（原始原因：{first_err}）"),
                             field,
@@ -333,6 +357,95 @@ impl AgentsPlugin {
         })
     }
 
+    /// T-29：按 delivery_id 停一单（`POST /api/dispatch/stop` 的落点）。
+    ///
+    /// 语义是**协作式中断**，不是 kill：
+    /// - 排队中（pending，还没投递）：直接标 failed(K499) 并从车道出队，**不**发 HTTP cancel；
+    /// - 运行中（running）：向目标实例 `POST /api/chat/cancel?session=<sid>` 置取消信号，
+    ///   该单保持 running + `stopped_by="user"`，等对面到轮次边界收敛为 K499（回执照常回写）；
+    /// - 已终态：K409「无需停止」。
+    async fn stop_op(&self, payload: &Value) -> Value {
+        let id = payload
+            .get("delivery_id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("");
+        if id.is_empty() {
+            return err("K400", "stop 需非空参数 {delivery_id}", Some("delivery_id"));
+        }
+        let actor = payload
+            .get("actor")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("user");
+        let Some((port, agent, session_id, status)) = crate::dispatch::stop_target(id) else {
+            return err(
+                "K404",
+                &format!("未找到投递 {id}（登记表在宿主内存里，重启后清空）"),
+                Some("delivery_id"),
+            );
+        };
+        let host = self.host.get().cloned();
+        if status == "pending" {
+            crate::dispatch::mark_stopped(id, actor);
+            crate::dispatch::set_status(
+                id,
+                crate::dispatch::Status::Failed,
+                Some(json!({"code": "K499", "message": "用户停止（未起跑即取消）"})),
+                None,
+            );
+            let item = crate::dispatch::snapshot(None, 200)
+                .into_iter()
+                .find(|v| v.get("delivery_id").and_then(Value::as_str) == Some(id))
+                .unwrap_or_else(|| json!({ "delivery_id": id }));
+            let origin_session = item
+                .get("origin")
+                .and_then(|o| o.get("session"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            crate::dispatch::emit_decision(host.clone(), id, "stop", "user_stop", actor, 0, None).await;
+            if let Some(h) = host {
+                crate::dispatch::notify_origin(&h, &origin_session, &item).await;
+            }
+            return json!({
+                "ok": true,
+                "delivery_id": id,
+                "agent": agent,
+                "session_id": session_id,
+                "status": "failed",
+                "stopped_by": actor,
+                "note": "排队中未起跑，已直接出队并标记失败（K499）",
+            });
+        }
+        if status == "running" {
+            crate::dispatch::mark_stopped(id, actor);
+            let sid = session_id.clone();
+            let joined = tokio::task::spawn_blocking(move || post_cancel(port, &sid)).await;
+            crate::dispatch::emit_decision(host, id, "stop", "user_stop", actor, 0, None).await;
+            return match joined {
+                Ok(v) if v.get("ok") == Some(&json!(true)) => json!({
+                    "ok": true,
+                    "delivery_id": id,
+                    "agent": agent,
+                    "session_id": session_id,
+                    "status": "stopping",
+                    "stopped_by": actor,
+                    "note": "取消信号已置位；本轮结束后收敛为 K499（协作式中断，不是立即中止）",
+                }),
+                Ok(mut v) => {
+                    v["delivery_id"] = json!(id);
+                    v["stopped_by"] = json!(actor);
+                    v["note"] = json!("停止请求已记录，但目标实例 cancel 调用失败；该单仍可能跑到回合结束");
+                    v
+                }
+                Err(e) => err("K500", &format!("cancel 调用任务失败: {e}"), None),
+            };
+        }
+        err("K409", &format!("该单已结束（{status}），无需停止"), Some("delivery_id"))
+    }
+
     /// S 轮：幂等拉起/复用目标工作区的实例（`ensure_instance` op）。
     ///
     /// 内部含「spawn 子进程 + 就绪等待 150×100ms」，故整段进 `spawn_blocking`；
@@ -407,6 +520,8 @@ impl Plugin for AgentsPlugin {
             "call" => Ok(self.call_agent(&env.payload, deadline).await),
             // S 轮三个新 op（纯追加；`call`/`list` 行为逐字不变）。
             "dispatch" => Ok(self.dispatch_op(&env.payload).await),
+            // T-29：按 delivery_id 停一单（协作式中断；排队中直接出队）。
+            "stop" => Ok(self.stop_op(&env.payload).await),
             "inflight" => Ok(Self::inflight_op(&env.payload)),
             "ensure_instance" => Ok(self.ensure_instance_op(&env.payload).await),
             // 目标清单：前端「@ 候选」与运维排查用（只读，不探活——探活很慢，
@@ -416,7 +531,7 @@ impl Plugin for AgentsPlugin {
                 "K400",
                 // 文案必须保留 `call` 子串：`unknown_op_lists_available_ops` 断言它，
                 // 而模型也靠这一行知道「派活走 call 家族」（PLAN.md §8.3）。
-                &format!("agents 未知 op {other:?}（可用：call / dispatch / inflight / ensure_instance / list）"),
+                &format!("agents 未知 op {other:?}（可用：call / dispatch / stop / inflight / ensure_instance / list）"),
                 Some("op"),
             )),
         }
@@ -597,6 +712,48 @@ pub(crate) fn post_chat(port: u16, name: &str, session_id: &str, message: &str, 
         });
     }
     parse_resp(name, &buf, elapsed)
+}
+
+/// T-29：向目标实例发 `POST /api/chat/cancel?session=<sid>`（协作式中断，立即返回）。
+/// 只负责把取消信号送到对面；该单的终态仍由 `dispatch::start` 里的 `post_chat` 收敛（K499）。
+fn post_cancel(port: u16, session_id: &str) -> Value {
+    let mut enc = String::new();
+    for b in session_id.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            enc.push(b as char);
+        } else {
+            enc.push_str(&format!("%{:02X}", b));
+        }
+    }
+    let req = format!(
+        "POST /api/chat/cancel?session={enc} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+    );
+    let Ok(mut s) = TcpStream::connect(("127.0.0.1", port)) else {
+        return err("K404", &format!("连接目标实例（端口 {port}）失败，取消信号未送达"), Some("port"));
+    };
+    let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
+    let _ = s.set_write_timeout(Some(Duration::from_secs(5)));
+    if s.write_all(req.as_bytes()).is_err() {
+        return err("K500", "发送 cancel 请求失败", None);
+    }
+    let mut buf: Vec<u8> = Vec::new();
+    let mut chunk = [0u8; 8 * 1024];
+    loop {
+        match s.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+            Err(_) => break,
+        }
+    }
+    if buf.is_empty() {
+        return err("K504", "目标实例对 cancel 无响应", None);
+    }
+    let v = parse_resp("cancel", &buf, 0);
+    if v.get("ok") == Some(&json!(true)) {
+        json!({ "ok": true })
+    } else {
+        json!({ "ok": false, "error": v.get("error").cloned().unwrap_or(json!({"code": "K502", "message": "目标实例拒绝 cancel"})) })
+    }
 }
 
 /// 解析 HTTP 响应 → 取 `answer`。

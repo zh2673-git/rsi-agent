@@ -1,0 +1,14 @@
+.ev.assistant .card.dispatch-receipt .dr-foot { margin-top: 4px; color: var(--faint); font-size: 10px; font-variant-numeric: tabular-nums; }
+
+/* ── T-32：调度模型补齐·卡内呈现（排队徽标 / 等待时长 / 停止按钮 / 等你回答） ── */
+.dlist-pos { flex: 0 0 auto; font-size: 10px; padding: 0 5px; border-radius: 8px;
+  color: var(--warn); border: 1px solid var(--warn); font-variant-numeric: tabular-nums; }
+.dlist-wait { flex: 0 0 auto; font-size: 10px; color: var(--warn); font-variant-numeric: tabular-nums; }
+.bw-pos { font-size: 11px; padding: 0 6px; border-radius: 8px; color: var(--warn);
+  border: 1px solid var(--warn); font-variant-numeric: tabular-nums; }
+.bw-waituser { font-size: 11px; padding: 0 6px; border-radius: 8px; color: var(--ok);
+  border: 1px dashed var(--ok); }
+.bw-stop { margin-left: 6px; font-size: 11px; padding: 1px 8px; border-radius: 6px; cursor: pointer;
+  color: var(--err); background: transparent; border: 1px solid var(--err); }
+.bw-stop:hover:not(:disabled) { background: var(--err); color: #fff; }
+.bw-stop:disabled { opacity: 0.6; cursor: default; }

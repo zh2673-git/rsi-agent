@@ -1,0 +1,7 @@
+{
+  "id": "T29-04-DISPATCH-TOJSON-FIELDS",
+  "description": "dispatch.rs：to_json 稳定输出 stale / ui_state 两个新键（旧键语义不变）。",
+  "file": "runtime/crates/host/src/dispatch.rs",
+  "anchor": "            \"blocked_by\": self.blocked_by.as_deref().map(Value::from).unwrap_or(Value::Null),\n            \"stopped_by\": self.stopped_by.as_deref().map(Value::from).unwrap_or(Value::Null),\n        });",
+  "patch": "            \"blocked_by\": self.blocked_by.as_deref().map(Value::from).unwrap_or(Value::Null),\n            \"stopped_by\": self.stopped_by.as_deref().map(Value::from).unwrap_or(Value::Null),\n            // T-31：疑似中断判定 + 细粒度 UI 态（读侧直接渲染，前端不重算）。\n            \"stale\": ui.0,\n            \"ui_state\": ui.1,\n        });"
+}

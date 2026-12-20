@@ -1,0 +1,7 @@
+{
+  "id": "T29-14-AGENTS-OP-MSG",
+  "description": "agents.rs：未知 op 文案列出 stop（仍保留 call 子串约束）。",
+  "file": "runtime/crates/host/src/agents.rs",
+  "anchor": "                &format!(\"agents 未知 op {other:?}（可用：call / dispatch / inflight / ensure_instance / list）\"),",
+  "patch": "                &format!(\"agents 未知 op {other:?}（可用：call / dispatch / stop / inflight / ensure_instance / list）\"),"
+}

@@ -1,0 +1,7 @@
+{
+  "id": "T32-09-STYLE",
+  "description": "style.css：追加排队徽标 / 等待时长 / 停止按钮 / 等你回答样式。",
+  "file": "runtime/crates/host/web-dist/style.css",
+  "anchor": ".ev.assistant .card.dispatch-receipt .dr-foot { margin-top: 4px; color: var(--faint); font-size: 10px; font-variant-numeric: tabular-nums; }",
+  "patch_file": "blocks/t32-09-style.txt"
+}

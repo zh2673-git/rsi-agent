@@ -1,0 +1,7 @@
+{
+  "id": "T32-01-DISPATCH-STATE",
+  "description": "app-dispatch.js：DLIST_STATE 补 queued 文案（排队中）。",
+  "file": "runtime/crates/host/web-dist/vendor/app-dispatch.js",
+  "anchor": "const DLIST_STATE = {\n  pending: { text: \"投递中\", cls: \"dstate-pending\" },",
+  "patch": "const DLIST_STATE = {\n  pending: { text: \"投递中\", cls: \"dstate-pending\" },\n  // T-32：后端 queue_state=queued 时按这个上文案（status 仍是 pending）。\n  queued: { text: \"排队中\", cls: \"dstate-pending\" },"
+}

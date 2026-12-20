@@ -1,0 +1,7 @@
+{
+  "id": "T29-08-DISPATCH-START",
+  "description": "dispatch.rs：start() 写 queue/start 决策事件；排队期间被 stop 的单不被 K409 覆盖。",
+  "file": "runtime/crates/host/src/dispatch.rs",
+  "anchor": "        // T-28：同车道（agent + lane）已有更早的在办投递时先排队等它结束。等待期间自己\n        // 保持 Pending（仍是 open），靠 ordinal 只认「更早的」避免自锁；排位与挡住我的那单\n        // 由 wait_for_turn 写回登记项，左栏据此显示「排队第 N 位」。\n        let waited = wait_for_turn(&agent, &lane, &delivery_id).await;\n        if !waited {\n            set_status(&delivery_id, Status::Failed, Some(json!({\n                \"code\": \"K409\", \"message\": \"同目标投递被取消（等待期间登记项已淘汰）\"\n            })), None);\n            return;\n        }\n        set_status(&delivery_id, Status::Running, None, None);",
+  "patch_file": "blocks/t29-08-dispatch-start.txt"
+}

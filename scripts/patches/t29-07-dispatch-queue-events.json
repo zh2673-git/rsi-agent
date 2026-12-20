@@ -1,0 +1,7 @@
+{
+  "id": "T29-07-DISPATCH-QUEUE-EVENTS",
+  "description": "dispatch.rs：T-30 决策事件（dispatch_decision 写 trace + .rsi/dispatch-queue.jsonl）与 T-29 stop 查询/标记辅助。",
+  "file": "runtime/crates/host/src/dispatch.rs",
+  "anchor": "        if blocker.is_none() { return true; }\n        tokio::time::sleep(Duration::from_millis(250)).await;\n    }\n}\n\n/// BUG-3：投递终态落盘（`.rsi/dispatch-deliveries.jsonl`，只追加）。",
+  "patch_file": "blocks/t29-07-dispatch-queue-events.txt"
+}

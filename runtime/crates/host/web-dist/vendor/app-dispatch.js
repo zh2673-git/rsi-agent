@@ -45,6 +45,8 @@ function setDlistOpen(v) {
 // 文案是给人看的，两者分开：改措辞不该动样式。
 const DLIST_STATE = {
   pending: { text: "投递中", cls: "dstate-pending" },
+  // T-32：后端 queue_state=queued 时按这个上文案（status 仍是 pending）。
+  queued: { text: "排队中", cls: "dstate-pending" },
   running: { text: "进行中", cls: "dstate-running" },
   done: { text: "已完成", cls: "dstate-done" },
   failed: { text: "失败", cls: "dstate-failed" },
@@ -93,7 +95,9 @@ function dlistVisible(it) {
 
 // 单条在办：状态徽标 + 目标 agent + 工作区 + 用时；点击回到发起方会话（回执在那）。
 function dlistRow(it) {
-  const st = dstateOf(it && it.status);
+  // T-32：后端 queue_state=queued 时优先按「排队中」文案（status 仍是 pending）。
+  const qs = (it && it.queue_state === "queued") ? "queued" : (it && it.status);
+  const st = dstateOf(qs);
   const row = document.createElement("div");
   const origin = (it && it.origin) || {};
   const mine = origin.session && origin.session === session;
@@ -109,8 +113,13 @@ function dlistRow(it) {
 
   const head = document.createElement("div");
   head.className = "dlist-head";
+  const pos = Number(it && it.position) || 0;
+  const posChip = qs === "queued"
+    ? `<span class="dlist-pos">排队${pos > 0 ? " #" + pos : ""}</span>`
+    : "";
   head.innerHTML =
     `<span class="dlist-state">${esc(st.text)}</span>` +
+    posChip +
     `<span class="dlist-agent">${esc((it && it.agent) || "?")}</span>` +
     `<span class="dlist-time">${esc(dlistElapsed(it))}</span>`;
   row.appendChild(head);
@@ -118,7 +127,9 @@ function dlistRow(it) {
   const sub = document.createElement("div");
   sub.className = "dlist-sub";
   const wsName = dlistWsLabel(ws);
-  sub.innerHTML = `<span class="dlist-ws">${esc(wsName)}</span>`;
+  const waitTxt = dlistWaitText(it);
+  sub.innerHTML = `<span class="dlist-ws">${esc(wsName)}</span>` +
+    (waitTxt ? `<span class="dlist-wait">${esc(waitTxt)}</span>` : "");
   const err = it && it.error;
   if (err && !disOpen(it)) {
     const code = (err && err.code) || "";
@@ -278,3 +289,23 @@ window.dispatchItemsForTask = function (tid) {
   return (dlistItems || []).filter((it) => it && it.task_id === tid && dlistVisible(it));
 };
 window.dispatchStateText = function (s) { return dstateOf(s).text; };
+// T-32：排队等待时长（enqueued_ms 起算；排队中实时重算）。
+function dlistWaitText(it) {
+  if (!it || it.queue_state !== "queued") return "";
+  const enq = Number(it.enqueued_ms) || 0;
+  let ms = Number(it.wait_ms) || 0;
+  if (enq) ms = Math.max(0, Date.now() - enq);
+  const sec = Math.floor(ms / 1000);
+  if (sec < 60) return "已等 " + sec + " 秒";
+  return "已等 " + Math.floor(sec / 60) + " 分钟";
+}
+// T-32：按 delivery_id 停一单（协作式中断）。返回后端响应；失败抛错由调用方展示。
+window.stopDelivery = async function (deliveryId, actor) {
+  if (!deliveryId) return { ok: false, error: { message: "缺 delivery_id" } };
+  const v = await api("POST", "/api/dispatch/stop", {
+    delivery_id: deliveryId,
+    actor: actor || "user",
+  });
+  try { await refreshDispatchList(); } catch (_) {}
+  return v;
+};

@@ -1,0 +1,15 @@
+  if (budget > 0) parts.push("预算 " + fmt(budget));
+  return parts.join(" / ");
+}
+
+// T-32：排队等待时长（enqueued_ms 起算；排队中实时重算，running 显示定格 wait_ms）。
+// 旧宿主没有 enqueued_ms → 返回空串，不假装排过队。
+function sessWaitInfo(it) {
+  const enq = Number(it?.enqueued_ms) || 0;
+  if (!enq) return "";
+  const queued = it?.queue_state === "queued";
+  const ms = queued ? Math.max(0, Date.now() - enq) : (Number(it?.wait_ms) || 0);
+  const sec = Math.floor(ms / 1000);
+  if (queued) return sec < 60 ? "已等 " + sec + " 秒" : "已等 " + Math.floor(sec / 60) + " 分钟";
+  return ms > 0 ? "排队等过 " + (sec < 60 ? sec + " 秒" : Math.floor(sec / 60) + " 分钟") : "";
+}

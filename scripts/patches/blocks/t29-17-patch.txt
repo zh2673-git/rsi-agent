@@ -1,0 +1,61 @@
+fn latest_turn(workspace: &str, session_id: &str) -> Option<(Value, u64)> {
+    use std::path::PathBuf;
+    // 缓存：(目录, 会话) -> (命中文件, 扫描时目录 mtime)。目录新增/删除 turn 文件时 mtime 变，
+    // 触发重扫；稳态只读一个文件（每 5s 轮询不扫全目录）。扫描本身必须扫**全部** turn 文件
+    // 按 mtime 倒序找——旧实现只取前 40 个会漏掉更早的 paused 夹具（实测踩到）。
+    static CACHE: OnceLock<Mutex<HashMap<String, (PathBuf, u64)>>> = OnceLock::new();
+    let dir = std::path::Path::new(workspace).join(".rsi").join("turns");
+    let dir_mtime = std::fs::metadata(&dir)
+        .ok()
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let key = format!("{}|{session_id}", dir.display());
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let cached = cache.lock().ok().and_then(|m| m.get(&key).cloned());
+    if let Some((path, seen_dir_mtime)) = cached {
+        if seen_dir_mtime == dir_mtime {
+            if let Ok(text) = std::fs::read_to_string(&path) {
+                if let Ok(v) = serde_json::from_str::<Value>(&text) {
+                    if v.get("session_id").and_then(Value::as_str) == Some(session_id) {
+                        let ms = std::fs::metadata(&path)
+                            .ok()
+                            .and_then(|m| m.modified().ok())
+                            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                            .map(|d| d.as_millis() as u64)
+                            .unwrap_or(0);
+                        return Some((v, ms));
+                    }
+                }
+            }
+        }
+    }
+    let rd = std::fs::read_dir(&dir).ok()?;
+    let mut files: Vec<(u64, PathBuf)> = rd
+        .flatten()
+        .filter(|e| e.path().extension().and_then(|s| s.to_str()) == Some("json"))
+        .filter_map(|e| {
+            let m = e.metadata().ok()?;
+            let ms = m
+                .modified()
+                .ok()?
+                .duration_since(UNIX_EPOCH)
+                .ok()?
+                .as_millis() as u64;
+            Some((ms, e.path()))
+        })
+        .collect();
+    files.sort_by(|a, b| b.0.cmp(&a.0));
+    for (ms, path) in files {
+        let Ok(text) = std::fs::read_to_string(&path) else { continue };
+        let Ok(v) = serde_json::from_str::<Value>(&text) else { continue };
+        if v.get("session_id").and_then(Value::as_str) == Some(session_id) {
+            if let Ok(mut m) = cache.lock() {
+                m.insert(key, (path, dir_mtime));
+            }
+            return Some((v, ms));
+        }
+    }
+    None
+}

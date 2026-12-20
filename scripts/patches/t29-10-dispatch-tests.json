@@ -1,0 +1,7 @@
+{
+  "id": "T29-10-DISPATCH-TESTS",
+  "description": "dispatch.rs：T-29/T-31 单测（stop 排队单、queued 不 stale、running 超时 stale、缺 turn 降级、paused 夹具）。",
+  "file": "runtime/crates/host/src/dispatch.rs",
+  "anchor": "        set_status(&second, Status::Done, None, None);\n    }\n}\n",
+  "patch_file": "blocks/t29-10-dispatch-tests.txt"
+}

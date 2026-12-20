@@ -1,0 +1,7 @@
+{
+  "id": "T29-01-DISPATCH-PORT-FIELD",
+  "description": "dispatch.rs：Delivery 增 port 字段（stop 时直接向目标实例发 /api/chat/cancel，不必再探活）。",
+  "file": "runtime/crates/host/src/dispatch.rs",
+  "anchor": "struct Delivery {\n    delivery_id: String,\n    agent: String,\n    session_id: String,\n    workspace: String,",
+  "patch": "struct Delivery {\n    delivery_id: String,\n    agent: String,\n    session_id: String,\n    /// T-29：目标实例端口（stop 时向它发 /api/chat/cancel，不必再探活）。\n    port: u16,\n    workspace: String,"
+}

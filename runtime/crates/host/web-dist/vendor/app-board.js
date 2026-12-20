@@ -1152,6 +1152,18 @@ function sessRunInfo(it) {
   return parts.join(" / ");
 }
 
+// T-32：排队等待时长（enqueued_ms 起算；排队中实时重算，running 显示定格 wait_ms）。
+// 旧宿主没有 enqueued_ms → 返回空串，不假装排过队。
+function sessWaitInfo(it) {
+  const enq = Number(it?.enqueued_ms) || 0;
+  if (!enq) return "";
+  const queued = it?.queue_state === "queued";
+  const ms = queued ? Math.max(0, Date.now() - enq) : (Number(it?.wait_ms) || 0);
+  const sec = Math.floor(ms / 1000);
+  if (queued) return sec < 60 ? "已等 " + sec + " 秒" : "已等 " + Math.floor(sec / 60) + " 分钟";
+  return ms > 0 ? "排队等过 " + (sec < 60 ? sec + " 秒" : Math.floor(sec / 60) + " 分钟") : "";
+}
+
 // 弹窗任务卡：**默认展开**详情（与侧栏相反——侧栏省空间要折叠，弹窗就是要看细节）。
 function winTaskCard(t) {
   const card = el("div", `bw-card st-${boardEsc(t.status)}`);
@@ -1317,6 +1329,7 @@ function winTaskCard(t) {
   }
 
   // 对接会话面板：只在办登记表（宿主内存，重启即空）里同 task_id 的条目。
+  // T-32：每行补 position 徽标 + 等待时长 + 「停止当前回合」按钮；卡头补 stale / 等你回答。
   function linkPaneHtml() {
     if (!dItems.length) {
       return `<div class="bw-sess-empty">暂无对接记录` +
@@ -1327,14 +1340,32 @@ function winTaskCard(t) {
       `<span class="bw-k"> · ${dItems.length} 条对接</span></div>`;
     const rows = dItems.map((it) => {
       const st = it?.status ?? "";
+      const qs = it?.queue_state === "queued" ? "queued" : st;
+      const pos = Number(it?.position) || 0;
+      const posChip = qs === "queued"
+        ? `<span class="bw-pos">排队${pos > 0 ? " #" + pos : ""}</span>`
+        : "";
+      const wait = sessWaitInfo(it);
       const err = it?.error ? `<span class="bw-tl-bad">${boardEsc(it.error.message || it.error.code || "失败")}</span>` : "";
       const prev = it?.answer_preview ? `<div class="bw-tl-prev">${boardEsc(it.answer_preview)}</div>` : "";
+      // T-31：疑似中断 / 等你回答（ask_user）两个徽标视觉区分，不混成一句话。
+      const staleChip = it?.stale === true
+        ? `<span class="bw-stale">疑似中断（30s 无新活动）</span>` : "";
+      const waitUserChip = it?.ui_state === "awaiting_user"
+        ? `<span class="bw-waituser">等你回答（ask_user）</span>` : "";
+      const open = st === "pending" || st === "running";
+      const stopBtn = open
+        ? `<button type="button" class="bw-stop" data-did="${boardEsc(it?.delivery_id || "")}" ` +
+          `title="协作式中断：置取消信号，本轮结束后收敛为 K499">停止当前回合</button>`
+        : "";
       return `<div class="bw-tl-row">` +
           `<span class="bw-tl-k">${boardEsc(it?.agent || "未记录 agent")}</span>` +
-          `<span class="bw-tl-st st-${boardEsc(st)}">${boardEsc(sessStateText(st))}</span>` +
+          `<span class="bw-tl-st st-${boardEsc(qs)}">${boardEsc(qs === "queued" ? "排队中" : sessStateText(st))}</span>` +
+          posChip + staleChip + waitUserChip +
           // v3 P1：已跑时长 / 超时预算（started_ms / timeout_ms），排队与已开跑可区分
           `<span class="bw-tl-k">${boardEsc(sessRunInfo(it))}</span>` +
-          `<span class="bw-tl-k bw-mono">${boardEsc(it?.delivery_id || "")}</span>${err}` +
+          (wait ? `<span class="bw-tl-k">${boardEsc(wait)}</span>` : "") +
+          `<span class="bw-tl-k bw-mono">${boardEsc(it?.delivery_id || "")}</span>${err}${stopBtn}` +
         `</div>${prev}`;
     }).join("");
     return head + `<div class="bw-tl">` + rows + `</div>`;
@@ -1361,6 +1392,28 @@ function winTaskCard(t) {
     if (!pane) return;
     if (tab === "link") {
       pane.innerHTML = linkPaneHtml();
+      // T-32：绑定「停止当前回合」——点了先变「正在停止…」，POST /api/dispatch/stop；
+      // 排队中的单后端直接出队标 failed(K499)，运行中的单到轮次边界收敛 K499。
+      pane.querySelectorAll(".bw-stop").forEach((btn) => {
+        btn.onclick = async (ev) => {
+          ev.stopPropagation();
+          const did = btn.dataset.did || "";
+          if (!did || btn.disabled) return;
+          btn.disabled = true;
+          btn.textContent = "正在停止…";
+          try {
+            const v = await boardReq("POST", "/api/dispatch/stop", { delivery_id: did, actor: "user" });
+            btn.textContent = v?.status === "stopping" ? "已发停止信号，等本轮结束（K499）" : "已停（K499）";
+            btn.title = String(v?.note || "");
+            // 立刻刷新一次在办登记表（5s 轮询之外），随后重绘本面板
+            try { if (typeof window.refreshDispatchList === "function") await window.refreshDispatchList(); } catch (_) {}
+          } catch (err) {
+            btn.disabled = false;
+            btn.textContent = "停止失败（点此重试）";
+            btn.title = err && err.message ? String(err.message) : String(err);
+          }
+        };
+      });
       // 对接会话的流水在**目标侧**会话里（dispatch_session / item.session_id）。
       await fillTrace(pane, linkSess);
       return;

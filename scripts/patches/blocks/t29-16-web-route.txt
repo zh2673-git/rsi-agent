@@ -1,0 +1,31 @@
+            json_resp(&mut stream, 200, resp).await
+        }
+        // T-29：按 delivery_id 停止一单（协作式中断；排队中直接出队标 failed/K499）。
+        // 转发 agents 的 `stop` op——查登记表得目标实例/会话 → 向对面发 /api/chat/cancel。
+        ("POST", "/api/dispatch/stop") => {
+            let req: Value = match serde_json::from_slice(&body) {
+                Ok(v) => v,
+                Err(e) => {
+                    return json_resp(&mut stream, 400, json!({"ok": false, "error": {"code": "K400", "message": format!("body 非法 JSON: {e}")}})).await;
+                }
+            };
+            let Some(id) = req
+                .get("delivery_id")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            else {
+                return json_resp(&mut stream, 400, bad_request("缺 delivery_id", Some("delivery_id"))).await;
+            };
+            let payload = json!({
+                "op": "stop",
+                "delivery_id": id,
+                "actor": req.get("actor").and_then(Value::as_str).unwrap_or("user"),
+            });
+            let resp = kernel
+                .dispatch(Envelope::new(PluginId::new("agents"), payload))
+                .await
+                .unwrap_or_else(|e| json!({"ok": false, "error": {"code": "K500", "message": e.to_string()}}));
+            json_resp(&mut stream, 200, resp).await
+        }
+        // Q7 会话树：跨实例会话聚合（本机 + 注册实例，各带 workspace/online）与单实例会话清单。

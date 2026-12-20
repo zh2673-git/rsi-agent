@@ -1,0 +1,28 @@
+    if (tab === "link") {
+      pane.innerHTML = linkPaneHtml();
+      // T-32：绑定「停止当前回合」——点了先变「正在停止…」，POST /api/dispatch/stop；
+      // 排队中的单后端直接出队标 failed(K499)，运行中的单到轮次边界收敛 K499。
+      pane.querySelectorAll(".bw-stop").forEach((btn) => {
+        btn.onclick = async (ev) => {
+          ev.stopPropagation();
+          const did = btn.dataset.did || "";
+          if (!did || btn.disabled) return;
+          btn.disabled = true;
+          btn.textContent = "正在停止…";
+          try {
+            const v = await boardReq("POST", "/api/dispatch/stop", { delivery_id: did, actor: "user" });
+            btn.textContent = v?.status === "stopping" ? "已发停止信号，等本轮结束（K499）" : "已停（K499）";
+            btn.title = String(v?.note || "");
+            // 立刻刷新一次在办登记表（5s 轮询之外），随后重绘本面板
+            try { if (typeof window.refreshDispatchList === "function") await window.refreshDispatchList(); } catch (_) {}
+          } catch (err) {
+            btn.disabled = false;
+            btn.textContent = "停止失败（点此重试）";
+            btn.title = err && err.message ? String(err.message) : String(err);
+          }
+        };
+      });
+      // 对接会话的流水在**目标侧**会话里（dispatch_session / item.session_id）。
+      await fillTrace(pane, linkSess);
+      return;
+    }

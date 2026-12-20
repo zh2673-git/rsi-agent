@@ -1,0 +1,7 @@
+{
+  "id": "T29-15B-AGENTS-REJECT2",
+  "description": "agents.rs：自动拉起后仍找不到在线实例时写 reject 决策事件。",
+  "file": "runtime/crates/host/src/agents.rs",
+  "anchor": "                        Err(TargetErr::NotFound(second)) => {\n                            return dispatch_k404(\n                                &format!(\"自动拉起后仍无法派活：{second}（原始原因：{first_err}）\"),\n                                field,\n                            )\n                        }",
+  "patch": "                        Err(TargetErr::NotFound(second)) => {\n                            crate::dispatch::emit_reject(\n                                self.host.get().cloned(),\n                                &origin_session,\n                                &workspace,\n                                want_name.as_deref().unwrap_or(\"\"),\n                                \"auto_ensure_failed\",\n                            )\n                            .await;\n                            return dispatch_k404(\n                                &format!(\"自动拉起后仍无法派活：{second}（原始原因：{first_err}）\"),\n                                field,\n                            )\n                        }"
+}

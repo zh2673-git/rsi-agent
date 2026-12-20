@@ -1,0 +1,7 @@
+{
+  "id": "T32-04-DISPATCH-SUB",
+  "description": "app-dispatch.js：dlistRow 副行加「已等 N 秒」。",
+  "file": "runtime/crates/host/web-dist/vendor/app-dispatch.js",
+  "anchor": "  const wsName = dlistWsLabel(ws);\n  sub.innerHTML = `<span class=\"dlist-ws\">${esc(wsName)}</span>`;",
+  "patch": "  const wsName = dlistWsLabel(ws);\n  const waitTxt = dlistWaitText(it);\n  sub.innerHTML = `<span class=\"dlist-ws\">${esc(wsName)}</span>` +\n    (waitTxt ? `<span class=\"dlist-wait\">${esc(waitTxt)}</span>` : \"\");"
+}

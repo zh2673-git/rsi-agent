@@ -1,0 +1,7 @@
+{
+  "id": "T29-03-DISPATCH-TOJSON-HEAD",
+  "description": "dispatch.rs：to_json 开头先派生 ui_state（stale/ui_state 快照时计算）。",
+  "file": "runtime/crates/host/src/dispatch.rs",
+  "anchor": "    fn to_json(&self) -> Value {\n        let mut v = json!({",
+  "patch": "    fn to_json(&self) -> Value {\n        // T-31：stale / ui_state 在快照时派生（取决于当前时间与目标 turn 文件）。\n        let ui = self.ui_state();\n        let mut v = json!({"
+}

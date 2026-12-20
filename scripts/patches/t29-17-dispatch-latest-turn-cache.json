@@ -1,0 +1,7 @@
+{
+  "id": "T29-17-DISPATCH-LATEST-TURN-CACHE",
+  "description": "dispatch.rs：latest_turn 全目录扫描 + 目录 mtime 缓存（修掉只取前 40 个漏掉旧 paused 夹具）。",
+  "file": "runtime/crates/host/src/dispatch.rs",
+  "anchor_file": "blocks/t29-17-anchor.txt",
+  "patch_file": "blocks/t29-17-patch.txt"
+}

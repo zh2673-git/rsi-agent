@@ -1,0 +1,95 @@
+        json!({
+            "ok": true,
+            "items": crate::dispatch::snapshot(Some(origin), limit),
+            "lanes": crate::dispatch::lanes(),
+        })
+    }
+
+    /// T-29：按 delivery_id 停一单（`POST /api/dispatch/stop` 的落点）。
+    ///
+    /// 语义是**协作式中断**，不是 kill：
+    /// - 排队中（pending，还没投递）：直接标 failed(K499) 并从车道出队，**不**发 HTTP cancel；
+    /// - 运行中（running）：向目标实例 `POST /api/chat/cancel?session=<sid>` 置取消信号，
+    ///   该单保持 running + `stopped_by="user"`，等对面到轮次边界收敛为 K499（回执照常回写）；
+    /// - 已终态：K409「无需停止」。
+    async fn stop_op(&self, payload: &Value) -> Value {
+        let id = payload
+            .get("delivery_id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("");
+        if id.is_empty() {
+            return err("K400", "stop 需非空参数 {delivery_id}", Some("delivery_id"));
+        }
+        let actor = payload
+            .get("actor")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("user");
+        let Some((port, agent, session_id, status)) = crate::dispatch::stop_target(id) else {
+            return err(
+                "K404",
+                &format!("未找到投递 {id}（登记表在宿主内存里，重启后清空）"),
+                Some("delivery_id"),
+            );
+        };
+        let host = self.host.get().cloned();
+        if status == "pending" {
+            crate::dispatch::mark_stopped(id, actor);
+            crate::dispatch::set_status(
+                id,
+                crate::dispatch::Status::Failed,
+                Some(json!({"code": "K499", "message": "用户停止（未起跑即取消）"})),
+                None,
+            );
+            let item = crate::dispatch::snapshot(None, 200)
+                .into_iter()
+                .find(|v| v.get("delivery_id").and_then(Value::as_str) == Some(id))
+                .unwrap_or_else(|| json!({ "delivery_id": id }));
+            let origin_session = item
+                .get("origin")
+                .and_then(|o| o.get("session"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            crate::dispatch::emit_decision(host.clone(), id, "stop", "user_stop", actor, 0, None).await;
+            if let Some(h) = host {
+                crate::dispatch::notify_origin(&h, &origin_session, &item).await;
+            }
+            return json!({
+                "ok": true,
+                "delivery_id": id,
+                "agent": agent,
+                "session_id": session_id,
+                "status": "failed",
+                "stopped_by": actor,
+                "note": "排队中未起跑，已直接出队并标记失败（K499）",
+            });
+        }
+        if status == "running" {
+            crate::dispatch::mark_stopped(id, actor);
+            let sid = session_id.clone();
+            let joined = tokio::task::spawn_blocking(move || post_cancel(port, &sid)).await;
+            crate::dispatch::emit_decision(host, id, "stop", "user_stop", actor, 0, None).await;
+            return match joined {
+                Ok(v) if v.get("ok") == Some(&json!(true)) => json!({
+                    "ok": true,
+                    "delivery_id": id,
+                    "agent": agent,
+                    "session_id": session_id,
+                    "status": "stopping",
+                    "stopped_by": actor,
+                    "note": "取消信号已置位；本轮结束后收敛为 K499（协作式中断，不是立即中止）",
+                }),
+                Ok(mut v) => {
+                    v["delivery_id"] = json!(id);
+                    v["stopped_by"] = json!(actor);
+                    v["note"] = json!("停止请求已记录，但目标实例 cancel 调用失败；该单仍可能跑到回合结束");
+                    v
+                }
+                Err(e) => err("K500", &format!("cancel 调用任务失败: {e}"), None),
+            };
+        }
+        err("K409", &format!("该单已结束（{status}），无需停止"), Some("delivery_id"))
+    }

@@ -1,0 +1,31 @@
+        // T-30：入队可见——同车道已有更早的在办单时先写一条 queue 决策（文件 + 调度台 trace）。
+        let (ahead, blocker) = lane_ahead(&agent, &lane, &delivery_id);
+        let was_blocked = blocker.is_some();
+        if let Some(ref b) = blocker {
+            emit_decision(host.clone(), &delivery_id, "queue", "lane_busy", "dispatch", ahead, Some(b.as_str())).await;
+        }
+        // T-28：同车道（agent + lane）已有更早的在办投递时先排队等它结束。等待期间自己
+        // 保持 Pending（仍是 open），靠 ordinal 只认「更早的」避免自锁；排位与挡住我的那单
+        // 由 wait_for_turn 写回登记项，左栏据此显示「排队第 N 位」。
+        let waited = wait_for_turn(&agent, &lane, &delivery_id).await;
+        if !waited {
+            // T-29：排队期间被 stop 的单已是终态（K499），这里绝不能再用 K409 覆盖它。
+            if is_open(&delivery_id) {
+                set_status(&delivery_id, Status::Failed, Some(json!({
+                    "code": "K409", "message": "同目标投递被取消（等待期间登记项已淘汰）"
+                })), None);
+            }
+            return;
+        }
+        set_status(&delivery_id, Status::Running, None, None);
+        // T-30：起跑可见——reason 区分「等过」与「没等」。
+        emit_decision(
+            host.clone(),
+            &delivery_id,
+            "start",
+            if was_blocked { "after_wait" } else { "lane_free" },
+            "dispatch",
+            0,
+            None,
+        )
+        .await;

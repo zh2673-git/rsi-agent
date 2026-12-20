@@ -1,0 +1,7 @@
+{
+  "id": "T32-03-DISPATCH-HEAD",
+  "description": "app-dispatch.js：dlistRow 头部加 position 徽标（排队 #N）。",
+  "file": "runtime/crates/host/web-dist/vendor/app-dispatch.js",
+  "anchor": "  head.innerHTML =\n    `<span class=\"dlist-state\">${esc(st.text)}</span>` +\n    `<span class=\"dlist-agent\">${esc((it && it.agent) || \"?\")}</span>` +\n    `<span class=\"dlist-time\">${esc(dlistElapsed(it))}</span>`;",
+  "patch": "  const pos = Number(it && it.position) || 0;\n  const posChip = qs === \"queued\"\n    ? `<span class=\"dlist-pos\">排队${pos > 0 ? \" #\" + pos : \"\"}</span>`\n    : \"\";\n  head.innerHTML =\n    `<span class=\"dlist-state\">${esc(st.text)}</span>` +\n    posChip +\n    `<span class=\"dlist-agent\">${esc((it && it.agent) || \"?\")}</span>` +\n    `<span class=\"dlist-time\">${esc(dlistElapsed(it))}</span>`;"
+}

@@ -1,0 +1,7 @@
+{
+  "id": "T32-08-BOARD-FILLPANE",
+  "description": "app-board.js：fillSessPane 对接 tab 绑定「停止当前回合」按钮 → POST /api/dispatch/stop。",
+  "file": "runtime/crates/host/web-dist/vendor/app-board.js",
+  "anchor_file": "blocks/t32-08-anchor.txt",
+  "patch_file": "blocks/t32-08-board-fillpane.txt"
+}

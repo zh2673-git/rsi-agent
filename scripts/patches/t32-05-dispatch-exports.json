@@ -1,0 +1,7 @@
+{
+  "id": "T32-05-DISPATCH-EXPORTS",
+  "description": "app-dispatch.js：补 dlistWaitText 与 window.stopDelivery（POST /api/dispatch/stop）。",
+  "file": "runtime/crates/host/web-dist/vendor/app-dispatch.js",
+  "anchor": "window.dispatchStateText = function (s) { return dstateOf(s).text; };",
+  "patch": "window.dispatchStateText = function (s) { return dstateOf(s).text; };\n// T-32：排队等待时长（enqueued_ms 起算；排队中实时重算）。\nfunction dlistWaitText(it) {\n  if (!it || it.queue_state !== \"queued\") return \"\";\n  const enq = Number(it.enqueued_ms) || 0;\n  let ms = Number(it.wait_ms) || 0;\n  if (enq) ms = Math.max(0, Date.now() - enq);\n  const sec = Math.floor(ms / 1000);\n  if (sec < 60) return \"已等 \" + sec + \" 秒\";\n  return \"已等 \" + Math.floor(sec / 60) + \" 分钟\";\n}\n// T-32：按 delivery_id 停一单（协作式中断）。返回后端响应；失败抛错由调用方展示。\nwindow.stopDelivery = async function (deliveryId, actor) {\n  if (!deliveryId) return { ok: false, error: { message: \"缺 delivery_id\" } };\n  const v = await api(\"POST\", \"/api/dispatch/stop\", {\n    delivery_id: deliveryId,\n    actor: actor || \"user\",\n  });\n  try { await refreshDispatchList(); } catch (_) {}\n  return v;\n};"
+}

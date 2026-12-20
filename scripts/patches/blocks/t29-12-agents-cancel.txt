@@ -1,0 +1,43 @@
+/// T-29：向目标实例发 `POST /api/chat/cancel?session=<sid>`（协作式中断，立即返回）。
+/// 只负责把取消信号送到对面；该单的终态仍由 `dispatch::start` 里的 `post_chat` 收敛（K499）。
+fn post_cancel(port: u16, session_id: &str) -> Value {
+    let mut enc = String::new();
+    for b in session_id.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            enc.push(b as char);
+        } else {
+            enc.push_str(&format!("%{:02X}", b));
+        }
+    }
+    let req = format!(
+        "POST /api/chat/cancel?session={enc} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+    );
+    let Ok(mut s) = TcpStream::connect(("127.0.0.1", port)) else {
+        return err("K404", &format!("连接目标实例（端口 {port}）失败，取消信号未送达"), Some("port"));
+    };
+    let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
+    let _ = s.set_write_timeout(Some(Duration::from_secs(5)));
+    if s.write_all(req.as_bytes()).is_err() {
+        return err("K500", "发送 cancel 请求失败", None);
+    }
+    let mut buf: Vec<u8> = Vec::new();
+    let mut chunk = [0u8; 8 * 1024];
+    loop {
+        match s.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+            Err(_) => break,
+        }
+    }
+    if buf.is_empty() {
+        return err("K504", "目标实例对 cancel 无响应", None);
+    }
+    let v = parse_resp("cancel", &buf, 0);
+    if v.get("ok") == Some(&json!(true)) {
+        json!({ "ok": true })
+    } else {
+        json!({ "ok": false, "error": v.get("error").cloned().unwrap_or(json!({"code": "K502", "message": "目标实例拒绝 cancel"})) })
+    }
+}
+
+/// 解析 HTTP 响应 → 取 `answer`。

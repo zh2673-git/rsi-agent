@@ -1,0 +1,7 @@
+{
+  "id": "T29-09-DISPATCH-NOTIFY-PUB",
+  "description": "dispatch.rs：notify_origin 提为 pub(crate)，供 agents stop_op 在排队单被停时补发回执。",
+  "file": "runtime/crates/host/src/dispatch.rs",
+  "anchor": "async fn notify_origin(host: &Arc<dyn HostApi>, origin_session: &str, item: &Value) {",
+  "patch": "pub(crate) async fn notify_origin(host: &Arc<dyn HostApi>, origin_session: &str, item: &Value) {"
+}
