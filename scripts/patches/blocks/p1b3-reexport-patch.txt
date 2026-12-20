@@ -1,0 +1,3 @@
+pub(super) use groups::{groups_create, groups_delete, groups_list, groups_show};
+// P1-B③：会话执行流水只读端点（/api/trace）。追加在末尾——同上，不插进 publish/skills 之间。
+pub(super) use trace::get_trace;

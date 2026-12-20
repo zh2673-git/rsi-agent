@@ -442,6 +442,11 @@ async fn handle_conn(mut stream: TcpStream, kernel: Arc<Kernel>) -> anyhow::Resu
         ("GET", "/api/session-exists") => api::session_exists(&mut stream, query).await,
         // IM 会话元数据（网关写 <repo>/im-gateway/data/im-sessions.json）；只读，缺失即空。
         ("GET", "/api/im/sessions") => api::im_sessions(&mut stream).await,
+        // P1-B③：会话执行流水只读出口（任务执行可视化 v3「打开黑盒」数据面）。
+        // GET /api/trace?session=<key>&limit=<n>：回该会话 trace 的最后 n 条（时间正序）。
+        // 为什么新增而不是复用 /api/events：那是 SSE 增量重放（要 after 游标 + 长连接），
+        // 前端「拉一眼尾部」用它既拿不到定长快照、也不该为看一眼开一条长连接。
+        ("GET", "/api/trace") => api::get_trace(&mut stream, query).await,
         ("GET", r) if r.starts_with("/files/") => {
             files::serve_workspace_file(&mut stream, r.trim_start_matches("/files/"), query).await
         }

@@ -1,0 +1,8 @@
+{
+  "id": "P1B3-API-MOD",
+  "description": "api/mod.rs：注册 mod trace;（锚点取 mod routegroups;/mod skills; 两行，避开 publish/skills 之间的 I07-REEXPORT 判据）",
+  "file": "runtime/crates/host/src/web/api/mod.rs",
+  "anchor_file": "blocks/p1b3-api-mod-anchor.txt",
+  "patch_file": "blocks/p1b3-api-mod-patch.txt",
+  "applied_marker": "mod trace;"
+}

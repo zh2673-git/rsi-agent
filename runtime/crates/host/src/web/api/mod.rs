@@ -16,6 +16,7 @@ mod profile;
 mod publish;
 mod routegroups;
 mod skills;
+mod trace;
 
 pub(super) use board::{get_board, get_board_link, post_board};
 pub(super) use config::{get_config, put_config};
@@ -40,6 +41,8 @@ pub(super) use routegroups::{
 };
 // 群定义 API（P3）：同理追加在末尾——保持 publish→skills 两行连续（I07-REEXPORT 幂等判据）。
 pub(super) use groups::{groups_create, groups_delete, groups_list, groups_show};
+// P1-B③：会话执行流水只读端点（/api/trace）。追加在末尾——同上，不插进 publish/skills 之间。
+pub(super) use trace::get_trace;
 
 use super::bad_request;
 use serde_json::{json, Value};

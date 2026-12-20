@@ -1,0 +1,8 @@
+{
+  "id": "P1B3-TRACE-RS",
+  "description": "新建 runtime/crates/host/src/web/api/trace.rs：只读 GET /api/trace?session=&limit= 处理器 + 解析层单测 2 条（limit 截断取尾部 / 缺 session 400）",
+  "file": "runtime/crates/host/src/web/api/trace.rs",
+  "create": true,
+  "content_file": "blocks/p1b3-trace-rs.txt",
+  "create_marker": "pub(crate) async fn get_trace"
+}

@@ -1,0 +1,8 @@
+{
+  "id": "P1B3-ROUTE",
+  "description": "web/mod.rs 路由表：新增 GET /api/trace（只读会话流水尾部）。锚在 /api/im/sessions 之后——避开 board/link 与 profile 的插入位",
+  "file": "runtime/crates/host/src/web/mod.rs",
+  "anchor_file": "blocks/p1b3-route-anchor.txt",
+  "patch_file": "blocks/p1b3-route-patch.txt",
+  "applied_marker": "(\"GET\", \"/api/trace\") => api::get_trace"
+}

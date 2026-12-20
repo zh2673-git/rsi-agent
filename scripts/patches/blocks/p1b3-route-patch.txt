@@ -1,0 +1,6 @@
+        ("GET", "/api/im/sessions") => api::im_sessions(&mut stream).await,
+        // P1-B③：会话执行流水只读出口（任务执行可视化 v3「打开黑盒」数据面）。
+        // GET /api/trace?session=<key>&limit=<n>：回该会话 trace 的最后 n 条（时间正序）。
+        // 为什么新增而不是复用 /api/events：那是 SSE 增量重放（要 after 游标 + 长连接），
+        // 前端「拉一眼尾部」用它既拿不到定长快照、也不该为看一眼开一条长连接。
+        ("GET", "/api/trace") => api::get_trace(&mut stream, query).await,

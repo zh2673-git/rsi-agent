@@ -1,0 +1,9 @@
+{
+  "id": "P1B3-REEXPORT",
+  "description": "api/mod.rs：re-export trace::get_trace（追加在 groups 导出之后——不插进 publish/skills 之间，I07-REEXPORT 幂等判据要求那两行连续）",
+  "file": "runtime/crates/host/src/web/api/mod.rs",
+  "anchor_file": "blocks/p1b3-reexport-anchor.txt",
+  "patch_file": "blocks/p1b3-reexport-patch.txt",
+  "applied_marker": "pub(super) use trace::get_trace;",
+  "order": 1
+}
