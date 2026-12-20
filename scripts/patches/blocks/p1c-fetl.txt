@@ -1,0 +1,25 @@
+  const planSteps = Array.isArray(t.plan) ? t.plan : [];
+  const planDone = planSteps.filter((p) => (p?.status ?? p) === "completed").length;
+  // v3 P1：stale 一行改读宿主判定（t.stale + 顶层 stale_minutes）。旧宿主没有该字段
+  // → 写「宿主未判定」，而不是「没卡住」：不知道和没问题不是一回事。
+  const staleKnown = typeof t.stale === "boolean";
+  const staleMins = Number(boardData?.stale_minutes) || 0;
+  const staleText = !staleKnown
+    ? "宿主未判定（旧实例无 stale 字段）"
+    : (t.stale
+      ? `疑似卡住：doing 且超过 ${staleMins || "?"} 分钟未更新`
+      : `未判卡住（阈值 ${staleMins || "?"} 分钟）`);
+  const tlHtml =
+    `<b>执行流水</b>` +
+    `<div class="bw-tl">` +
+      `<div class="bw-tl-row"><span class="bw-tl-k">最近更新</span>` +
+        `<span class="bw-tl-v">${boardEsc(sessAgo(t.updated_at))}</span></div>` +
+      `<div class="bw-tl-row"><span class="bw-tl-k">卡住判定</span>` +
+        `<span class="bw-tl-v${t.stale === true ? " bw-tl-bad" : ""}">${boardEsc(staleText)}</span></div>` +
+      `<div class="bw-tl-row"><span class="bw-tl-k">计划</span>` +
+        `<span class="bw-tl-v">${planSteps.length ? `${planDone} / ${planSteps.length} 步已完成（明细见上方计划区）` : "未登记计划"}</span></div>` +
+      `<div class="bw-tl-row"><span class="bw-tl-k">派发</span>` +
+        `<span class="bw-tl-v">${dItems.length ? dItems.map((it) => boardEsc(sessStateText(it?.status ?? ""))).join(" / ") : "无登记条目"}</span></div>` +
+    `</div>` +
+    `<div class="bw-sess-why">stale 由宿主按 board.stale_minutes 判定（前端不重算）；` +
+      `派发条目的排队 / 已跑用 started_ms 区分，预算看 timeout_ms。</div>`;

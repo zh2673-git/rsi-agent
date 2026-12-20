@@ -1,0 +1,9 @@
+{
+  "id": "V3-P1C-FE-PANE-TRACE",
+  "description": "app-board.js：两个 tab 面板各自追加只读流水块（fillTrace → /api/trace），失败降级成一行说明不假装有数据",
+  "file": "runtime/crates/host/web-dist/vendor/app-board.js",
+  "anchor_file": "blocks/p1c-fepane-anchor.txt",
+  "patch_file": "blocks/p1c-fepane.txt",
+  "applied_marker": "async function fillTrace(",
+  "order": -2
+}

@@ -1,0 +1,28 @@
+  // V2：会话入口（发布会话 / 对接会话）单独成行，放在人财物之前——
+  // 用户点开任务卡最想找的是「这事从哪条会话来 / 调度台跟谁在聊」。
+  // 原始会话：t.session 来自 board.py 的 session 字段；当前多数老任务仍是 "main"，
+  // 此时诚实显示「未记录」，不编造锚点。对接会话：/api/dispatch 同 task_id 的
+  // origin.session（发起会话）；没有在办则显示「暂无在办」。
+  const sessSec = el("div", "bw-sec bw-sessions");
+  const pubSess = String(t.session ?? "main");
+  let linkSess = "";
+  try {
+    if (typeof window.dispatchItemsForTask === "function") {
+      const hit = (window.dispatchItemsForTask(t.id) || []).find((it) => it?.origin?.session || it?.session_id);
+      linkSess = String(hit?.origin?.session || hit?.session_id || "");
+    }
+  } catch { linkSess = ""; }
+  sessSec.innerHTML =
+    `<b>会话</b>` +
+    (pubSess && pubSess !== "main"
+      ? `<button type="button" data-sess="${boardEsc(pubSess)}" title="跳到发布该任务的原始会话">原始会话</button>`
+      : `<span class="bw-sess-none">原始会话未记录</span>`) +
+    (linkSess
+      ? `<button type="button" data-sess="${boardEsc(linkSess)}" title="跳到调度 agent 与任务 agent 的对接会话">对接会话</button>`
+      : `<span class="bw-sess-none">暂无在办对接</span>`);
+  sessSec.querySelectorAll("button[data-sess]").forEach((b) => {
+    b.onclick = () => {
+      try { if (typeof switchSession === "function") switchSession(b.dataset.sess); } catch (_) {}
+    };
+  });
+  card.appendChild(sessSec);

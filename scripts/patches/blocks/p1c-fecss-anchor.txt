@@ -1,0 +1,3 @@
+.bw-tl-bad { font-size: 11px; color: var(--err); }
+.bw-tl-prev { font-size: 11px; color: var(--muted); border-left: 2px solid var(--border-soft);
+  padding-left: 6px; margin: 0 0 4px 6px; overflow-wrap: anywhere; }

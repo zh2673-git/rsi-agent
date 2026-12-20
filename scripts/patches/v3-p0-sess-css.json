@@ -1,0 +1,9 @@
+{
+  "id": "V3-P0-SESS-CSS",
+  "description": "style.css：追加 .bw-sess-* / .bw-tl-* 样式（会话双 tab 面板 + 执行流水；只用既有 CSS 变量，不新增色板）",
+  "file": "runtime/crates/host/web-dist/style.css",
+  "anchor_file": "blocks/v3-p0-sess-css-anchor.txt",
+  "patch_file": "blocks/v3-p0-sess-css.txt",
+  "applied_marker": ".bw-sess-tabs",
+  "order": -4
+}

@@ -1,0 +1,8 @@
+.bw-tl-bad { font-size: 11px; color: var(--err); }
+.bw-tl-prev { font-size: 11px; color: var(--muted); border-left: 2px solid var(--border-soft);
+  padding-left: 6px; margin: 0 0 4px 6px; overflow-wrap: anywhere; }
+/* v3 P1：卡头「疑似卡住」标记 + tab 面板里的只读流水块。配色沿用既有变量，
+   不新增色板（对齐 .bw-tl-st.st-running 的 --warn 用法）。 */
+.bw-stale { font-size: 11px; color: var(--warn); border: 1px dashed var(--warn);
+  border-radius: 6px; padding: 0 6px; white-space: nowrap; }
+.bw-sess-trace { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--border-soft); }

@@ -424,7 +424,57 @@
   border-radius: 8px; padding: 4px 10px; font-size: 11px; cursor: pointer;
 }
 .bw-sessions button:hover { border-color: var(--accent); }
-.bw-sessions .bw-sess-none { color: var(--faint); font-size: 11px; }
+/* ── v3 P0：任务详情卡的会话双 tab 面板 + 执行流水（T-20261220-24）──────────────
+   约束：只引用 :root 既有变量（style.css:4-33），不新增色板——与 :3455 的既有纪律一致。
+   语义：--muted 中性/无记录、--warn 慢或超时、--err 失败、--ok 完成；
+   超时/未确认沿用既有虚线边框表达（同 :3485、:3507）。
+   字号沿用既有档位：区块标题 11px（.bw-sec b :269-270）、正文 12/13px、徽章与时间 11px。 */
+.bw-sess-entry { display: flex; flex-direction: column; align-items: stretch; gap: 6px; min-width: 0; grid-column: 1 / -1; }
+.bw-sess-tabs { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.bw-sess-tabs button { background: var(--card-2); border: 1px solid var(--border); color: var(--muted);
+  border-radius: 8px; padding: 4px 10px; font-size: 11px; cursor: pointer; }
+.bw-sess-tabs button:hover { border-color: var(--accent); color: var(--text); }
+.bw-sess-tabs button:disabled { opacity: .5; cursor: default; }
+.bw-sess-tab i { font-style: normal; margin-left: 6px; color: var(--faint); font-size: 11px; }
+.bw-sess-tab.on { border-color: var(--accent); color: var(--text); background: var(--card); }
+.bw-sess-tab.on i { color: var(--muted); }
+.bw-sess-toggle { margin-left: auto; }
+/* display:flex 会盖掉 UA 的 [hidden]{display:none} —— 与 .dock[hidden]（:3262）同一个坑，必须显式补回。 */
+.bw-sess-panel[hidden] { display: none; }
+.bw-sess-pane[hidden] { display: none; }
+.bw-sess-actions[hidden] { display: none; }
+.bw-sess-panel { display: flex; flex-direction: column; gap: 6px; min-width: 0; grid-column: 1 / -1;
+  border-top: 1px dashed var(--border-soft); padding-top: 6px; }
+.bw-sess-meta { font-size: 11px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 0 4px; align-items: baseline; }
+.bw-sess-empty { font-size: 12px; color: var(--muted); display: flex; flex-direction: column; gap: 2px; }
+.bw-sess-why { font-size: 11px; color: var(--faint); }
+.bw-sess-open { margin-left: auto; background: var(--card-2); border: 1px solid var(--border);
+  color: var(--muted); border-radius: 8px; padding: 3px 9px; font-size: 11px; cursor: pointer; }
+.bw-sess-open:hover { border-color: var(--accent); color: var(--text); }
+.bw-sess-actions { display: flex; align-items: center; gap: 6px; }
+.bw-sess-tl { display: flex; flex-direction: column; gap: 2px; }
+.bw-mono { font-family: Consolas, monospace; }
+.bw-tl { display: flex; flex-direction: column; gap: 2px; max-height: 40vh; overflow: auto; }
+.bw-tl-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; font-size: 12px;
+  color: var(--text); min-width: 0; }
+.bw-tl-k { font-size: 11px; color: var(--faint); white-space: nowrap; }
+.bw-tl-v { font-size: 12px; color: var(--muted); min-width: 0; overflow-wrap: anywhere; }
+.bw-tl-st { font-size: 11px; color: var(--muted); border: 1px solid var(--border-soft);
+  border-radius: 6px; padding: 0 6px; }
+.bw-tl-st.st-pending { color: var(--faint); }
+.bw-tl-st.st-running { color: var(--warn); border-color: var(--warn); }
+.bw-tl-st.st-done { color: var(--ok); border-color: var(--ok); }
+.bw-tl-st.st-failed { color: var(--err); border-color: var(--err); }
+/* 超时：沿用既有虚线表达，不新造颜色（对齐 .dlist-row.dstate-timeout :3485）。 */
+.bw-tl-st.st-timeout { color: var(--warn); border-color: var(--warn); border-style: dashed; }
+.bw-tl-bad { font-size: 11px; color: var(--err); }
+.bw-tl-prev { font-size: 11px; color: var(--muted); border-left: 2px solid var(--border-soft);
+  padding-left: 6px; margin: 0 0 4px 6px; overflow-wrap: anywhere; }
+/* v3 P1：卡头「疑似卡住」标记 + tab 面板里的只读流水块。配色沿用既有变量，
+   不新增色板（对齐 .bw-tl-st.st-running 的 --warn 用法）。 */
+.bw-stale { font-size: 11px; color: var(--warn); border: 1px dashed var(--warn);
+  border-radius: 6px; padding: 0 6px; white-space: nowrap; }
+.bw-sess-trace { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--border-soft); }
 
   .wrap { max-width: 820px; margin: 0 auto; padding: 0 20px; display: flex; flex-direction: column; gap: 18px; min-width: 0; width: 100%; }
 

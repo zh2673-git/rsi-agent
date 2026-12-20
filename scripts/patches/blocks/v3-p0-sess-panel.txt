@@ -1,0 +1,158 @@
+  // v3 P0：会话区改成「双 tab 入口行 + 就地展开面板」。
+  // 原来两个按钮点了就把用户从任务卡切走；现在 tab 只在本卡内切换，跳转降级为
+  // 面板底部的次要操作（openSess）。展开态记在 sessOpen（模块变量），DOM 只做投影。
+  // 原始会话 = 用户与调度 agent 关于本任务的沟通；对接会话 = 调度 agent 与任务 agent。
+  const sessSec = el("div", "bw-sec bw-sess-entry");
+  const pubSess = String(t.session ?? "main");
+  const pubKnown = !!pubSess && pubSess !== "main";
+  let dItems = [];
+  try {
+    if (typeof window.dispatchItemsForTask === "function") dItems = window.dispatchItemsForTask(t.id) || [];
+  } catch { dItems = []; }
+  const linkSess = String(dItems.map((it) => it?.origin?.session || it?.session_id || "").find(Boolean) || "");
+  // 换任务时回到默认态：有对接条目默认「对接会话」，否则「原始会话」；同任务内的
+  // 选择在 5s 轮询重绘中保持（这就是状态必须记在模块变量里的原因）。
+  if (sessOpen.tid !== t.id) {
+    sessOpen.tid = t.id;
+    sessOpen.tab = dItems.length ? "link" : "pub";
+    sessOpen.expanded = false;
+  }
+
+  sessSec.innerHTML =
+    `<b>会话</b>` +
+    `<div class="bw-sess-tabs">` +
+      `<button type="button" class="bw-sess-tab" data-tab="pub" title="用户与调度 agent 关于该任务的沟通">` +
+        `原始会话<i>${pubKnown ? "已记录" : "未记录"}</i></button>` +
+      `<button type="button" class="bw-sess-tab" data-tab="link" title="调度 agent 与任务 agent 的对接">` +
+        `对接会话<i>${dItems.length ? dItems.length + " 条" : "无记录"}</i></button>` +
+      `<button type="button" class="bw-sess-toggle" title="展开/收起会话面板">⤢</button>` +
+    `</div>`;
+
+  // 执行流水（P0 只有 L1 任务自身 + L2 派发链路；L3 派发回执与 L4 任务 agent 工具流水
+  // 要按会话读 trace，当前宿主没有这个接口）。只报事实，不判「是否卡住」。
+  const planSteps = Array.isArray(t.plan) ? t.plan : [];
+  const planDone = planSteps.filter((p) => (p?.status ?? p) === "completed").length;
+  const tlHtml =
+    `<b>执行流水</b>` +
+    `<div class="bw-tl">` +
+      `<div class="bw-tl-row"><span class="bw-tl-k">最近更新</span>` +
+        `<span class="bw-tl-v">${boardEsc(sessAgo(t.updated_at))}</span></div>` +
+      `<div class="bw-tl-row"><span class="bw-tl-k">计划</span>` +
+        `<span class="bw-tl-v">${planSteps.length ? `${planDone} / ${planSteps.length} 步已完成（明细见上方计划区）` : "未登记计划"}</span></div>` +
+      `<div class="bw-tl-row"><span class="bw-tl-k">派发</span>` +
+        `<span class="bw-tl-v">${dItems.length ? dItems.map((it) => boardEsc(sessStateText(it?.status ?? ""))).join(" / ") : "无登记条目"}</span></div>` +
+    `</div>` +
+    `<div class="bw-sess-why">只报事实，不判是否卡住（宿主未返回 stale 字段）；` +
+      `派发条目不区分排队与已开跑（无 started_ms）。</div>`;
+
+  const sessPanel = el("div", "bw-sess-panel");
+  sessPanel.innerHTML =
+    `<div class="bw-sess-pane" data-pane="pub"></div>` +
+    `<div class="bw-sess-pane" data-pane="link"></div>` +
+    `<div class="bw-sess-tl">${tlHtml}</div>` +
+    `<div class="bw-sess-actions">` +
+      `<button type="button" class="bw-sess-open" title="在会话视图里打开这条会话">在新视图打开</button>` +
+    `</div>`;
+  const openBtn = sessPanel.querySelector(".bw-sess-open");
+  openBtn.onclick = () => openSess(openBtn.dataset.sess || "");
+
+  // 原始会话面板：会话 id + 提到本任务的轮次（/api/board/link）。按「任务id|会话」缓存，
+  // 免得每次轮询重绘都重新请求。空态写清原因，不假装功能没做。
+  function pubPaneHtml(v) {
+    const turns = v?.turns ?? [];
+    const head = `<div class="bw-sess-meta">` +
+      `<span class="bw-mono">${boardEsc(pubSess)}</span>` +
+      `<span class="bw-k"> · 提到本任务 ${Number(v?.total ?? turns.length)} 轮</span>` +
+      `<span class="bw-k"> · trace：<span class="bw-mono">${boardEsc(v?.trace || "未记录")}</span></span>` +
+      `</div>`;
+    if (!turns.length) {
+      return head +
+        `<div class="bw-sess-empty">没有对话提到过这个任务` +
+        `<span class="bw-sess-why">/api/board/link 只扫 user 事件里 refs 含 ${boardEsc(t.id)} 的轮次</span></div>`;
+    }
+    return head + `<div class="bw-tl">` + turns.map((x) =>
+      `<div class="bw-tl-row" title="${boardEsc(x.text)}">` +
+        `<span class="bw-tl-k bw-mono">第 ${Number(x.user_index) + 1} 轮</span>` +
+        `<span class="bw-tl-v">${boardEsc(x.text)}</span></div>`).join("") + `</div>`;
+  }
+
+  // 对接会话面板：只在办登记表（宿主内存，重启即空）里同 task_id 的条目。
+  function linkPaneHtml() {
+    if (!dItems.length) {
+      return `<div class="bw-sess-empty">暂无对接记录` +
+        `<span class="bw-sess-why">对接记录来自宿主内存登记表，重启后清空</span></div>`;
+    }
+    const head = `<div class="bw-sess-meta">` +
+      `<span class="bw-mono">${boardEsc(linkSess || "未记录会话 id")}</span>` +
+      `<span class="bw-k"> · ${dItems.length} 条对接</span></div>`;
+    const rows = dItems.map((it) => {
+      const st = it?.status ?? "";
+      const err = it?.error ? `<span class="bw-tl-bad">${boardEsc(it.error.message || it.error.code || "失败")}</span>` : "";
+      const prev = it?.answer_preview ? `<div class="bw-tl-prev">${boardEsc(it.answer_preview)}</div>` : "";
+      return `<div class="bw-tl-row">` +
+          `<span class="bw-tl-k">${boardEsc(it?.agent || "未记录 agent")}</span>` +
+          `<span class="bw-tl-st st-${boardEsc(st)}">${boardEsc(sessStateText(st))}</span>` +
+          `<span class="bw-tl-k">已用时 ${boardEsc(sessElapsed(it))}</span>` +
+          `<span class="bw-tl-k bw-mono">${boardEsc(it?.delivery_id || "")}</span>${err}` +
+        `</div>${prev}`;
+    }).join("");
+    return head + `<div class="bw-tl">` + rows + `</div>`;
+  }
+
+  async function fillSessPane(tab) {
+    const pane = sessPanel.querySelector(`.bw-sess-pane[data-pane="${tab}"]`);
+    if (!pane) return;
+    if (tab === "link") { pane.innerHTML = linkPaneHtml(); return; }
+    if (!pubKnown) {
+      pane.innerHTML = `<div class="bw-sess-empty">该任务未记录原始会话` +
+        `<span class="bw-sess-why">会话锚点自 K4 起写入；老任务或非 bash 注入环境下会记为 main</span></div>`;
+      return;
+    }
+    const key = `${t.id}|${pubSess}`;
+    if (sessLinkCache.has(key)) { pane.innerHTML = pubPaneHtml(sessLinkCache.get(key)); return; }
+    pane.innerHTML = `<div class="bw-sess-meta">正在读取 <span class="bw-mono">${boardEsc(pubSess)}</span> 的记录…</div>`;
+    try {
+      const v = await boardReq("GET",
+        `/api/board/link?id=${encodeURIComponent(t.id)}&session=${encodeURIComponent(pubSess)}&limit=12`);
+      sessLinkCache.set(key, v);
+      pane.innerHTML = pubPaneHtml(v);
+    } catch (err) {
+      pane.innerHTML = `<div class="bw-sess-meta">查询失败：${boardEsc(err.message)}</div>` +
+        `<div class="bw-sess-why">接口 /api/board/link 不可用（旧宿主会 404），会话锚点仍为 ${boardEsc(pubSess)}</div>`;
+    }
+  }
+
+  // 把 sessOpen 投影到 DOM 上（tab 高亮 / 面板显隐 / 底部按钮可用性 / 惰性填充）。
+  function syncSess() {
+    sessPanel.hidden = !sessOpen.expanded;
+    sessSec.querySelectorAll("button[data-tab]").forEach((b) => {
+      b.classList.toggle("on", b.dataset.tab === sessOpen.tab);
+    });
+    const tg = sessSec.querySelector(".bw-sess-toggle");
+    if (tg) { tg.textContent = sessOpen.expanded ? "收起" : "⤢"; tg.title = sessOpen.expanded ? "收起会话面板" : "展开会话面板"; }
+    sessPanel.querySelectorAll(".bw-sess-pane").forEach((p) => { p.hidden = p.dataset.pane !== sessOpen.tab; });
+    const sid = sessOpen.tab === "pub" ? (pubKnown ? pubSess : "") : (linkSess || (pubKnown ? pubSess : ""));
+    openBtn.dataset.sess = sid;
+    openBtn.disabled = !sid;
+    openBtn.textContent = sid ? `在新视图打开 ${sid}` : "在新视图打开";
+    // 没有可打开的会话就整行收起——不留一个点了没反应的按钮（诚实性）。
+    const actRow = sessPanel.querySelector(".bw-sess-actions");
+    if (actRow) actRow.hidden = !sid;
+    if (sessOpen.expanded) fillSessPane(sessOpen.tab);
+  }
+
+  sessSec.querySelectorAll("button[data-tab]").forEach((b) => {
+    b.onclick = () => {
+      const same = sessOpen.tab === b.dataset.tab;
+      sessOpen.tab = b.dataset.tab;
+      sessOpen.expanded = same ? !sessOpen.expanded : true;
+      syncSess();
+    };
+  });
+  sessSec.querySelector(".bw-sess-toggle").onclick = () => {
+    sessOpen.expanded = !sessOpen.expanded;
+    syncSess();
+  };
+  card.appendChild(sessSec);
+  card.appendChild(sessPanel);
+  syncSess();

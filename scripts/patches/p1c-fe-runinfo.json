@@ -1,0 +1,9 @@
+{
+  "id": "V3-P1C-FE-RUNINFO",
+  "description": "app-board.js：对接面板的派发条目由「已用时」改为「已跑/排队 + 预算」（started_ms/timeout_ms）",
+  "file": "runtime/crates/host/web-dist/vendor/app-board.js",
+  "anchor_file": "blocks/p1c-ferun-anchor.txt",
+  "patch_file": "blocks/p1c-ferun.txt",
+  "applied_marker": "boardEsc(sessRunInfo(it))",
+  "order": -1
+}

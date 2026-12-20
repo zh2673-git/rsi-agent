@@ -1,0 +1,1 @@
+          `<span class="bw-tl-k">已用时 ${boardEsc(sessElapsed(it))}</span>` +

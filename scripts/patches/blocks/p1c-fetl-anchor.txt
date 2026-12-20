@@ -1,0 +1,14 @@
+  const planSteps = Array.isArray(t.plan) ? t.plan : [];
+  const planDone = planSteps.filter((p) => (p?.status ?? p) === "completed").length;
+  const tlHtml =
+    `<b>执行流水</b>` +
+    `<div class="bw-tl">` +
+      `<div class="bw-tl-row"><span class="bw-tl-k">最近更新</span>` +
+        `<span class="bw-tl-v">${boardEsc(sessAgo(t.updated_at))}</span></div>` +
+      `<div class="bw-tl-row"><span class="bw-tl-k">计划</span>` +
+        `<span class="bw-tl-v">${planSteps.length ? `${planDone} / ${planSteps.length} 步已完成（明细见上方计划区）` : "未登记计划"}</span></div>` +
+      `<div class="bw-tl-row"><span class="bw-tl-k">派发</span>` +
+        `<span class="bw-tl-v">${dItems.length ? dItems.map((it) => boardEsc(sessStateText(it?.status ?? ""))).join(" / ") : "无登记条目"}</span></div>` +
+    `</div>` +
+    `<div class="bw-sess-why">只报事实，不判是否卡住（宿主未返回 stale 字段）；` +
+      `派发条目不区分排队与已开跑（无 started_ms）。</div>`;

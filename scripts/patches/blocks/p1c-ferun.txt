@@ -1,0 +1,2 @@
+          // v3 P1：已跑时长 / 超时预算（started_ms / timeout_ms），排队与已开跑可区分
+          `<span class="bw-tl-k">${boardEsc(sessRunInfo(it))}</span>` +

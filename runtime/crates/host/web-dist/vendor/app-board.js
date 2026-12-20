@@ -1022,6 +1022,136 @@ const BOARDWIN_KEY = "ra.boardwin";
 function boardWinEl() { return $("board-win"); }
 function boardWinOpen() { const w = boardWinEl(); return !!w && !w.hidden; }
 
+// ── v3 P0：任务详情卡的「原始会话 / 对接会话」双 tab 面板 ────────────────────
+// 展开态与当前 tab **必须记在模块变量里，不能写进 DOM**：renderWinTasks 的 paint()
+// 每次 detail.replaceChildren() + detail.scrollTop = 0 整卡重建（app-board.js:1284-1289），
+// 且 app-dispatch.js 的 5s 轮询会经 window.refreshBoardWindow 触发它——展开态挂 DOM
+// 就会被抹掉（与 :260 的 secOpen 同一条教训）。
+let sessOpen = { tid: "", tab: "", expanded: false };
+// /api/board/link 的结果按「任务 id|会话」缓存：开一次 tab 查一次，轮询重绘卡片时
+// 不重发请求（没缓存的话每次重绘都会再打一枪，后端白扫一遍 trace）。
+const sessLinkCache = new Map();
+
+// 跳转主会话的唯一调用点：面板底部的「在新视图打开」是次要操作，主操作是切 tab
+// （不离开任务卡）。集中在一处，别的调用点一律走它。
+function openSess(sid) {
+  try { if (typeof switchSession === "function") switchSession(sid); } catch (_) {}
+}
+
+// 派发状态中文文案（复用 app-dispatch.js 的 dstateOf，缺文件时退回原串）。
+function sessStateText(s) {
+  try {
+    if (typeof window.dispatchStateText === "function") return window.dispatchStateText(s);
+  } catch (_) { /* 退回原串 */ }
+  return String(s || "?");
+}
+
+// 已用时（复用 app-dispatch.js 的 dlistElapsed：按 created_ms 实时重算；
+// 旧宿主缺该函数时自算同口径，避免面板空白）。
+function sessElapsed(it) {
+  try { if (typeof dlistElapsed === "function") return dlistElapsed(it); } catch (_) { /* 自算 */ }
+  const created = Number(it && it.created_ms) || 0;
+  let ms = Number(it && it.elapsed_ms) || 0;
+  if (created && (it.status === "pending" || it.status === "running")) ms = Math.max(0, Date.now() - created);
+  const sec = Math.floor(ms / 1000);
+  if (sec < 60) return sec + " 秒";
+  const min = Math.floor(sec / 60);
+  if (min < 60) return min + " 分钟";
+  return Math.floor(min / 60) + " 小时 " + (min % 60) + " 分";
+}
+
+// ISO 时间 → 「N 分钟前」。只报事实，不带任何结论词（P0 不判 stale）。
+// 解析不了就写「未记录」+ 原因，不编一个「0 秒前」（诚实性红线）。
+function sessAgo(v) {
+  if (!v) return "未记录（无 updated_at 字段）";
+  const ms = Date.parse(String(v));
+  if (!Number.isFinite(ms)) return "未记录（updated_at 不是可解析的时间）";
+  const sec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
+  if (sec < 60) return sec + " 秒前";
+  const min = Math.floor(sec / 60);
+  if (min < 60) return min + " 分钟前";
+  const hr = Math.floor(min / 60);
+  if (hr < 24) return hr + " 小时 " + (min % 60) + " 分前";
+  return Math.floor(hr / 24) + " 天前";
+}
+
+// ── v3 P1（第 6 步）：/api/trace 只读流水 + stale 标记 + 派发已跑时长 ───────────
+// 后端契约（runtime/crates/host/src/web/api/trace.rs）：
+//   GET /api/trace?session=<id>&limit=<n> → {ok, session, limit, count, items[]}
+// items 是**时间正序**的原始事件，每条带 kind（= 落盘的 type）。
+// 运行中的旧实例上这个接口是 404 —— 所以任何失败只降级成一行说明，不假装有数据。
+const sessTraceCache = new Map();   // key = `${sid}|${limit}` → payload
+const SESS_TRACE_LIMIT = 40;
+
+async function sessTrace(sid, limit) {
+  const key = `${sid}|${limit}`;
+  if (sessTraceCache.has(key)) return sessTraceCache.get(key);
+  const v = await boardReq("GET",
+    `/api/trace?session=${encodeURIComponent(sid)}&limit=${Number(limit) || SESS_TRACE_LIMIT}`);
+  sessTraceCache.set(key, v);
+  return v;
+}
+
+// 一条 trace 事件 → 一行人读摘要。只报事实：认不出的 kind 原样打印，不猜语义。
+function sessTraceRow(ev) {
+  const kind = String(ev?.kind ?? ev?.type ?? "?");
+  const text = String(
+    ev?.text ?? ev?.message ?? ev?.name ?? ev?.tool ?? ev?.error?.message ?? ""
+  ).slice(0, 200);
+  const ts = Number(ev?.ts) || 0;
+  const when = ts ? sessAgo(new Date(ts).toISOString()) : "";
+  return `<div class="bw-tl-row"><span class="bw-tl-k bw-mono">${boardEsc(kind)}</span>` +
+    (when ? `<span class="bw-tl-k">${boardEsc(when)}</span>` : "") +
+    (text ? `<span class="bw-tl-v">${boardEsc(text)}</span>` : "") + `</div>`;
+}
+
+// 流水面板 HTML：空列表写清「没有流水」，不写「加载中」；条数与上限一并回显，
+// 免得用户把「只取了最后 40 条」读成「这个会话总共只有 40 条」。
+function sessTraceHtml(sid, v) {
+  const items = Array.isArray(v?.items) ? v.items : [];
+  const head = `<div class="bw-sess-meta"><span class="bw-k">流水</span>` +
+    `<span class="bw-mono">${boardEsc(sid)}</span>` +
+    `<span class="bw-k"> · 最后 ${items.length} 条 / 上限 ${Number(v?.limit) || 0}</span></div>`;
+  if (!items.length) {
+    return head + `<div class="bw-sess-empty">这个会话还没有流水` +
+      `<span class="bw-sess-why">/api/trace 只读 trace 文件尾部；会话刚建或纯内存会话本来就是空的</span></div>`;
+  }
+  return head + `<div class="bw-tl">` + items.map(sessTraceRow).join("") + `</div>`;
+}
+
+// stale 标记：**直接读宿主给的 t.stale**（后端已按 board.stale_minutes 判过），
+// 前端不重算第二遍——同一事实两处口径是本仓库最常见的一类怪症。
+// 旧宿主没有这个字段 → 不画标记，也不写「没卡住」（不知道 ≠ 没卡住）。
+function sessStaleChip(t) {
+  if (t?.stale !== true) return "";
+  const mins = Number(boardData?.stale_minutes) || 0;
+  return `<span class="bw-stale" title="状态 doing 且超过 ${mins || "?"} 分钟没有更新">` +
+    `疑似卡住${mins ? " · >" + mins + " 分钟" : ""}</span>`;
+}
+
+// 派发条目的「已跑时长 / 超时预算」：started_ms=0 表示还没开始投递（排队中）——
+// 这与 elapsed_ms 的区别正是「等在哪」能不能看出来。
+// 旧宿主没有 started_ms 键 → 退回旧口径（已用时），不假装排队。
+function sessRunInfo(it) {
+  const hasStarted = !!it && Object.prototype.hasOwnProperty.call(it, "started_ms");
+  const started = Number(it?.started_ms) || 0;
+  const budget = Number(it?.timeout_ms) || 0;
+  const fmt = (ms) => {
+    const sec = Math.floor(Math.max(0, ms) / 1000);
+    if (sec < 60) return sec + " 秒";
+    const min = Math.floor(sec / 60);
+    if (min < 60) return min + " 分钟";
+    return Math.floor(min / 60) + " 小时 " + (min % 60) + " 分";
+  };
+  const open = it?.status === "pending" || it?.status === "running";
+  const parts = [];
+  if (!hasStarted) parts.push("已用时 " + sessElapsed(it));
+  else if (!started) parts.push("尚未开跑（排队中）");
+  else parts.push("已跑 " + fmt(open ? Date.now() - started : (Number(it?.elapsed_ms) || (Date.now() - started))));
+  if (budget > 0) parts.push("预算 " + fmt(budget));
+  return parts.join(" / ");
+}
+
 // 弹窗任务卡：**默认展开**详情（与侧栏相反——侧栏省空间要折叠，弹窗就是要看细节）。
 function winTaskCard(t) {
   const card = el("div", `bw-card st-${boardEsc(t.status)}`);
@@ -1039,6 +1169,8 @@ function winTaskCard(t) {
     `<span class="bw-title">${boardEsc(t.title)}</span>` +
     `<span class="bw-st st-${boardEsc(t.status)}">${boardEsc(BOARD_LABEL[t.status] ?? t.status)}</span>` +
     `<span class="tverdict v-${boardEsc(verdict)}">${boardEsc(VERDICT_LABEL[verdict] ?? verdict)}</span>` +
+    // v3 P1：卡头 stale 标记（宿主按 board.stale_minutes 判好的，前端只投影）
+    sessStaleChip(t) +
     // v12：归属标签只在「全部」档且真有标签时显示——本项目档下每条都一样，
     // 印出来只是噪声；归属未知的老条目不显示（不写「未知」，那会被读成「丢失」）。
     (boardScope !== "mine" && t.workspace
@@ -1086,34 +1218,211 @@ function winTaskCard(t) {
     card.appendChild(sec);
   }
 
-  // V2：会话入口（发布会话 / 对接会话）单独成行，放在人财物之前——
-  // 用户点开任务卡最想找的是「这事从哪条会话来 / 调度台跟谁在聊」。
-  // 原始会话：t.session 来自 board.py 的 session 字段；当前多数老任务仍是 "main"，
-  // 此时诚实显示「未记录」，不编造锚点。对接会话：/api/dispatch 同 task_id 的
-  // origin.session（发起会话）；没有在办则显示「暂无在办」。
-  const sessSec = el("div", "bw-sec bw-sessions");
-  const pubSess = String(t.session ?? "main");
-  let linkSess = "";
+  // v3 P0：会话区改成「双 tab 入口行 + 就地展开面板」。
+  // 原来两个按钮点了就把用户从任务卡切走；现在 tab 只在本卡内切换，跳转降级为
+  // 面板底部的次要操作（openSess）。展开态记在 sessOpen（模块变量），DOM 只做投影。
+  // 原始会话 = 用户与调度 agent 关于本任务的沟通；对接会话 = 调度 agent 与任务 agent。
+  const sessSec = el("div", "bw-sec bw-sess-entry");
+  // v3 P1：两路会话**各有自己的字段**（P1-B④ 后端已拆）：原始会话 = 用户↔调度台
+  // （origin_session），对接会话 = 调度台↔任务 agent（dispatch_session）。
+  // 旧账本只有 session 一个键 → 回落它；dispatch_session 缺省空串表示还没派发过，
+  // 这时才退到派发条目的 session_id（登记表在内存里，重启即空，不能当唯一来源）。
+  const pubSess = String(t.origin_session || t.session || "main");
+  const pubKnown = !!pubSess && pubSess !== "main";
+  let dItems = [];
   try {
-    if (typeof window.dispatchItemsForTask === "function") {
-      const hit = (window.dispatchItemsForTask(t.id) || []).find((it) => it?.origin?.session || it?.session_id);
-      linkSess = String(hit?.origin?.session || hit?.session_id || "");
-    }
-  } catch { linkSess = ""; }
+    if (typeof window.dispatchItemsForTask === "function") dItems = window.dispatchItemsForTask(t.id) || [];
+  } catch { dItems = []; }
+  // 对接会话的 trace 在**目标侧**会话里：item.session_id（origin.session 是调度台
+  // 自己那一路，读它等于把原始会话又开一遍）。
+  const linkSess = String(
+    t.dispatch_session ||
+    dItems.map((it) => it?.session_id || it?.origin?.session || "").find(Boolean) || ""
+  );
+  // 换任务时回到默认态：有对接条目默认「对接会话」，否则「原始会话」；同任务内的
+  // 选择在 5s 轮询重绘中保持（这就是状态必须记在模块变量里的原因）。
+  if (sessOpen.tid !== t.id) {
+    sessOpen.tid = t.id;
+    sessOpen.tab = dItems.length ? "link" : "pub";
+    sessOpen.expanded = false;
+  }
+
   sessSec.innerHTML =
     `<b>会话</b>` +
-    (pubSess && pubSess !== "main"
-      ? `<button type="button" data-sess="${boardEsc(pubSess)}" title="跳到发布该任务的原始会话">原始会话</button>`
-      : `<span class="bw-sess-none">原始会话未记录</span>`) +
-    (linkSess
-      ? `<button type="button" data-sess="${boardEsc(linkSess)}" title="跳到调度 agent 与任务 agent 的对接会话">对接会话</button>`
-      : `<span class="bw-sess-none">暂无在办对接</span>`);
-  sessSec.querySelectorAll("button[data-sess]").forEach((b) => {
+    `<div class="bw-sess-tabs">` +
+      `<button type="button" class="bw-sess-tab" data-tab="pub" title="用户与调度 agent 关于该任务的沟通">` +
+        `原始会话<i>${pubKnown ? "已记录" : "未记录"}</i></button>` +
+      `<button type="button" class="bw-sess-tab" data-tab="link" title="调度 agent 与任务 agent 的对接">` +
+        `对接会话<i>${dItems.length ? dItems.length + " 条" : "无记录"}</i></button>` +
+      `<button type="button" class="bw-sess-toggle" title="展开/收起会话面板">⤢</button>` +
+    `</div>`;
+
+  // 执行流水（P0 只有 L1 任务自身 + L2 派发链路；L3 派发回执与 L4 任务 agent 工具流水
+  // 要按会话读 trace，当前宿主没有这个接口）。只报事实，不判「是否卡住」。
+  const planSteps = Array.isArray(t.plan) ? t.plan : [];
+  const planDone = planSteps.filter((p) => (p?.status ?? p) === "completed").length;
+  // v3 P1：stale 一行改读宿主判定（t.stale + 顶层 stale_minutes）。旧宿主没有该字段
+  // → 写「宿主未判定」，而不是「没卡住」：不知道和没问题不是一回事。
+  const staleKnown = typeof t.stale === "boolean";
+  const staleMins = Number(boardData?.stale_minutes) || 0;
+  const staleText = !staleKnown
+    ? "宿主未判定（旧实例无 stale 字段）"
+    : (t.stale
+      ? `疑似卡住：doing 且超过 ${staleMins || "?"} 分钟未更新`
+      : `未判卡住（阈值 ${staleMins || "?"} 分钟）`);
+  const tlHtml =
+    `<b>执行流水</b>` +
+    `<div class="bw-tl">` +
+      `<div class="bw-tl-row"><span class="bw-tl-k">最近更新</span>` +
+        `<span class="bw-tl-v">${boardEsc(sessAgo(t.updated_at))}</span></div>` +
+      `<div class="bw-tl-row"><span class="bw-tl-k">卡住判定</span>` +
+        `<span class="bw-tl-v${t.stale === true ? " bw-tl-bad" : ""}">${boardEsc(staleText)}</span></div>` +
+      `<div class="bw-tl-row"><span class="bw-tl-k">计划</span>` +
+        `<span class="bw-tl-v">${planSteps.length ? `${planDone} / ${planSteps.length} 步已完成（明细见上方计划区）` : "未登记计划"}</span></div>` +
+      `<div class="bw-tl-row"><span class="bw-tl-k">派发</span>` +
+        `<span class="bw-tl-v">${dItems.length ? dItems.map((it) => boardEsc(sessStateText(it?.status ?? ""))).join(" / ") : "无登记条目"}</span></div>` +
+    `</div>` +
+    `<div class="bw-sess-why">stale 由宿主按 board.stale_minutes 判定（前端不重算）；` +
+      `派发条目的排队 / 已跑用 started_ms 区分，预算看 timeout_ms。</div>`;
+
+  const sessPanel = el("div", "bw-sess-panel");
+  sessPanel.innerHTML =
+    `<div class="bw-sess-pane" data-pane="pub"></div>` +
+    `<div class="bw-sess-pane" data-pane="link"></div>` +
+    `<div class="bw-sess-tl">${tlHtml}</div>` +
+    `<div class="bw-sess-actions">` +
+      `<button type="button" class="bw-sess-open" title="在会话视图里打开这条会话">在新视图打开</button>` +
+    `</div>`;
+  const openBtn = sessPanel.querySelector(".bw-sess-open");
+  openBtn.onclick = () => openSess(openBtn.dataset.sess || "");
+
+  // 原始会话面板：会话 id + 提到本任务的轮次（/api/board/link）。按「任务id|会话」缓存，
+  // 免得每次轮询重绘都重新请求。空态写清原因，不假装功能没做。
+  function pubPaneHtml(v) {
+    const turns = v?.turns ?? [];
+    const head = `<div class="bw-sess-meta">` +
+      `<span class="bw-mono">${boardEsc(pubSess)}</span>` +
+      `<span class="bw-k"> · 提到本任务 ${Number(v?.total ?? turns.length)} 轮</span>` +
+      `<span class="bw-k"> · trace：<span class="bw-mono">${boardEsc(v?.trace || "未记录")}</span></span>` +
+      `</div>`;
+    if (!turns.length) {
+      return head +
+        `<div class="bw-sess-empty">没有对话提到过这个任务` +
+        `<span class="bw-sess-why">/api/board/link 只扫 user 事件里 refs 含 ${boardEsc(t.id)} 的轮次</span></div>`;
+    }
+    return head + `<div class="bw-tl">` + turns.map((x) =>
+      `<div class="bw-tl-row" title="${boardEsc(x.text)}">` +
+        `<span class="bw-tl-k bw-mono">第 ${Number(x.user_index) + 1} 轮</span>` +
+        `<span class="bw-tl-v">${boardEsc(x.text)}</span></div>`).join("") + `</div>`;
+  }
+
+  // 对接会话面板：只在办登记表（宿主内存，重启即空）里同 task_id 的条目。
+  function linkPaneHtml() {
+    if (!dItems.length) {
+      return `<div class="bw-sess-empty">暂无对接记录` +
+        `<span class="bw-sess-why">对接记录来自宿主内存登记表，重启后清空</span></div>`;
+    }
+    const head = `<div class="bw-sess-meta">` +
+      `<span class="bw-mono">${boardEsc(linkSess || "未记录会话 id")}</span>` +
+      `<span class="bw-k"> · ${dItems.length} 条对接</span></div>`;
+    const rows = dItems.map((it) => {
+      const st = it?.status ?? "";
+      const err = it?.error ? `<span class="bw-tl-bad">${boardEsc(it.error.message || it.error.code || "失败")}</span>` : "";
+      const prev = it?.answer_preview ? `<div class="bw-tl-prev">${boardEsc(it.answer_preview)}</div>` : "";
+      return `<div class="bw-tl-row">` +
+          `<span class="bw-tl-k">${boardEsc(it?.agent || "未记录 agent")}</span>` +
+          `<span class="bw-tl-st st-${boardEsc(st)}">${boardEsc(sessStateText(st))}</span>` +
+          // v3 P1：已跑时长 / 超时预算（started_ms / timeout_ms），排队与已开跑可区分
+          `<span class="bw-tl-k">${boardEsc(sessRunInfo(it))}</span>` +
+          `<span class="bw-tl-k bw-mono">${boardEsc(it?.delivery_id || "")}</span>${err}` +
+        `</div>${prev}`;
+    }).join("");
+    return head + `<div class="bw-tl">` + rows + `</div>`;
+  }
+
+  // v3 P1：tab 面板 = 原有记录（/api/board/link 或派发条目）+ 只读流水（/api/trace）。
+  // 两段互不牵连：link 失败也要能把流水显示出来，反之亦然（各自一段独立 try）。
+  async function fillTrace(pane, sid) {
+    if (!sid) return;
+    const box = el("div", "bw-sess-trace");
+    box.innerHTML = `<div class="bw-sess-meta">正在读取 <span class="bw-mono">${boardEsc(sid)}</span> 的流水…</div>`;
+    pane.appendChild(box);
+    try {
+      box.innerHTML = sessTraceHtml(sid, await sessTrace(sid, SESS_TRACE_LIMIT));
+    } catch (err) {
+      box.innerHTML = `<div class="bw-sess-meta">流水读取失败：${boardEsc(err.message)}</div>` +
+        `<div class="bw-sess-why">接口 /api/trace 不可用（运行中的旧实例会 404，需重建 host 才生效）；` +
+        `会话 id 仍为 ${boardEsc(sid)}</div>`;
+    }
+  }
+
+  async function fillSessPane(tab) {
+    const pane = sessPanel.querySelector(`.bw-sess-pane[data-pane="${tab}"]`);
+    if (!pane) return;
+    if (tab === "link") {
+      pane.innerHTML = linkPaneHtml();
+      // 对接会话的流水在**目标侧**会话里（dispatch_session / item.session_id）。
+      await fillTrace(pane, linkSess);
+      return;
+    }
+    if (!pubKnown) {
+      pane.innerHTML = `<div class="bw-sess-empty">该任务未记录原始会话` +
+        `<span class="bw-sess-why">会话锚点自 K4 起写入；老任务或非 bash 注入环境下会记为 main</span></div>`;
+      return;
+    }
+    const key = `${t.id}|${pubSess}`;
+    if (sessLinkCache.has(key)) {
+      pane.innerHTML = pubPaneHtml(sessLinkCache.get(key));
+      await fillTrace(pane, pubSess);
+      return;
+    }
+    pane.innerHTML = `<div class="bw-sess-meta">正在读取 <span class="bw-mono">${boardEsc(pubSess)}</span> 的记录…</div>`;
+    try {
+      const v = await boardReq("GET",
+        `/api/board/link?id=${encodeURIComponent(t.id)}&session=${encodeURIComponent(pubSess)}&limit=12`);
+      sessLinkCache.set(key, v);
+      pane.innerHTML = pubPaneHtml(v);
+    } catch (err) {
+      pane.innerHTML = `<div class="bw-sess-meta">查询失败：${boardEsc(err.message)}</div>` +
+        `<div class="bw-sess-why">接口 /api/board/link 不可用（旧宿主会 404），会话锚点仍为 ${boardEsc(pubSess)}</div>`;
+    }
+    await fillTrace(pane, pubSess);
+  }
+
+  // 把 sessOpen 投影到 DOM 上（tab 高亮 / 面板显隐 / 底部按钮可用性 / 惰性填充）。
+  function syncSess() {
+    sessPanel.hidden = !sessOpen.expanded;
+    sessSec.querySelectorAll("button[data-tab]").forEach((b) => {
+      b.classList.toggle("on", b.dataset.tab === sessOpen.tab);
+    });
+    const tg = sessSec.querySelector(".bw-sess-toggle");
+    if (tg) { tg.textContent = sessOpen.expanded ? "收起" : "⤢"; tg.title = sessOpen.expanded ? "收起会话面板" : "展开会话面板"; }
+    sessPanel.querySelectorAll(".bw-sess-pane").forEach((p) => { p.hidden = p.dataset.pane !== sessOpen.tab; });
+    const sid = sessOpen.tab === "pub" ? (pubKnown ? pubSess : "") : (linkSess || (pubKnown ? pubSess : ""));
+    openBtn.dataset.sess = sid;
+    openBtn.disabled = !sid;
+    openBtn.textContent = sid ? `在新视图打开 ${sid}` : "在新视图打开";
+    // 没有可打开的会话就整行收起——不留一个点了没反应的按钮（诚实性）。
+    const actRow = sessPanel.querySelector(".bw-sess-actions");
+    if (actRow) actRow.hidden = !sid;
+    if (sessOpen.expanded) fillSessPane(sessOpen.tab);
+  }
+
+  sessSec.querySelectorAll("button[data-tab]").forEach((b) => {
     b.onclick = () => {
-      try { if (typeof switchSession === "function") switchSession(b.dataset.sess); } catch (_) {}
+      const same = sessOpen.tab === b.dataset.tab;
+      sessOpen.tab = b.dataset.tab;
+      sessOpen.expanded = same ? !sessOpen.expanded : true;
+      syncSess();
     };
   });
+  sessSec.querySelector(".bw-sess-toggle").onclick = () => {
+    sessOpen.expanded = !sessOpen.expanded;
+    syncSess();
+  };
   card.appendChild(sessSec);
+  card.appendChild(sessPanel);
+  syncSess();
 
   // 人财物：模型 / 力度 / 部门（技能）/ 工具 / 预算
   const resRow = el("div", "bw-res");

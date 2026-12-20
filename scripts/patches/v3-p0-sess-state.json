@@ -1,0 +1,9 @@
+{
+  "id": "V3-P0-SESS-STATE",
+  "description": "app-board.js：winTaskCard 之前新增会话面板的模块级状态 sessOpen + 缓存 sessLinkCache + openSess/sessStateText/sessElapsed/sessAgo 四个小工具（T-20261220-24 P0）",
+  "file": "runtime/crates/host/web-dist/vendor/app-board.js",
+  "anchor_file": "blocks/v3-p0-sess-state-anchor.txt",
+  "patch_file": "blocks/v3-p0-sess-state.txt",
+  "applied_marker": "let sessOpen = {",
+  "order": -5
+}

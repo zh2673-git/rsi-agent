@@ -1,0 +1,78 @@
+// ── v3 P1（第 6 步）：/api/trace 只读流水 + stale 标记 + 派发已跑时长 ───────────
+// 后端契约（runtime/crates/host/src/web/api/trace.rs）：
+//   GET /api/trace?session=<id>&limit=<n> → {ok, session, limit, count, items[]}
+// items 是**时间正序**的原始事件，每条带 kind（= 落盘的 type）。
+// 运行中的旧实例上这个接口是 404 —— 所以任何失败只降级成一行说明，不假装有数据。
+const sessTraceCache = new Map();   // key = `${sid}|${limit}` → payload
+const SESS_TRACE_LIMIT = 40;
+
+async function sessTrace(sid, limit) {
+  const key = `${sid}|${limit}`;
+  if (sessTraceCache.has(key)) return sessTraceCache.get(key);
+  const v = await boardReq("GET",
+    `/api/trace?session=${encodeURIComponent(sid)}&limit=${Number(limit) || SESS_TRACE_LIMIT}`);
+  sessTraceCache.set(key, v);
+  return v;
+}
+
+// 一条 trace 事件 → 一行人读摘要。只报事实：认不出的 kind 原样打印，不猜语义。
+function sessTraceRow(ev) {
+  const kind = String(ev?.kind ?? ev?.type ?? "?");
+  const text = String(
+    ev?.text ?? ev?.message ?? ev?.name ?? ev?.tool ?? ev?.error?.message ?? ""
+  ).slice(0, 200);
+  const ts = Number(ev?.ts) || 0;
+  const when = ts ? sessAgo(new Date(ts).toISOString()) : "";
+  return `<div class="bw-tl-row"><span class="bw-tl-k bw-mono">${boardEsc(kind)}</span>` +
+    (when ? `<span class="bw-tl-k">${boardEsc(when)}</span>` : "") +
+    (text ? `<span class="bw-tl-v">${boardEsc(text)}</span>` : "") + `</div>`;
+}
+
+// 流水面板 HTML：空列表写清「没有流水」，不写「加载中」；条数与上限一并回显，
+// 免得用户把「只取了最后 40 条」读成「这个会话总共只有 40 条」。
+function sessTraceHtml(sid, v) {
+  const items = Array.isArray(v?.items) ? v.items : [];
+  const head = `<div class="bw-sess-meta"><span class="bw-k">流水</span>` +
+    `<span class="bw-mono">${boardEsc(sid)}</span>` +
+    `<span class="bw-k"> · 最后 ${items.length} 条 / 上限 ${Number(v?.limit) || 0}</span></div>`;
+  if (!items.length) {
+    return head + `<div class="bw-sess-empty">这个会话还没有流水` +
+      `<span class="bw-sess-why">/api/trace 只读 trace 文件尾部；会话刚建或纯内存会话本来就是空的</span></div>`;
+  }
+  return head + `<div class="bw-tl">` + items.map(sessTraceRow).join("") + `</div>`;
+}
+
+// stale 标记：**直接读宿主给的 t.stale**（后端已按 board.stale_minutes 判过），
+// 前端不重算第二遍——同一事实两处口径是本仓库最常见的一类怪症。
+// 旧宿主没有这个字段 → 不画标记，也不写「没卡住」（不知道 ≠ 没卡住）。
+function sessStaleChip(t) {
+  if (t?.stale !== true) return "";
+  const mins = Number(boardData?.stale_minutes) || 0;
+  return `<span class="bw-stale" title="状态 doing 且超过 ${mins || "?"} 分钟没有更新">` +
+    `疑似卡住${mins ? " · >" + mins + " 分钟" : ""}</span>`;
+}
+
+// 派发条目的「已跑时长 / 超时预算」：started_ms=0 表示还没开始投递（排队中）——
+// 这与 elapsed_ms 的区别正是「等在哪」能不能看出来。
+// 旧宿主没有 started_ms 键 → 退回旧口径（已用时），不假装排队。
+function sessRunInfo(it) {
+  const hasStarted = !!it && Object.prototype.hasOwnProperty.call(it, "started_ms");
+  const started = Number(it?.started_ms) || 0;
+  const budget = Number(it?.timeout_ms) || 0;
+  const fmt = (ms) => {
+    const sec = Math.floor(Math.max(0, ms) / 1000);
+    if (sec < 60) return sec + " 秒";
+    const min = Math.floor(sec / 60);
+    if (min < 60) return min + " 分钟";
+    return Math.floor(min / 60) + " 小时 " + (min % 60) + " 分";
+  };
+  const open = it?.status === "pending" || it?.status === "running";
+  const parts = [];
+  if (!hasStarted) parts.push("已用时 " + sessElapsed(it));
+  else if (!started) parts.push("尚未开跑（排队中）");
+  else parts.push("已跑 " + fmt(open ? Date.now() - started : (Number(it?.elapsed_ms) || (Date.now() - started))));
+  if (budget > 0) parts.push("预算 " + fmt(budget));
+  return parts.join(" / ");
+}
+
+// 弹窗任务卡：**默认展开**详情（与侧栏相反——侧栏省空间要折叠，弹窗就是要看细节）。

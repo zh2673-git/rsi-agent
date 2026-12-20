@@ -1,0 +1,17 @@
+  const sessSec = el("div", "bw-sec bw-sess-entry");
+  // v3 P1：两路会话**各有自己的字段**（P1-B④ 后端已拆）：原始会话 = 用户↔调度台
+  // （origin_session），对接会话 = 调度台↔任务 agent（dispatch_session）。
+  // 旧账本只有 session 一个键 → 回落它；dispatch_session 缺省空串表示还没派发过，
+  // 这时才退到派发条目的 session_id（登记表在内存里，重启即空，不能当唯一来源）。
+  const pubSess = String(t.origin_session || t.session || "main");
+  const pubKnown = !!pubSess && pubSess !== "main";
+  let dItems = [];
+  try {
+    if (typeof window.dispatchItemsForTask === "function") dItems = window.dispatchItemsForTask(t.id) || [];
+  } catch { dItems = []; }
+  // 对接会话的 trace 在**目标侧**会话里：item.session_id（origin.session 是调度台
+  // 自己那一路，读它等于把原始会话又开一遍）。
+  const linkSess = String(
+    t.dispatch_session ||
+    dItems.map((it) => it?.session_id || it?.origin?.session || "").find(Boolean) || ""
+  );

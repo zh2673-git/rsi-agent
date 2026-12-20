@@ -1,0 +1,9 @@
+{
+  "id": "V3-P1C-FE-SESS-SRC",
+  "description": "app-board.js：双 tab 改读后端拆好的 origin_session / dispatch_session（不再只看旧 session 键），对接会话取 item.session_id",
+  "file": "runtime/crates/host/web-dist/vendor/app-board.js",
+  "anchor_file": "blocks/p1c-fesess-src-anchor.txt",
+  "patch_file": "blocks/p1c-fesess-src.txt",
+  "applied_marker": "t.origin_session || t.session || \"main\"",
+  "order": -4
+}

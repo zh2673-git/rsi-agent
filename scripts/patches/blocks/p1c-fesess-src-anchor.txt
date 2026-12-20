@@ -1,0 +1,8 @@
+  const sessSec = el("div", "bw-sec bw-sess-entry");
+  const pubSess = String(t.session ?? "main");
+  const pubKnown = !!pubSess && pubSess !== "main";
+  let dItems = [];
+  try {
+    if (typeof window.dispatchItemsForTask === "function") dItems = window.dispatchItemsForTask(t.id) || [];
+  } catch { dItems = []; }
+  const linkSess = String(dItems.map((it) => it?.origin?.session || it?.session_id || "").find(Boolean) || "");

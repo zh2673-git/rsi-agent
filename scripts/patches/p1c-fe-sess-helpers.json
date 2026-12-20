@@ -1,0 +1,9 @@
+{
+  "id": "V3-P1C-FE-SESS-HELPERS",
+  "description": "app-board.js：winTaskCard 前新增 /api/trace 只读流水取数 sessTrace/sessTraceRow/sessTraceHtml + stale 标记 sessStaleChip + 派发已跑时长 sessRunInfo（T-20261220-26 第 6 步）",
+  "file": "runtime/crates/host/web-dist/vendor/app-board.js",
+  "anchor_file": "blocks/p1c-fesess-helpers-anchor.txt",
+  "patch_file": "blocks/p1c-fesess-helpers.txt",
+  "applied_marker": "function sessStaleChip(",
+  "order": -6
+}

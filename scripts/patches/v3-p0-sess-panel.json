@@ -1,0 +1,9 @@
+{
+  "id": "V3-P0-SESS-PANEL",
+  "description": "app-board.js：winTaskCard 内的会话区改为「原始会话 / 对接会话」双 tab 入口行 + 就地展开面板 + L1/L2 执行流水（T-20261220-24 P0）",
+  "file": "runtime/crates/host/web-dist/vendor/app-board.js",
+  "anchor_file": "blocks/v3-p0-sess-panel-anchor.txt",
+  "patch_file": "blocks/v3-p0-sess-panel.txt",
+  "applied_marker": "bw-sess-tabs",
+  "order": -4
+}

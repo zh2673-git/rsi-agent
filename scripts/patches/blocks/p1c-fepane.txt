@@ -1,0 +1,48 @@
+  // v3 P1：tab 面板 = 原有记录（/api/board/link 或派发条目）+ 只读流水（/api/trace）。
+  // 两段互不牵连：link 失败也要能把流水显示出来，反之亦然（各自一段独立 try）。
+  async function fillTrace(pane, sid) {
+    if (!sid) return;
+    const box = el("div", "bw-sess-trace");
+    box.innerHTML = `<div class="bw-sess-meta">正在读取 <span class="bw-mono">${boardEsc(sid)}</span> 的流水…</div>`;
+    pane.appendChild(box);
+    try {
+      box.innerHTML = sessTraceHtml(sid, await sessTrace(sid, SESS_TRACE_LIMIT));
+    } catch (err) {
+      box.innerHTML = `<div class="bw-sess-meta">流水读取失败：${boardEsc(err.message)}</div>` +
+        `<div class="bw-sess-why">接口 /api/trace 不可用（运行中的旧实例会 404，需重建 host 才生效）；` +
+        `会话 id 仍为 ${boardEsc(sid)}</div>`;
+    }
+  }
+
+  async function fillSessPane(tab) {
+    const pane = sessPanel.querySelector(`.bw-sess-pane[data-pane="${tab}"]`);
+    if (!pane) return;
+    if (tab === "link") {
+      pane.innerHTML = linkPaneHtml();
+      // 对接会话的流水在**目标侧**会话里（dispatch_session / item.session_id）。
+      await fillTrace(pane, linkSess);
+      return;
+    }
+    if (!pubKnown) {
+      pane.innerHTML = `<div class="bw-sess-empty">该任务未记录原始会话` +
+        `<span class="bw-sess-why">会话锚点自 K4 起写入；老任务或非 bash 注入环境下会记为 main</span></div>`;
+      return;
+    }
+    const key = `${t.id}|${pubSess}`;
+    if (sessLinkCache.has(key)) {
+      pane.innerHTML = pubPaneHtml(sessLinkCache.get(key));
+      await fillTrace(pane, pubSess);
+      return;
+    }
+    pane.innerHTML = `<div class="bw-sess-meta">正在读取 <span class="bw-mono">${boardEsc(pubSess)}</span> 的记录…</div>`;
+    try {
+      const v = await boardReq("GET",
+        `/api/board/link?id=${encodeURIComponent(t.id)}&session=${encodeURIComponent(pubSess)}&limit=12`);
+      sessLinkCache.set(key, v);
+      pane.innerHTML = pubPaneHtml(v);
+    } catch (err) {
+      pane.innerHTML = `<div class="bw-sess-meta">查询失败：${boardEsc(err.message)}</div>` +
+        `<div class="bw-sess-why">接口 /api/board/link 不可用（旧宿主会 404），会话锚点仍为 ${boardEsc(pubSess)}</div>`;
+    }
+    await fillTrace(pane, pubSess);
+  }

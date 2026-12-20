@@ -1,0 +1,1 @@
+.bw-sessions .bw-sess-none { color: var(--faint); font-size: 11px; }

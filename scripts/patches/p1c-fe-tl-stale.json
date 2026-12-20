@@ -1,0 +1,9 @@
+{
+  "id": "V3-P1C-FE-TL-STALE",
+  "description": "app-board.js：执行流水块新增「卡住判定」一行（读 t.stale + stale_minutes），删掉「宿主未返回 stale 字段」的旧说明",
+  "file": "runtime/crates/host/web-dist/vendor/app-board.js",
+  "anchor_file": "blocks/p1c-fetl-anchor.txt",
+  "patch_file": "blocks/p1c-fetl.txt",
+  "applied_marker": "卡住判定",
+  "order": -3
+}

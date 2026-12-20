@@ -1,0 +1,3 @@
+    `<span class="tverdict v-${boardEsc(verdict)}">${boardEsc(VERDICT_LABEL[verdict] ?? verdict)}</span>` +
+    // v3 P1：卡头 stale 标记（宿主按 board.stale_minutes 判好的，前端只投影）
+    sessStaleChip(t) +

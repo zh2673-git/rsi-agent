@@ -1,0 +1,9 @@
+{
+  "id": "V3-P1C-FE-CSS",
+  "description": "style.css：新增 .bw-stale（卡头疑似卡住标记）与 .bw-sess-trace（tab 面板内的只读流水块），配色沿用既有变量",
+  "file": "runtime/crates/host/web-dist/style.css",
+  "anchor_file": "blocks/p1c-fecss-anchor.txt",
+  "patch_file": "blocks/p1c-fecss.txt",
+  "applied_marker": ".bw-stale {",
+  "order": -1
+}

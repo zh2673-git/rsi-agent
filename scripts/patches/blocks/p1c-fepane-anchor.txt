@@ -1,0 +1,22 @@
+  async function fillSessPane(tab) {
+    const pane = sessPanel.querySelector(`.bw-sess-pane[data-pane="${tab}"]`);
+    if (!pane) return;
+    if (tab === "link") { pane.innerHTML = linkPaneHtml(); return; }
+    if (!pubKnown) {
+      pane.innerHTML = `<div class="bw-sess-empty">该任务未记录原始会话` +
+        `<span class="bw-sess-why">会话锚点自 K4 起写入；老任务或非 bash 注入环境下会记为 main</span></div>`;
+      return;
+    }
+    const key = `${t.id}|${pubSess}`;
+    if (sessLinkCache.has(key)) { pane.innerHTML = pubPaneHtml(sessLinkCache.get(key)); return; }
+    pane.innerHTML = `<div class="bw-sess-meta">正在读取 <span class="bw-mono">${boardEsc(pubSess)}</span> 的记录…</div>`;
+    try {
+      const v = await boardReq("GET",
+        `/api/board/link?id=${encodeURIComponent(t.id)}&session=${encodeURIComponent(pubSess)}&limit=12`);
+      sessLinkCache.set(key, v);
+      pane.innerHTML = pubPaneHtml(v);
+    } catch (err) {
+      pane.innerHTML = `<div class="bw-sess-meta">查询失败：${boardEsc(err.message)}</div>` +
+        `<div class="bw-sess-why">接口 /api/board/link 不可用（旧宿主会 404），会话锚点仍为 ${boardEsc(pubSess)}</div>`;
+    }
+  }
