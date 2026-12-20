@@ -1,0 +1,8 @@
+{
+ "id": "V17-A7",
+ "order": 104,
+ "description": "dispatch.rs：persist_delivery 持锁写",
+ "file": "runtime/crates/host/src/dispatch.rs",
+ "anchor_file": "blocks/v17-dispatch-lock1-anchor.txt",
+ "patch_file": "blocks/v17-dispatch-lock1-patch.txt"
+}

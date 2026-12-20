@@ -1,0 +1,7 @@
+    let _guard = append_lock().lock();
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        let _ = writeln!(f, "{}", line);
+    } else {
+        tracing::warn!(target: "dispatch", delivery_id = %d.delivery_id, "投递终态落盘失败");
+    }

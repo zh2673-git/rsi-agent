@@ -1,0 +1,6 @@
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        let _ = writeln!(f, "{}", entry);
+    } else {
+        tracing::warn!(target: "dispatch", "人话交接账落盘失败");
+    }

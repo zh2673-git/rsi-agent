@@ -668,6 +668,7 @@ fn lane_ahead(agent: &str, lane: &str, my_delivery_id: &str) -> (usize, Option<S
 fn persist_decision(ev: &Value) {
     let root = std::env::var("WORKSPACE_ROOT").unwrap_or_else(|_| ".".into());
     let path = std::path::Path::new(&root).join(".rsi/dispatch-queue.jsonl");
+    let _guard = append_lock().lock();
     use std::io::Write;
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
         let _ = writeln!(f, "{}", ev);
@@ -786,6 +787,14 @@ pub(crate) fn mark_stopped(delivery_id: &str, by: &str) -> bool {
     true
 }
 
+/// v0.2.17：追加写 `.rsi/dispatch-*.jsonl` 的进程内互斥锁。
+/// 多个投递收尾/派发并发写同一文件时，各自 open+write 会在 Windows 上交错成半行
+/// （测试并行跑时实测出现过花掉的行）；一把锁串行化三次 append，保证一行一条完整 JSON。
+fn append_lock() -> &'static Mutex<()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+}
+
 /// BUG-3：投递终态落盘（`.rsi/dispatch-deliveries.jsonl`，只追加）。
 
 /// 进程内存登记表重启即失；落盘让「这条派活的最终状态/时间」可事后核对，
@@ -809,6 +818,7 @@ fn persist_delivery(d: &Delivery) {
         "finished_ms": d.finished.map(|_| now_ms()),
         "error": d.error,
     });
+    let _guard = append_lock().lock();
     use std::io::Write;
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
         let _ = writeln!(f, "{}", line);
@@ -835,6 +845,7 @@ fn append_transcript(entry: Value) {
     if let Some(p) = path.parent() {
         let _ = std::fs::create_dir_all(p);
     }
+    let _guard = append_lock().lock();
     use std::io::Write;
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
         let _ = writeln!(f, "{}", entry);

@@ -1,0 +1,1 @@
+/// BUG-3：投递终态落盘（`.rsi/dispatch-deliveries.jsonl`，只追加）。

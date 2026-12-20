@@ -1,0 +1,8 @@
+{
+ "id": "V17-A6",
+ "order": 104,
+ "description": "dispatch.rs：append_lock 串行化 dispatch-*.jsonl 追加写（防并发半行交错）",
+ "file": "runtime/crates/host/src/dispatch.rs",
+ "anchor_file": "blocks/v17-dispatch-lock-anchor.txt",
+ "patch_file": "blocks/v17-dispatch-lock-patch.txt"
+}

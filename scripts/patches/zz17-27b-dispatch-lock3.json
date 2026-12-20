@@ -1,0 +1,8 @@
+{
+ "id": "V17-A9",
+ "order": 104,
+ "description": "dispatch.rs：persist_decision 持锁写",
+ "file": "runtime/crates/host/src/dispatch.rs",
+ "anchor_file": "blocks/v17-dispatch-lock3-anchor.txt",
+ "patch_file": "blocks/v17-dispatch-lock3-patch.txt"
+}

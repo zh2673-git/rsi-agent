@@ -1,0 +1,8 @@
+{
+ "id": "V17-A8",
+ "order": 104,
+ "description": "dispatch.rs：append_transcript 持锁写",
+ "file": "runtime/crates/host/src/dispatch.rs",
+ "anchor_file": "blocks/v17-dispatch-lock2-anchor.txt",
+ "patch_file": "blocks/v17-dispatch-lock2-patch.txt"
+}
