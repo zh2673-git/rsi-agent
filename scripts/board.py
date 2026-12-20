@@ -1858,7 +1858,9 @@ def cmd_activity(args: argparse.Namespace) -> dict:
     if not cands:
         out["note"] = "未找到任务会话 trace（会话还没落盘，或任务尚未开跑）"
         return out
-    trace = max(cands, key=lambda p: p.stat().st_mtime)
+    # 主目录可能只有一条 dispatch_receipt 的 stub（trace.append 建的文件），真 trace 在
+    # 实例目录里；按「更大优先、其次更新」选，避免读到 stub。
+    trace = max(cands, key=lambda p: (p.stat().st_size, p.stat().st_mtime))
     events: list[dict] = []
     for line in _tail_lines(trace, 400):
         line = line.strip()

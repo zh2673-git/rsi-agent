@@ -47,10 +47,6 @@ fn traces_dir() -> PathBuf {
 /// `RSI_INSTANCES_ROOT` 可显式指定实例根（测试 / 非标准部署用）。
 pub(super) fn resolve_trace_path(session: &str) -> Option<PathBuf> {
     let fname = format!("{session}.jsonl");
-    let main = traces_dir().join(&fname);
-    if main.is_file() {
-        return Some(main);
-    }
     let mut roots: Vec<PathBuf> = Vec::new();
     if let Ok(v) = std::env::var("RSI_INSTANCES_ROOT") {
         let v = v.trim();
@@ -59,22 +55,34 @@ pub(super) fn resolve_trace_path(session: &str) -> Option<PathBuf> {
         }
     }
     roots.push(crate::instances::instances_root());
-    let mut best: Option<(std::time::SystemTime, PathBuf)> = None;
+    // 候选：主 traces 目录 + 各实例 traces 目录。**不能主目录优先**：派发回执经
+    // memory trace.append 写进主目录时会建出一个只有 1 条 dispatch_receipt 的 stub，
+    // 而任务真正跑出来的 trace 在实例目录里（实测 365B vs 1.1MB）；主目录优先会
+    // 永远读到 stub、看不到任务 agent 在干嘛。按「文件更大优先，其次更新优先」选。
+    let mut cands: Vec<PathBuf> = Vec::new();
+    let main = traces_dir().join(&fname);
+    if main.is_file() {
+        cands.push(main);
+    }
     for root in roots {
         let Ok(rd) = std::fs::read_dir(&root) else { continue };
         for ent in rd.flatten() {
             let p = ent.path().join("memory").join("traces").join(&fname);
-            let Ok(md) = std::fs::metadata(&p) else { continue };
-            if !md.is_file() {
-                continue;
-            }
-            let m = md.modified().unwrap_or(std::time::UNIX_EPOCH);
-            if best.as_ref().map(|(t, _)| m > *t).unwrap_or(true) {
-                best = Some((m, p));
+            if p.is_file() {
+                cands.push(p);
             }
         }
     }
-    best.map(|(_, p)| p)
+    cands.into_iter().max_by_key(|p| {
+        let md = std::fs::metadata(p).ok();
+        let size = md.as_ref().map(|m| m.len()).unwrap_or(0);
+        let mtime = md
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        (size, mtime)
+    })
 }
 
 /// 解析 query：`session`（必填）+ `limit`（可选；非法值/0 回落默认，不 panic）。

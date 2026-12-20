@@ -1,0 +1,8 @@
+{
+ "id": "V17-B11",
+ "order": 102,
+ "description": "trace.rs：同名 trace 在主目录与实例目录并存时按「更大优先、其次更新」选（防 dispatch_receipt stub 盖住真 trace）",
+ "file": "runtime/crates/host/src/web/api/trace.rs",
+ "anchor_file": "blocks/v17-trace-pick-anchor.txt",
+ "patch_file": "blocks/v17-trace-pick-patch.txt"
+}

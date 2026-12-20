@@ -1,0 +1,31 @@
+pub(super) fn resolve_trace_path(session: &str) -> Option<PathBuf> {
+    let fname = format!("{session}.jsonl");
+    let main = traces_dir().join(&fname);
+    if main.is_file() {
+        return Some(main);
+    }
+    let mut roots: Vec<PathBuf> = Vec::new();
+    if let Ok(v) = std::env::var("RSI_INSTANCES_ROOT") {
+        let v = v.trim();
+        if !v.is_empty() {
+            roots.push(PathBuf::from(v));
+        }
+    }
+    roots.push(crate::instances::instances_root());
+    let mut best: Option<(std::time::SystemTime, PathBuf)> = None;
+    for root in roots {
+        let Ok(rd) = std::fs::read_dir(&root) else { continue };
+        for ent in rd.flatten() {
+            let p = ent.path().join("memory").join("traces").join(&fname);
+            let Ok(md) = std::fs::metadata(&p) else { continue };
+            if !md.is_file() {
+                continue;
+            }
+            let m = md.modified().unwrap_or(std::time::UNIX_EPOCH);
+            if best.as_ref().map(|(t, _)| m > *t).unwrap_or(true) {
+                best = Some((m, p));
+            }
+        }
+    }
+    best.map(|(_, p)| p)
+}
