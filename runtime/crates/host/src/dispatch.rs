@@ -88,6 +88,13 @@ struct Delivery {
     task_id: Option<String>,
     status: Status,
     created_ms: u64,
+    /// P1-B②：**实际开始投递**那一刻的 epoch 毫秒；`0` = 还没开始投递
+    /// （`pending` 排队中，或这一单没走到 `start()`）。与 `created_ms`（登记时刻）
+    /// 分开：排队等待的时间不算「跑了多久」，耗时只能从 started_ms 起算。
+    started_ms: u64,
+    /// P1-B②：这一单的**墙钟预算**（`dispatch_agent` 传入的 timeout_ms；缺省
+    /// `DEFAULT_DISPATCH_TIMEOUT_MS` = 1800000）。读侧据此判「是否已超预算」。
+    timeout_ms: u64,
     started: Instant,
     finished: Option<Instant>,
     error: Option<Value>,
@@ -112,6 +119,10 @@ impl Delivery {
             "status": self.status.as_str(),
             "elapsed_ms": self.elapsed_ms(),
             "created_ms": self.created_ms,
+            // P1-B②：两个键**稳定出现**（缺值也有键，读侧不必判 undefined）。
+            // started_ms=0 表示还没开始投递；timeout_ms 恒为这一单的预算。
+            "started_ms": self.started_ms,
+            "timeout_ms": self.timeout_ms,
             // origin 形状与 `dispatch` 入参的 `origin{instance,session}` 对齐，
             // 使「同一个对象进、同一个对象出」——前端不必记两套字段名。
             "origin": { "instance": self.origin_instance, "session": self.origin_session },
@@ -188,6 +199,10 @@ pub(crate) fn begin(plan: &DispatchPlan) -> String {
         task_id: plan.task_id.clone(),
         status: Status::Pending,
         created_ms: now_ms(),
+        // P1-B②：登记时还没开始投递 → 0；预算原样从 plan 带过来（agents.rs 已按
+        // DEFAULT_DISPATCH_TIMEOUT_MS / MAX_DISPATCH_TIMEOUT_MS 归一）。
+        started_ms: 0,
+        timeout_ms: plan.timeout_ms,
         started: Instant::now(),
         finished: None,
         error: None,
@@ -214,6 +229,11 @@ pub(crate) fn set_status(
         return;
     };
     d.status = status;
+    // P1-B②：`pending → running` 这一跳就是「实际开始投递」的那一刻（同目标排队已结束），
+    // 只在第一次进入 running 时盖章；后续 done/failed/timeout 不覆盖它。
+    if status == Status::Running && d.started_ms == 0 {
+        d.started_ms = now_ms();
+    }
     if let Some(e) = error {
         d.error = Some(e);
     }
@@ -303,6 +323,10 @@ fn persist_delivery(d: &Delivery) {
         "task_id": d.task_id,
         "status": d.status.as_str(),
         "created_ms": d.created_ms,
+        // P1-B②：落盘也带这两个字段。旧 jsonl 行没有它们 → 读侧按「缺键兜底」处理
+        // （started_ms 缺 = 0/未知，timeout_ms 缺 = 默认铁闸），绝不整行丢弃。
+        "started_ms": d.started_ms,
+        "timeout_ms": d.timeout_ms,
         "finished_ms": d.finished.map(|_| now_ms()),
         "error": d.error,
     });
@@ -667,5 +691,66 @@ mod tests {
         set_status(&mine, Status::Done, None, None);
         set_status(&other, Status::Done, None, None);
         set_status(&other_session, Status::Done, None, None);
+    }
+
+    /// P1-B②：派发条目必须带 `started_ms` / `timeout_ms` 两个键（稳定出现，不是可选）；
+    /// `timeout_ms` 等于传入值，缺省时落 `DEFAULT_DISPATCH_TIMEOUT_MS`（1800000 = 30 分钟铁闸）。
+    #[test]
+    fn dispatch_item_carries_started_and_timeout_ms() {
+        let sid = "t-b2-timeout";
+        // plan() 传的是 timeout_ms = 1_000。
+        let id = begin(&plan(sid, "worker-a"));
+        let items = snapshot(Some(sid), 10);
+        let it = items
+            .iter()
+            .find(|v| v["delivery_id"] == json!(id))
+            .expect("刚登记就必须可见");
+        assert_eq!(it["timeout_ms"], json!(1_000), "timeout_ms 必须等于传入值");
+        assert_eq!(it["started_ms"], json!(0), "还没开始投递 → started_ms=0，但键必须在");
+
+        let mut dflt = plan(sid, "worker-b");
+        dflt.timeout_ms = DEFAULT_DISPATCH_TIMEOUT_MS;
+        let id2 = begin(&dflt);
+        let items2 = snapshot(Some(sid), 10);
+        let it2 = items2
+            .iter()
+            .find(|v| v["delivery_id"] == json!(id2))
+            .expect("第二条也必须可见");
+        assert_eq!(it2["timeout_ms"], json!(1_800_000), "缺省预算 = 30 分钟铁闸");
+
+        set_status(&id, Status::Done, None, None);
+        set_status(&id2, Status::Done, None, None);
+    }
+
+    /// P1-B②：`pending → running` 那一跳就是「实际开始投递」的时刻，`started_ms` 此时盖章
+    /// （> 0，epoch 毫秒）；后续终态不得覆盖它——否则「这单跑了多久」会缩水成 0。
+    #[test]
+    fn started_ms_is_stamped_when_delivery_actually_starts() {
+        let sid = "t-b2-started";
+        let id = begin(&plan(sid, "worker-a"));
+        set_status(&id, Status::Running, None, None);
+        let items = snapshot(Some(sid), 10);
+        let it = items
+            .iter()
+            .find(|v| v["delivery_id"] == json!(id))
+            .expect("条目必须可见")
+            .clone();
+        let started = it["started_ms"].as_u64().unwrap_or(0);
+        assert!(started > 0, "开始投递后 started_ms 必须 > 0: {it}");
+        assert!(
+            started >= it["created_ms"].as_u64().unwrap_or(u64::MAX),
+            "started_ms 不得早于登记时刻 created_ms: {it}"
+        );
+        set_status(&id, Status::Done, None, None);
+        let after = snapshot(Some(sid), 10);
+        let it2 = after
+            .iter()
+            .find(|v| v["delivery_id"] == json!(id))
+            .expect("终态条目必须可见");
+        assert_eq!(
+            it2["started_ms"].as_u64().unwrap_or(0),
+            started,
+            "终态不得覆盖 started_ms"
+        );
     }
 }

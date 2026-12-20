@@ -1,0 +1,4 @@
+        task_id: plan.task_id.clone(),
+        status: Status::Pending,
+        created_ms: now_ms(),
+        started: Instant::now(),

@@ -1,0 +1,9 @@
+{
+  "id": "P1B2-DISPATCH-BEGIN",
+  "description": "dispatch.rs：begin() 构造点补齐两个新字段（started_ms=0，timeout_ms 取自 plan）（P1-B②）",
+  "file": "runtime/crates/host/src/dispatch.rs",
+  "anchor_file": "blocks/p1b2-dispatch-begin-anchor.txt",
+  "patch_file": "blocks/p1b2-dispatch-begin-patch.txt",
+  "applied_marker": "timeout_ms: plan.timeout_ms,",
+  "order": 3
+}

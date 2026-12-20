@@ -1,0 +1,9 @@
+{
+  "id": "P1B2-DISPATCH-TOJSON",
+  "description": "dispatch.rs：to_json 输出 started_ms / timeout_ms 两个键（P1-B②）",
+  "file": "runtime/crates/host/src/dispatch.rs",
+  "anchor_file": "blocks/p1b2-dispatch-tojson-anchor.txt",
+  "patch_file": "blocks/p1b2-dispatch-tojson-patch.txt",
+  "applied_marker": "\"started_ms\": self.started_ms,",
+  "order": 2
+}

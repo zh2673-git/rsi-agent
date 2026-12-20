@@ -1,0 +1,9 @@
+{
+  "id": "P1B2-DISPATCH-SETSTATUS",
+  "description": "dispatch.rs：set_status 进入 running 时给 started_ms 盖章（只盖一次）（P1-B②）",
+  "file": "runtime/crates/host/src/dispatch.rs",
+  "anchor_file": "blocks/p1b2-dispatch-setstatus-anchor.txt",
+  "patch_file": "blocks/p1b2-dispatch-setstatus-patch.txt",
+  "applied_marker": "if status == Status::Running && d.started_ms == 0 {",
+  "order": 4
+}

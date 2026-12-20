@@ -1,0 +1,6 @@
+            "elapsed_ms": self.elapsed_ms(),
+            "created_ms": self.created_ms,
+            // P1-B②：两个键**稳定出现**（缺值也有键，读侧不必判 undefined）。
+            // started_ms=0 表示还没开始投递；timeout_ms 恒为这一单的预算。
+            "started_ms": self.started_ms,
+            "timeout_ms": self.timeout_ms,

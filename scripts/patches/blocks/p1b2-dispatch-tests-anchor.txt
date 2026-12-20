@@ -1,0 +1,3 @@
+        set_status(&other_session, Status::Done, None, None);
+    }
+}

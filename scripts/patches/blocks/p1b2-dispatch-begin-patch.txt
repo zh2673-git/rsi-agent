@@ -1,0 +1,8 @@
+        task_id: plan.task_id.clone(),
+        status: Status::Pending,
+        created_ms: now_ms(),
+        // P1-B②：登记时还没开始投递 → 0；预算原样从 plan 带过来（agents.rs 已按
+        // DEFAULT_DISPATCH_TIMEOUT_MS / MAX_DISPATCH_TIMEOUT_MS 归一）。
+        started_ms: 0,
+        timeout_ms: plan.timeout_ms,
+        started: Instant::now(),

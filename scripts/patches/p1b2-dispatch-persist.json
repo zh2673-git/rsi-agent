@@ -1,0 +1,9 @@
+{
+  "id": "P1B2-DISPATCH-PERSIST",
+  "description": "dispatch.rs：终态落盘 jsonl 也写 started_ms / timeout_ms（读侧缺键兜底，不丢行）（P1-B②）",
+  "file": "runtime/crates/host/src/dispatch.rs",
+  "anchor_file": "blocks/p1b2-dispatch-persist-anchor.txt",
+  "patch_file": "blocks/p1b2-dispatch-persist-patch.txt",
+  "applied_marker": "\"started_ms\": d.started_ms,",
+  "order": 5
+}

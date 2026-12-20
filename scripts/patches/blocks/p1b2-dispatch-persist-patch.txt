@@ -1,0 +1,6 @@
+        "created_ms": d.created_ms,
+        // P1-B②：落盘也带这两个字段。旧 jsonl 行没有它们 → 读侧按「缺键兜底」处理
+        // （started_ms 缺 = 0/未知，timeout_ms 缺 = 默认铁闸），绝不整行丢弃。
+        "started_ms": d.started_ms,
+        "timeout_ms": d.timeout_ms,
+        "finished_ms": d.finished.map(|_| now_ms()),

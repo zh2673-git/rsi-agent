@@ -1,0 +1,2 @@
+    d.status = status;
+    if let Some(e) = error {

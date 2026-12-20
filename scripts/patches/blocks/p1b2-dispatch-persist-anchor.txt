@@ -1,0 +1,2 @@
+        "created_ms": d.created_ms,
+        "finished_ms": d.finished.map(|_| now_ms()),

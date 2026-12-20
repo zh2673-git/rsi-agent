@@ -1,0 +1,10 @@
+    status: Status,
+    created_ms: u64,
+    /// P1-B②：**实际开始投递**那一刻的 epoch 毫秒；`0` = 还没开始投递
+    /// （`pending` 排队中，或这一单没走到 `start()`）。与 `created_ms`（登记时刻）
+    /// 分开：排队等待的时间不算「跑了多久」，耗时只能从 started_ms 起算。
+    started_ms: u64,
+    /// P1-B②：这一单的**墙钟预算**（`dispatch_agent` 传入的 timeout_ms；缺省
+    /// `DEFAULT_DISPATCH_TIMEOUT_MS` = 1800000）。读侧据此判「是否已超预算」。
+    timeout_ms: u64,
+    started: Instant,

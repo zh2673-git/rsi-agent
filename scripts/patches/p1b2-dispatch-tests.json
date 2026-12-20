@@ -1,0 +1,9 @@
+{
+  "id": "P1B2-DISPATCH-TESTS",
+  "description": "dispatch.rs：P1-B② 两条单测（两个键都在 + timeout 取值；started_ms 开始后 > 0 且不被终态覆盖）",
+  "file": "runtime/crates/host/src/dispatch.rs",
+  "anchor_file": "blocks/p1b2-dispatch-tests-anchor.txt",
+  "patch_file": "blocks/p1b2-dispatch-tests-patch.txt",
+  "applied_marker": "fn started_ms_is_stamped_when_delivery_actually_starts()",
+  "order": 6
+}

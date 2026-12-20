@@ -1,0 +1,64 @@
+        set_status(&other_session, Status::Done, None, None);
+    }
+
+    /// P1-B②：派发条目必须带 `started_ms` / `timeout_ms` 两个键（稳定出现，不是可选）；
+    /// `timeout_ms` 等于传入值，缺省时落 `DEFAULT_DISPATCH_TIMEOUT_MS`（1800000 = 30 分钟铁闸）。
+    #[test]
+    fn dispatch_item_carries_started_and_timeout_ms() {
+        let sid = "t-b2-timeout";
+        // plan() 传的是 timeout_ms = 1_000。
+        let id = begin(&plan(sid, "worker-a"));
+        let items = snapshot(Some(sid), 10);
+        let it = items
+            .iter()
+            .find(|v| v["delivery_id"] == json!(id))
+            .expect("刚登记就必须可见");
+        assert_eq!(it["timeout_ms"], json!(1_000), "timeout_ms 必须等于传入值");
+        assert_eq!(it["started_ms"], json!(0), "还没开始投递 → started_ms=0，但键必须在");
+
+        let mut dflt = plan(sid, "worker-b");
+        dflt.timeout_ms = DEFAULT_DISPATCH_TIMEOUT_MS;
+        let id2 = begin(&dflt);
+        let items2 = snapshot(Some(sid), 10);
+        let it2 = items2
+            .iter()
+            .find(|v| v["delivery_id"] == json!(id2))
+            .expect("第二条也必须可见");
+        assert_eq!(it2["timeout_ms"], json!(1_800_000), "缺省预算 = 30 分钟铁闸");
+
+        set_status(&id, Status::Done, None, None);
+        set_status(&id2, Status::Done, None, None);
+    }
+
+    /// P1-B②：`pending → running` 那一跳就是「实际开始投递」的时刻，`started_ms` 此时盖章
+    /// （> 0，epoch 毫秒）；后续终态不得覆盖它——否则「这单跑了多久」会缩水成 0。
+    #[test]
+    fn started_ms_is_stamped_when_delivery_actually_starts() {
+        let sid = "t-b2-started";
+        let id = begin(&plan(sid, "worker-a"));
+        set_status(&id, Status::Running, None, None);
+        let items = snapshot(Some(sid), 10);
+        let it = items
+            .iter()
+            .find(|v| v["delivery_id"] == json!(id))
+            .expect("条目必须可见")
+            .clone();
+        let started = it["started_ms"].as_u64().unwrap_or(0);
+        assert!(started > 0, "开始投递后 started_ms 必须 > 0: {it}");
+        assert!(
+            started >= it["created_ms"].as_u64().unwrap_or(u64::MAX),
+            "started_ms 不得早于登记时刻 created_ms: {it}"
+        );
+        set_status(&id, Status::Done, None, None);
+        let after = snapshot(Some(sid), 10);
+        let it2 = after
+            .iter()
+            .find(|v| v["delivery_id"] == json!(id))
+            .expect("终态条目必须可见");
+        assert_eq!(
+            it2["started_ms"].as_u64().unwrap_or(0),
+            started,
+            "终态不得覆盖 started_ms"
+        );
+    }
+}

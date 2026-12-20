@@ -1,0 +1,9 @@
+{
+  "id": "P1B2-DISPATCH-STRUCT",
+  "description": "dispatch.rs：Delivery 结构体加 started_ms / timeout_ms 两个字段（P1-B②）",
+  "file": "runtime/crates/host/src/dispatch.rs",
+  "anchor_file": "blocks/p1b2-dispatch-struct-anchor.txt",
+  "patch_file": "blocks/p1b2-dispatch-struct-patch.txt",
+  "applied_marker": "    started_ms: u64,\n",
+  "order": 1
+}
