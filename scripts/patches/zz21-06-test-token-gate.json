@@ -1,0 +1,8 @@
+{
+ "id": "ZZ21-06-TEST-TOKEN-GATE",
+ "order": 110,
+ "description": "react_mocks.rs token_gate_triggers_compaction：按 P0-2 预算 25% 保留封顶更新水位断言（budget=301 → keep_last=1）",
+ "file": "runtime/crates/agent-loop/tests/react_mocks.rs",
+ "anchor": "    let mem = mem_state.lock().unwrap();\n    assert_eq!(mem.len(), 3, \"压缩应经 memory.summarize 落盘: {mem:?}\");",
+ "patch": "    let mem = mem_state.lock().unwrap();\n    // P0-2：保留窗口按预算 25% 封顶（budget=301 → 75 tokens），400 字符的旧 assistant\n    // 消息（≈104 tokens）放不进尾巴 → keep_last=1（\"continue\"）；finish 再追加 final → 2 条。\n    assert_eq!(mem.len(), 2, \"压缩应经 memory.summarize 落盘: {mem:?}\");\n    assert_eq!(mem[0].content.as_deref(), Some(\"continue\"), \"保留窗口 = 当前 user 消息\");"
+}

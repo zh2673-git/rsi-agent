@@ -1,0 +1,8 @@
+{
+ "id": "ZZ21-05B-MEMORY-SIDECAR",
+ "order": 109,
+ "description": "memory_plugin.ts summarize sidecar：补 tokens_after 与 gate 字段（P0-5 埋点对齐）",
+ "file": "runtime/plugins/memory/memory_plugin.ts",
+ "anchor": "        appendSessionEvents(sessionId, [{\n          kind: \"compaction\", summary, first_kept: msgs.length - kept.length,\n          tokens_before: JSON.stringify(msgs).length, kept: kept.length,\n        }]);",
+ "patch": "        const gate = typeof payload.gate === \"string\" ? payload.gate : \"\";\n        const compactEvent: Record<string, unknown> = {\n          kind: \"compaction\", summary, first_kept: msgs.length - kept.length,\n          tokens_before: JSON.stringify(msgs).length, kept: kept.length,\n          tokens_after: JSON.stringify(compacted).length,\n        };\n        if (gate) compactEvent.gate = gate;\n        appendSessionEvents(sessionId, [compactEvent]);"
+}

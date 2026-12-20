@@ -121,9 +121,9 @@ pub(super) fn append_to_system(messages: &mut [MemoryMsg], extra: &str) {
 
 /// 工作集尾部裁剪（P0-C）：按 **token 预算**保留最近若干条消息，裁掉更早的。
 ///
-/// 为什么需要（实测依据）：压缩后持久层留 `COMPACT_KEEP`（配置里 30）条，
-/// 而这 30 条**每轮都原样发给模型**——每条工具结果可达 8K 字符，合计约
-/// 120K tokens。于是每个请求的 cache_read 平台值高达 170–200K，而当日
+/// 为什么需要（实测依据）：旧实现压缩后持久层留 30 条（现 `COMPACT_KEEP` 缺省 10，
+/// 且压缩侧按工作集预算 25% 封顶，见 compaction.rs::choose_keep），每条工具结果可达
+/// 8K 字符——30 条合计约 120K tokens。于是每个请求的 cache_read 平台值高达 170–200K，而当日
 /// **77.1%** 的 credits 来自 cache_read（单价是 input 的 32%）。
 ///
 /// 与 `apply_history_limit`（按条数）的区别：条数与 token 量不同步——一条
@@ -813,8 +813,9 @@ whole context), so a batch of 4 independent calls is ~4x cheaper than 4 sequenti
                 // 会顶掉权威的动态 system。动态 system 权威，历史 system 一律视为陈旧丢弃。
                 let hist = apply_history_limit(cfg.history_limit, compacted);
                 messages.extend(hist.into_iter().filter(|m| m.role != "system"));
-                // 工作集尾部按 token 裁剪（P0-C）：压缩后持久层留 COMPACT_KEEP（30）条，
-                // 这 30 条每轮原样发给模型 ≈ 120K tokens——每个请求的 cache_read 平台值
+                // 工作集尾部按 token 裁剪（P0-C）：压缩保留窗口由 COMPACT_KEEP（缺省 10）
+                // 与预算 25% 封顶共同决定（见 compaction.rs::choose_keep）；旧实现留 30 条
+                // 每轮原样发给模型 ≈ 120K tokens——每个请求的 cache_read 平台值
                 // 因此高达 170–200K，而当日 77.1% 的 credits 来自 cache_read。
                 // 这里只裁**发给模型的工作集**，不动持久层（memory 仍留全量，可回看/回滚）。
                 if cfg.workset_budget() > 0 {
@@ -1537,8 +1538,10 @@ whole context), so a batch of 4 independent calls is ~4x cheaper than 4 sequenti
                 // P3 降开销：把工作集整体 move 进压缩（std::mem::take），省掉进入前的
                 // messages.clone()——长会话里每次 clone 都要复制整段历史内容（可达数十万
                 // 字符）。压缩内部不满足条件时原样返回该 Vec，故语义等价。
+                // P0-2：统一走 maybe_compact（保留窗口由 COMPACT_KEEP + 预算 25% 决定，
+                // 不再硬编码 keep=8——轮内与 chat 开头同口径）。
                 let compacted =
-                    self.maybe_compact_with_keep(env, &req.session_id, std::mem::take(&mut messages), &cfg, 8).await;
+                    self.maybe_compact(env, &req.session_id, std::mem::take(&mut messages), &cfg).await;
                 messages = compacted;
                 // 工作集尾部按 token 裁剪（P0-C）：压缩后仍超预算（或未触发压缩）时收尾。
                 if context::estimate_messages(&messages) > workset_budget {

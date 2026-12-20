@@ -1,0 +1,8 @@
+{
+ "id": "ZZ21-04B-CONFIG-BUDGET",
+ "order": 108,
+ "description": "config.rs ctx_budget_tokens 注释：标注旧 30 条为历史事实并补 25% 保留封顶说明",
+ "file": "runtime/crates/agent-loop/src/config.rs",
+ "anchor": "    /// 缺省 64K：实测压缩后持久层留 30 条 ≈ 120–150K tokens，每轮原样发给模型；\n    /// 64K 意味着「尾巴被裁到还能看清最近在干什么，但不至于吃掉预算」。",
+ "patch": "    /// 缺省 64K：旧实现压缩后持久层留 30 条 ≈ 120–150K tokens，每轮原样发给模型；\n    /// 64K 意味着「尾巴被裁到还能看清最近在干什么，但不至于吃掉预算」。\n    /// P0-2 起压缩保留窗口额外按本预算的 25% 封顶（compaction.rs::KEEP_BUDGET_PCT）。"
+}

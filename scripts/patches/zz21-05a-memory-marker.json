@@ -1,0 +1,8 @@
+{
+ "id": "ZZ21-05A-MEMORY-MARKER",
+ "order": 109,
+ "description": "memory_plugin.ts 压缩标记文案与 agent-loop compaction_marker 对齐（补旧史仍在持久层提示）",
+ "file": "runtime/plugins/memory/memory_plugin.ts",
+ "anchor_file": "blocks/v21-mem-marker-anchor.txt",
+ "patch_file": "blocks/v21-mem-marker-patch.txt"
+}

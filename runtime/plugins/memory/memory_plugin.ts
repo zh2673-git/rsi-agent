@@ -428,7 +428,7 @@ export const memoryPlugin: Plugin = {
           role: "user",
           content:
             `[Context compaction] 之前的会话历史已压缩为以下摘要：\n${summary}\n` +
-            `请基于该摘要与后续消息继续任务，不要声称记得被压缩的原文。`,
+            `请基于该摘要与后续消息继续任务，不要声称记得被压缩的原文。旧史原文仍保存在 memory 持久层，若需细节请用工具重新读取相关文件。`,
         };
         const compacted: Msg[] = sys ? [sys, marker, ...kept] : [marker, ...kept];
         sessions.set(sessionId, compacted);
@@ -436,10 +436,14 @@ export const memoryPlugin: Plugin = {
         // Q 轮：压缩不再等于删除原文——先追加一条 typed compaction 事件
         // （摘要 + first_kept + tokens_before），工作集视图仍按旧语义替换，
         // 后续可从 sidecar 重放/审计/分支，M1/M4/M10 的「破坏性覆写」消解。
-        appendSessionEvents(sessionId, [{
+        const gate = typeof payload.gate === "string" ? payload.gate : "";
+        const compactEvent: Record<string, unknown> = {
           kind: "compaction", summary, first_kept: msgs.length - kept.length,
           tokens_before: JSON.stringify(msgs).length, kept: kept.length,
-        }]);
+          tokens_after: JSON.stringify(compacted).length,
+        };
+        if (gate) compactEvent.gate = gate;
+        appendSessionEvents(sessionId, [compactEvent]);
         return { ok: true, count: compacted.length };
       }
       case "rollback": {

@@ -1,0 +1,8 @@
+{
+ "id": "ZZ21-02A-CHAT-COMMENT1",
+ "order": 106,
+ "description": "chat.rs trim_workset 注释：COMPACT_KEEP 缺省 10 + 预算 25% 封顶（修 30 漂移）",
+ "file": "runtime/crates/agent-loop/src/chat.rs",
+ "anchor": "/// 为什么需要（实测依据）：压缩后持久层留 `COMPACT_KEEP`（配置里 30）条，\n/// 而这 30 条**每轮都原样发给模型**——每条工具结果可达 8K 字符，合计约\n/// 120K tokens。于是每个请求的 cache_read 平台值高达 170–200K，而当日",
+ "patch": "/// 为什么需要（实测依据）：旧实现压缩后持久层留 30 条（现 `COMPACT_KEEP` 缺省 10，\n/// 且压缩侧按工作集预算 25% 封顶，见 compaction.rs::choose_keep），每条工具结果可达\n/// 8K 字符——30 条合计约 120K tokens。于是每个请求的 cache_read 平台值高达 170–200K，而当日"
+}

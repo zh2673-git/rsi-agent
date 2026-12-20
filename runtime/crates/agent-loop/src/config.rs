@@ -81,7 +81,9 @@ pub(crate) struct AgentLoopConfig {
     pub history_limit: usize,
     /// 压缩触发条数闸（COMPACT_TRIGGER，0=禁用）。
     pub compact_trigger: usize,
-    /// 压缩保留最近条数（COMPACT_KEEP）。
+    /// 压缩保留最近条数目标（COMPACT_KEEP，缺省 10）。
+    /// 实际保留窗口由 compaction.rs::choose_keep 决定：至少覆盖最近一个完整工具组，
+    /// 且按尾部 token 估算不超过工作集预算的 25%（budget=0 时只按条数）。
     pub compact_keep: usize,
     /// 工具结果回喂上限字符（TOOL_RESULT_LIMIT，0=禁用）。
     pub tool_result_limit: usize,
@@ -107,8 +109,9 @@ pub(crate) struct AgentLoopConfig {
     /// （且只在 chat 开头判一次），条数与 token 量不同步——一条 8K 字符的工具结果
     /// 顶得上一百条短消息。
     ///
-    /// 缺省 64K：实测压缩后持久层留 30 条 ≈ 120–150K tokens，每轮原样发给模型；
+    /// 缺省 64K：旧实现压缩后持久层留 30 条 ≈ 120–150K tokens，每轮原样发给模型；
     /// 64K 意味着「尾巴被裁到还能看清最近在干什么，但不至于吃掉预算」。
+    /// P0-2 起压缩保留窗口额外按本预算的 25% 封顶（compaction.rs::KEEP_BUDGET_PCT）。
     pub ctx_budget_tokens: usize,
     /// 流式旁路目录（AGENT_STREAM_DIR；None=无流式）。
     pub stream_dir: Option<std::path::PathBuf>,

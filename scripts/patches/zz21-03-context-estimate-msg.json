@@ -1,0 +1,8 @@
+{
+ "id": "ZZ21-03-CONTEXT-ESTIMATE-MSG",
+ "order": 107,
+ "description": "context.rs：estimate_msg 提升为 pub(crate)，供 compaction 按预算选择保留窗口（P0-2）",
+ "file": "runtime/crates/agent-loop/src/context.rs",
+ "anchor": "fn estimate_msg(m: &MemoryMsg) -> usize {",
+ "patch": "pub(crate) fn estimate_msg(m: &MemoryMsg) -> usize {"
+}

@@ -1,0 +1,8 @@
+{
+ "id": "ZZ21-01-COMPACTION",
+ "order": 105,
+ "description": "compaction.rs P0 加固：切点对齐完整工具组（孤儿 tool 修复）/ 预算 keep / 失败兜底确定性裁剪 / 结构化摘要 prompt / 埋点 gate+tokens+duration + 单测",
+ "file": "runtime/crates/agent-loop/src/compaction.rs",
+ "anchor_file": "blocks/v21-compaction-anchor.txt",
+ "patch_file": "blocks/v21-compaction-patch.txt"
+}

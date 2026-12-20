@@ -54,7 +54,7 @@ pub fn estimate_tokens(s: &str) -> usize {
 }
 
 /// 单条消息估算：content + tool_calls（name + JSON 实参）+ 每条 4 token 结构余量。
-fn estimate_msg(m: &MemoryMsg) -> usize {
+pub(crate) fn estimate_msg(m: &MemoryMsg) -> usize {
     let mut n = estimate_tokens(m.content.as_deref().unwrap_or("")) + 4;
     if let Some(tcs) = &m.tool_calls {
         for tc in tcs {

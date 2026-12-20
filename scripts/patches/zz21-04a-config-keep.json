@@ -1,0 +1,8 @@
+{
+ "id": "ZZ21-04A-CONFIG-KEEP",
+ "order": 108,
+ "description": "config.rs compact_keep 注释：语义改为「至少一个完整工具组 + 预算 25% 封顶」（P0-2）",
+ "file": "runtime/crates/agent-loop/src/config.rs",
+ "anchor": "    /// 压缩保留最近条数（COMPACT_KEEP）。\n    pub compact_keep: usize,",
+ "patch": "    /// 压缩保留最近条数目标（COMPACT_KEEP，缺省 10）。\n    /// 实际保留窗口由 compaction.rs::choose_keep 决定：至少覆盖最近一个完整工具组，\n    /// 且按尾部 token 估算不超过工作集预算的 25%（budget=0 时只按条数）。\n    pub compact_keep: usize,"
+}

@@ -2031,7 +2031,10 @@ async fn token_gate_triggers_compaction() {
         "token 闸触发的压缩标记应进入正文上下文: {:?}", cap[1]
     );
     let mem = mem_state.lock().unwrap();
-    assert_eq!(mem.len(), 3, "压缩应经 memory.summarize 落盘: {mem:?}");
+    // P0-2：保留窗口按预算 25% 封顶（budget=301 → 75 tokens），400 字符的旧 assistant
+    // 消息（≈104 tokens）放不进尾巴 → keep_last=1（"continue"）；finish 再追加 final → 2 条。
+    assert_eq!(mem.len(), 2, "压缩应经 memory.summarize 落盘: {mem:?}");
+    assert_eq!(mem[0].content.as_deref(), Some("continue"), "保留窗口 = 当前 user 消息");
 
     for (k, v) in saved {
         match v {

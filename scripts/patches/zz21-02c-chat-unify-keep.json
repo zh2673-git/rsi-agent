@@ -1,0 +1,8 @@
+{
+ "id": "ZZ21-02C-CHAT-UNIFY-KEEP",
+ "order": 106,
+ "description": "chat.rs 轮内压缩：去掉硬编码 keep=8，统一走 maybe_compact（P0-2）",
+ "file": "runtime/crates/agent-loop/src/chat.rs",
+ "anchor": "                let compacted =\n                    self.maybe_compact_with_keep(env, &req.session_id, std::mem::take(&mut messages), &cfg, 8).await;",
+ "patch": "                // P0-2：统一走 maybe_compact（保留窗口由 COMPACT_KEEP + 预算 25% 决定，\n                // 不再硬编码 keep=8——轮内与 chat 开头同口径）。\n                let compacted =\n                    self.maybe_compact(env, &req.session_id, std::mem::take(&mut messages), &cfg).await;"
+}
