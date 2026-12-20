@@ -1,0 +1,44 @@
+/// 回执两步：① 写发起方会话 trace（前端 SSE 自动显示）；② `queue/enqueue` 唤醒调度 agent。
+///
+/// 两步都**不重试**：trace 写失败只是少一条气泡（`tracing::warn` 留痕），
+/// 队列写失败说明 agent-loop 不可用，重试也只会堆更多失败——把原因留在日志里比静默重试好查。
+async fn notify_origin(host: &Arc<dyn HostApi>, origin_session: &str, item: &Value) {
+    if origin_session.trim().is_empty() {
+        return;
+    }
+    let event = json!({
+        "type": "dispatch_receipt",
+        "delivery_id": item.get("delivery_id").cloned().unwrap_or(Value::Null),
+        "agent": item.get("agent").cloned().unwrap_or(Value::Null),
+        "session_id": item.get("session_id").cloned().unwrap_or(Value::Null),
+        "status": item.get("status").cloned().unwrap_or(Value::Null),
+        "elapsed_ms": item.get("elapsed_ms").cloned().unwrap_or(Value::Null),
+        "answer_preview": item.get("answer_preview").cloned().unwrap_or(Value::Null),
+        "error": item.get("error").cloned().unwrap_or(Value::Null),
+        // K1：新增字段，缺 task_id 即 null（向后兼容老 item）。
+        "task_id": item.get("task_id").cloned().unwrap_or(Value::Null),
+    });
+    if let Err(e) = host
+        .call_plugin(Envelope::new(
+            PluginId::new("memory"),
+            json!({ "op": "trace.append", "session_id": origin_session, "events": [event] }),
+        ))
+        .await
+    {
+        tracing::warn!("回执写入调度会话 trace 失败（会话 {origin_session}）: {e}");
+    }
+    if let Err(e) = host
+        .call_plugin(Envelope::new(
+            PluginId::new("agent-loop"),
+            json!({
+                "op": "queue/enqueue",
+                "session_id": origin_session,
+                "user_text": wake_text(item),
+                "target": "followup",
+            }),
+        ))
+        .await
+    {
+        tracing::warn!("回执唤醒调度会话失败（会话 {origin_session}）: {e}");
+    }
+}

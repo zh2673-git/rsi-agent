@@ -1,0 +1,6 @@
+        assert_eq!(
+            it2["started_ms"].as_u64().unwrap_or(0),
+            started,
+            "终态不得覆盖 started_ms"
+        );
+    }

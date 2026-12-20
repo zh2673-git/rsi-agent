@@ -1,0 +1,54 @@
+/// 唤醒文本：给调度 agent 的**一轮输入**，不是给用户看的通知。
+///
+/// 必须自带三条指令（与系统提示词一致，但这里再说一遍——队列消息可能跨很多轮之后才被消费，
+/// 那时的上下文里未必还留着「怎么处理回执」这段）：能自行拍板就继续、要用户拍板才提问、
+/// 给最终结果前先跟目标 agent 核对用户初始需求（需求 6/7）。
+///
+/// P1-A：它是**一行指针**（不带答复正文）——正文（`answer_preview` / 错误明细）在对接会话
+/// （`item.session_id`）的 trace 里；这一行只负责叫醒调度 agent 并指路（会话 id + delivery_id
+/// + 状态 + 用时）。
+fn wake_text(item: &Value) -> String {
+    let s = |k: &str| item.get(k).and_then(Value::as_str).unwrap_or("-").to_string();
+    let elapsed = item.get("elapsed_ms").and_then(Value::as_u64).unwrap_or(0);
+    let mut text = format!(
+        "[派活回执] {}｜目标 {}（会话 {}）｜状态 {}｜用时 {} 分 {} 秒",
+        s("delivery_id"),
+        s("agent"),
+        s("session_id"),
+        s("status"),
+        elapsed / 60_000,
+        (elapsed % 60_000) / 1000
+    );
+    // K3(a)（§3.2）：回执用户文本里带 @T-<任务ID>，让 extract_refs 能把这条回执
+    // 与看板任务绑起来（board/link 侧读侧已支持，无需新字段）。严格按 board_ctx
+    // 的 @T-YYYYMMDD-NN 形状输出；非法/缺失 task_id 就不写，绝不编一个出来。
+    if let Some(tid) = item.get("task_id").and_then(Value::as_str) {
+        let tid = tid.trim();
+        let valid = tid.strip_prefix("T-")
+            .map(|rest| {
+                let (d, n) = rest.split_once('-').unwrap_or(("", ""));
+                d.len() == 8 && d.bytes().all(|b| b.is_ascii_digit())
+                    && (2..=3).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit())
+            })
+            .unwrap_or(false);
+        if valid {
+            text = format!("@{tid} {text}");
+        }
+    }
+    // P1-A：答复摘要**不再**拼进唤醒文本——回执正文（`answer_preview` 与错误明细）已改落
+    // 对接会话（`item.session_id`）的 trace；发起方会话只收这一行指针，正文不铺进主对话。
+    // 错误码仍留一行：调度台据此一句话就能说清「成了 / 没成 / 卡在哪」，不必回查正文。
+    if let Some(e) = item.get("error") {
+        if !e.is_null() {
+            let code = e.get("code").and_then(Value::as_str).unwrap_or("-");
+            let msg = e.get("message").and_then(Value::as_str).unwrap_or("-");
+            text.push_str(&format!("｜错误：{code} {msg}"));
+        }
+    }
+    text.push_str(
+        "｜正文已落对接会话 trace（按上面的会话 id 查）｜请按系统提示词处理：能自行拍板就继续推进（不要停下来问用户），\
+         只有没有推荐选项或动作不可逆时才用普通提问轮次转告用户；\
+         给出最终结果前先与目标 agent 核对用户的初始需求，再统一汇总。",
+    );
+    text
+}

@@ -1,0 +1,52 @@
+/// 唤醒文本：给调度 agent 的**一轮输入**，不是给用户看的通知。
+///
+/// 必须自带三条指令（与系统提示词一致，但这里再说一遍——队列消息可能跨很多轮之后才被消费，
+/// 那时的上下文里未必还留着「怎么处理回执」这段）：能自行拍板就继续、要用户拍板才提问、
+/// 给最终结果前先跟目标 agent 核对用户初始需求（需求 6/7）。
+fn wake_text(item: &Value) -> String {
+    let s = |k: &str| item.get(k).and_then(Value::as_str).unwrap_or("-").to_string();
+    let elapsed = item.get("elapsed_ms").and_then(Value::as_u64).unwrap_or(0);
+    let mut text = format!(
+        "[派活回执] {}｜目标 {}（会话 {}）｜状态 {}｜用时 {} 分 {} 秒",
+        s("delivery_id"),
+        s("agent"),
+        s("session_id"),
+        s("status"),
+        elapsed / 60_000,
+        (elapsed % 60_000) / 1000
+    );
+    // K3(a)（§3.2）：回执用户文本里带 @T-<任务ID>，让 extract_refs 能把这条回执
+    // 与看板任务绑起来（board/link 侧读侧已支持，无需新字段）。严格按 board_ctx
+    // 的 @T-YYYYMMDD-NN 形状输出；非法/缺失 task_id 就不写，绝不编一个出来。
+    if let Some(tid) = item.get("task_id").and_then(Value::as_str) {
+        let tid = tid.trim();
+        let valid = tid.strip_prefix("T-")
+            .map(|rest| {
+                let (d, n) = rest.split_once('-').unwrap_or(("", ""));
+                d.len() == 8 && d.bytes().all(|b| b.is_ascii_digit())
+                    && (2..=3).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit())
+            })
+            .unwrap_or(false);
+        if valid {
+            text = format!("@{tid} {text}");
+        }
+    }
+    if let Some(a) = item.get("answer_preview").and_then(Value::as_str) {
+        if !a.trim().is_empty() {
+            text.push_str(&format!("\n答复摘要：{a}"));
+        }
+    }
+    if let Some(e) = item.get("error") {
+        if !e.is_null() {
+            let code = e.get("code").and_then(Value::as_str).unwrap_or("-");
+            let msg = e.get("message").and_then(Value::as_str).unwrap_or("-");
+            text.push_str(&format!("\n错误：{code} {msg}"));
+        }
+    }
+    text.push_str(
+        "\n\n请按系统提示词处理这条回执：有明确建议就自己拍板继续推进（不要停下来问用户）；\
+         只有在你没有推荐选项或动作不可逆时才用普通提问轮次转告用户。\
+         给出最终结果前，先与目标 agent 核对用户的初始需求，再统一汇总。",
+    );
+    text
+}

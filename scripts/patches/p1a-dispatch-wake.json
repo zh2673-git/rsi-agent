@@ -1,0 +1,9 @@
+{
+  "id": "P1A-DISPATCH-WAKE",
+  "description": "dispatch.rs：wake_text 去掉答复摘要正文段，错误码改单行，尾注压成一行指针（P1-A）",
+  "file": "runtime/crates/host/src/dispatch.rs",
+  "anchor_file": "blocks/p1a-dispatch-wake-anchor.txt",
+  "patch_file": "blocks/p1a-dispatch-wake-patch.txt",
+  "applied_marker": "正文已落对接会话 trace",
+  "order": 7
+}

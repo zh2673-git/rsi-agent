@@ -1,0 +1,9 @@
+{
+  "id": "P1A-DISPATCH-DOC",
+  "description": "dispatch.rs 模块 doc：回执正文落对接会话、发起方会话只收一行指针（P1-A）",
+  "file": "runtime/crates/host/src/dispatch.rs",
+  "anchor": "//! 3. **回执**：投递结束后往**发起方会话**的 trace 写一条 `dispatch_receipt` 事件，\n//!    再 `queue/enqueue`（`target: followup`）唤醒调度 agent 跑一轮汇总转告。\n",
+  "patch": "//! 3. **回执**：投递结束后往**对接会话**（调度台↔任务 agent，`item.session_id`）的 trace\n//!    写一条 `dispatch_receipt` **正文**事件；**发起方会话**只 `queue/enqueue`\n//!    （`target: followup`）一条**一行指针**唤醒调度 agent（P1-A：正文不铺进主对话）。\n",
+  "applied_marker": "P1-A：正文不铺进主对话",
+  "order": 7
+}

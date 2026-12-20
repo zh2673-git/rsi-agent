@@ -1,0 +1,70 @@
+/// 回执正文事件（`dispatch_receipt`）：键形状是前端契约（`app-events.js` 的
+/// `case "dispatch_receipt"` 按这些键渲染回执卡），改键名就是前端静默不上色。
+fn receipt_event(item: &Value) -> Value {
+    json!({
+        "type": "dispatch_receipt",
+        "delivery_id": item.get("delivery_id").cloned().unwrap_or(Value::Null),
+        "agent": item.get("agent").cloned().unwrap_or(Value::Null),
+        "session_id": item.get("session_id").cloned().unwrap_or(Value::Null),
+        "status": item.get("status").cloned().unwrap_or(Value::Null),
+        "elapsed_ms": item.get("elapsed_ms").cloned().unwrap_or(Value::Null),
+        "answer_preview": item.get("answer_preview").cloned().unwrap_or(Value::Null),
+        "error": item.get("error").cloned().unwrap_or(Value::Null),
+        // K1：新增字段，缺 task_id 即 null（向后兼容老 item）。
+        "task_id": item.get("task_id").cloned().unwrap_or(Value::Null),
+    })
+}
+
+/// P1-A：回执**正文**落哪条会话——`item.session_id`（对接会话：调度台↔任务 agent）。
+///
+/// 只有缺 `session_id` 的降级 item（快照查不到条目时 `start()` 兜底的那条）才回落
+/// `origin_session`：宁可把正文写进发起方会话，也不能静默丢回执。空 `origin_session`
+/// 由调用方 `notify_origin` 先挡掉。
+fn receipt_target_session(origin_session: &str, item: &Value) -> String {
+    match item.get("session_id").and_then(Value::as_str) {
+        Some(s) if !s.trim().is_empty() => s.trim().to_string(),
+        _ => origin_session.trim().to_string(),
+    }
+}
+
+/// 回执两步（P1-A 起分工写死）：① 正文 `dispatch_receipt` 写**对接会话**的 trace
+/// （`receipt_target_session`；前端按该会话的 SSE 渲染回执卡）；② 发起方（调度台）会话
+/// 只 `queue/enqueue` 一条**一行指针**（`wake_text`）唤醒调度 agent——正文不再铺进主对话。
+///
+/// 两步都**不重试**：trace 写失败只是少一条气泡（`tracing::warn` 留痕），
+/// 队列写失败说明 agent-loop 不可用，重试也只会堆更多失败——把原因留在日志里比静默重试好查。
+async fn notify_origin(host: &Arc<dyn HostApi>, origin_session: &str, item: &Value) {
+    if origin_session.trim().is_empty() {
+        return;
+    }
+    // ① 正文 → 对接会话（P1-A：不再是发起方会话）。
+    let body_session = receipt_target_session(origin_session, item);
+    if let Err(e) = host
+        .call_plugin(Envelope::new(
+            PluginId::new("memory"),
+            json!({
+                "op": "trace.append",
+                "session_id": body_session,
+                "events": [receipt_event(item)],
+            }),
+        ))
+        .await
+    {
+        tracing::warn!("回执正文写入对接会话 trace 失败（会话 {body_session}）: {e}");
+    }
+    // ② 唤醒：发起方会话的队列里只有一行指针（正文在上面那条 trace 里）。
+    if let Err(e) = host
+        .call_plugin(Envelope::new(
+            PluginId::new("agent-loop"),
+            json!({
+                "op": "queue/enqueue",
+                "session_id": origin_session,
+                "user_text": wake_text(item),
+                "target": "followup",
+            }),
+        ))
+        .await
+    {
+        tracing::warn!("回执唤醒调度会话失败（会话 {origin_session}）: {e}");
+    }
+}

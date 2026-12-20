@@ -1,0 +1,9 @@
+{
+  "id": "P1A-DISPATCH-NOTIFY",
+  "description": "dispatch.rs：抽出 receipt_event / receipt_target_session，notify_origin 把回执正文写对接会话 trace、只对发起方会话 queue/enqueue 一行指针（P1-A）",
+  "file": "runtime/crates/host/src/dispatch.rs",
+  "anchor_file": "blocks/p1a-dispatch-notify-anchor.txt",
+  "patch_file": "blocks/p1a-dispatch-notify-patch.txt",
+  "applied_marker": "fn receipt_target_session(",
+  "order": 7
+}

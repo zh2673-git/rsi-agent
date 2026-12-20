@@ -143,8 +143,8 @@ impl AgentsPlugin {
     ///
     /// 与 [`Self::call_agent`] 的分工：那条路是同步的（调用方这一轮被对面跑完之前一直挂着，
     /// 见 PLAN.md §8.2 断链 1），这条路返回 `delivery_id` 就结束；真正的往返与回执在
-    /// `crate::dispatch::start` 里，收尾时往发起方会话 trace 写一条 `dispatch_receipt`
-    /// 并 `queue/enqueue` 唤醒调度 agent（断链 2）。
+    /// `crate::dispatch::start` 里，收尾时往**对接会话** trace 写一条 `dispatch_receipt`
+    /// 正文，并 `queue/enqueue` 一行指针唤醒调度 agent（断链 2，P1-A）。
     ///
     /// 目标解析**当场做**（`workspace` → 在线实例），失败即 `K404` + `hint`——需求 5
     /// 「投递失败当场告知，不许悄悄改成本机对话」的落点。只有解析成功才登记，

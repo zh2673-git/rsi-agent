@@ -1,0 +1,9 @@
+{
+  "id": "P1A-DISPATCH-TESTS",
+  "description": "dispatch.rs：P1-A 三条单测（正文落对接会话 + 降级回落；事件契约字段不变；唤醒文本是一行指针不带正文）",
+  "file": "runtime/crates/host/src/dispatch.rs",
+  "anchor_file": "blocks/p1a-dispatch-tests-anchor.txt",
+  "patch_file": "blocks/p1a-dispatch-tests-patch.txt",
+  "applied_marker": "fn wake_text_is_a_single_line_pointer_without_body()",
+  "order": 7
+}

@@ -1,0 +1,9 @@
+{
+  "id": "P1A-AGENTS-DOC",
+  "description": "agents.rs dispatch_op doc：回执正文落对接会话 + 一行指针唤醒（P1-A）",
+  "file": "runtime/crates/host/src/agents.rs",
+  "anchor": "    /// 见 PLAN.md §8.2 断链 1），这条路返回 `delivery_id` 就结束；真正的往返与回执在\n    /// `crate::dispatch::start` 里，收尾时往发起方会话 trace 写一条 `dispatch_receipt`\n    /// 并 `queue/enqueue` 唤醒调度 agent（断链 2）。\n",
+  "patch": "    /// 见 PLAN.md §8.2 断链 1），这条路返回 `delivery_id` 就结束；真正的往返与回执在\n    /// `crate::dispatch::start` 里，收尾时往**对接会话** trace 写一条 `dispatch_receipt`\n    /// 正文，并 `queue/enqueue` 一行指针唤醒调度 agent（断链 2，P1-A）。\n",
+  "applied_marker": "一行指针唤醒调度 agent（断链 2，P1-A）",
+  "order": 7
+}

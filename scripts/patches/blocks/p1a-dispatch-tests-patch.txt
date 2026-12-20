@@ -1,0 +1,63 @@
+        assert_eq!(
+            it2["started_ms"].as_u64().unwrap_or(0),
+            started,
+            "终态不得覆盖 started_ms"
+        );
+    }
+
+    /// P1-A：回执**正文**落对接会话（`item.session_id`）；只有缺 `session_id` 的降级 item
+    /// 才回落发起方会话——宁可写进主会话也不能静默丢回执。
+    #[test]
+    fn receipt_body_goes_to_dispatch_session_not_origin() {
+        let item = json!({
+            "delivery_id": "dlv-1", "agent": "worker-a", "session_id": "to-worker-a",
+            "status": "done", "elapsed_ms": 1_000,
+        });
+        assert_eq!(receipt_target_session("main", &item), "to-worker-a");
+        let degraded = json!({ "delivery_id": "dlv-2" });
+        assert_eq!(receipt_target_session("main", &degraded), "main");
+        let blank = json!({ "delivery_id": "dlv-3", "session_id": "  " });
+        assert_eq!(receipt_target_session("main", &blank), "main");
+    }
+
+    /// P1-A：正文事件形状不变（前端 `case "dispatch_receipt"` 按这些键渲染），
+    /// 且 `session_id` 是**对接会话**（body 落在那条 trace 上）。
+    #[test]
+    fn receipt_event_keeps_contract_fields() {
+        let item = json!({
+            "delivery_id": "dlv-9", "agent": "worker-a", "session_id": "to-worker-a",
+            "status": "failed", "elapsed_ms": 2_000,
+            "answer_preview": "答复", "error": {"code": "K502", "message": "boom"},
+            "task_id": "T-20261219-27",
+        });
+        let ev = receipt_event(&item);
+        assert_eq!(ev["type"], json!("dispatch_receipt"));
+        assert_eq!(ev["delivery_id"], json!("dlv-9"));
+        assert_eq!(ev["session_id"], json!("to-worker-a"));
+        assert_eq!(ev["answer_preview"], json!("答复"));
+        assert_eq!(ev["error"]["code"], json!("K502"));
+        assert_eq!(ev["task_id"], json!("T-20261219-27"));
+        let bare = receipt_event(&json!({ "delivery_id": "dlv-10" }));
+        assert_eq!(bare["task_id"], Value::Null, "缺字段必须是 null");
+        assert_eq!(bare["error"], Value::Null);
+    }
+
+    /// P1-A：唤醒文本是**一行指针**——不许换行、不带答复正文（正文在对接会话 trace 里），
+    /// 但必须指到会话 id + delivery_id + 状态 + 用时（调度台据此去查正文）。
+    #[test]
+    fn wake_text_is_a_single_line_pointer_without_body() {
+        let item = json!({
+            "delivery_id": "dlv-1", "agent": "worker-a", "session_id": "to-worker-a",
+            "status": "done", "elapsed_ms": 125_000,
+            "answer_preview": "很长很长的答复正文",
+        });
+        let t = wake_text(&item);
+        assert!(!t.contains('\n'), "一行指针不许换行: {t}");
+        assert!(!t.contains("很长很长的答复正文"), "正文已落对接会话，不得再拼进唤醒文本: {t}");
+        assert!(!t.contains("答复摘要："), "旧的多行正文段必须消失: {t}");
+        assert!(
+            t.contains("dlv-1") && t.contains("to-worker-a"),
+            "指针必须能定位到投递与会话: {t}"
+        );
+        assert!(t.contains("done") && t.contains("2 分 5 秒"), "指针必须带状态与用时: {t}");
+    }

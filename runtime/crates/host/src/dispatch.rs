@@ -12,8 +12,9 @@
 //! 2. **投递**：`start()` 起一个 `tokio::spawn`，里面 `spawn_blocking` 复用
 //!    `agents::post_chat`（**同一个 TCP 实现，不抄第二份**——抄第二份就是第二个 bug 源，
 //!    与 `instances::agent_target` 的取舍一致）。
-//! 3. **回执**：投递结束后往**发起方会话**的 trace 写一条 `dispatch_receipt` 事件，
-//!    再 `queue/enqueue`（`target: followup`）唤醒调度 agent 跑一轮汇总转告。
+//! 3. **回执**：投递结束后往**对接会话**（调度台↔任务 agent，`item.session_id`）的 trace
+//!    写一条 `dispatch_receipt` **正文**事件；**发起方会话**只 `queue/enqueue`
+//!    （`target: followup`）一条**一行指针**唤醒调度 agent（P1-A：正文不铺进主对话）。
 //!
 //! ★ 为什么回执之后**不能**直接发 `op:"chat"`：调度会话若正好有在途 chat，
 //! `chat.rs::chat_body` 的 `session_chats.try_lock` 必返 `K409`，回执会被静默丢掉。
@@ -415,15 +416,10 @@ pub(crate) fn start(host: Option<Arc<dyn HostApi>>, delivery_id: String, plan: D
     });
 }
 
-/// 回执两步：① 写发起方会话 trace（前端 SSE 自动显示）；② `queue/enqueue` 唤醒调度 agent。
-///
-/// 两步都**不重试**：trace 写失败只是少一条气泡（`tracing::warn` 留痕），
-/// 队列写失败说明 agent-loop 不可用，重试也只会堆更多失败——把原因留在日志里比静默重试好查。
-async fn notify_origin(host: &Arc<dyn HostApi>, origin_session: &str, item: &Value) {
-    if origin_session.trim().is_empty() {
-        return;
-    }
-    let event = json!({
+/// 回执正文事件（`dispatch_receipt`）：键形状是前端契约（`app-events.js` 的
+/// `case "dispatch_receipt"` 按这些键渲染回执卡），改键名就是前端静默不上色。
+fn receipt_event(item: &Value) -> Value {
+    json!({
         "type": "dispatch_receipt",
         "delivery_id": item.get("delivery_id").cloned().unwrap_or(Value::Null),
         "agent": item.get("agent").cloned().unwrap_or(Value::Null),
@@ -434,16 +430,47 @@ async fn notify_origin(host: &Arc<dyn HostApi>, origin_session: &str, item: &Val
         "error": item.get("error").cloned().unwrap_or(Value::Null),
         // K1：新增字段，缺 task_id 即 null（向后兼容老 item）。
         "task_id": item.get("task_id").cloned().unwrap_or(Value::Null),
-    });
+    })
+}
+
+/// P1-A：回执**正文**落哪条会话——`item.session_id`（对接会话：调度台↔任务 agent）。
+///
+/// 只有缺 `session_id` 的降级 item（快照查不到条目时 `start()` 兜底的那条）才回落
+/// `origin_session`：宁可把正文写进发起方会话，也不能静默丢回执。空 `origin_session`
+/// 由调用方 `notify_origin` 先挡掉。
+fn receipt_target_session(origin_session: &str, item: &Value) -> String {
+    match item.get("session_id").and_then(Value::as_str) {
+        Some(s) if !s.trim().is_empty() => s.trim().to_string(),
+        _ => origin_session.trim().to_string(),
+    }
+}
+
+/// 回执两步（P1-A 起分工写死）：① 正文 `dispatch_receipt` 写**对接会话**的 trace
+/// （`receipt_target_session`；前端按该会话的 SSE 渲染回执卡）；② 发起方（调度台）会话
+/// 只 `queue/enqueue` 一条**一行指针**（`wake_text`）唤醒调度 agent——正文不再铺进主对话。
+///
+/// 两步都**不重试**：trace 写失败只是少一条气泡（`tracing::warn` 留痕），
+/// 队列写失败说明 agent-loop 不可用，重试也只会堆更多失败——把原因留在日志里比静默重试好查。
+async fn notify_origin(host: &Arc<dyn HostApi>, origin_session: &str, item: &Value) {
+    if origin_session.trim().is_empty() {
+        return;
+    }
+    // ① 正文 → 对接会话（P1-A：不再是发起方会话）。
+    let body_session = receipt_target_session(origin_session, item);
     if let Err(e) = host
         .call_plugin(Envelope::new(
             PluginId::new("memory"),
-            json!({ "op": "trace.append", "session_id": origin_session, "events": [event] }),
+            json!({
+                "op": "trace.append",
+                "session_id": body_session,
+                "events": [receipt_event(item)],
+            }),
         ))
         .await
     {
-        tracing::warn!("回执写入调度会话 trace 失败（会话 {origin_session}）: {e}");
+        tracing::warn!("回执正文写入对接会话 trace 失败（会话 {body_session}）: {e}");
     }
+    // ② 唤醒：发起方会话的队列里只有一行指针（正文在上面那条 trace 里）。
     if let Err(e) = host
         .call_plugin(Envelope::new(
             PluginId::new("agent-loop"),
@@ -465,6 +492,10 @@ async fn notify_origin(host: &Arc<dyn HostApi>, origin_session: &str, item: &Val
 /// 必须自带三条指令（与系统提示词一致，但这里再说一遍——队列消息可能跨很多轮之后才被消费，
 /// 那时的上下文里未必还留着「怎么处理回执」这段）：能自行拍板就继续、要用户拍板才提问、
 /// 给最终结果前先跟目标 agent 核对用户初始需求（需求 6/7）。
+///
+/// P1-A：它是**一行指针**（不带答复正文）——正文（`answer_preview` / 错误明细）在对接会话
+/// （`item.session_id`）的 trace 里；这一行只负责叫醒调度 agent 并指路（会话 id + delivery_id
+/// + 状态 + 用时）。
 fn wake_text(item: &Value) -> String {
     let s = |k: &str| item.get(k).and_then(Value::as_str).unwrap_or("-").to_string();
     let elapsed = item.get("elapsed_ms").and_then(Value::as_u64).unwrap_or(0);
@@ -493,22 +524,20 @@ fn wake_text(item: &Value) -> String {
             text = format!("@{tid} {text}");
         }
     }
-    if let Some(a) = item.get("answer_preview").and_then(Value::as_str) {
-        if !a.trim().is_empty() {
-            text.push_str(&format!("\n答复摘要：{a}"));
-        }
-    }
+    // P1-A：答复摘要**不再**拼进唤醒文本——回执正文（`answer_preview` 与错误明细）已改落
+    // 对接会话（`item.session_id`）的 trace；发起方会话只收这一行指针，正文不铺进主对话。
+    // 错误码仍留一行：调度台据此一句话就能说清「成了 / 没成 / 卡在哪」，不必回查正文。
     if let Some(e) = item.get("error") {
         if !e.is_null() {
             let code = e.get("code").and_then(Value::as_str).unwrap_or("-");
             let msg = e.get("message").and_then(Value::as_str).unwrap_or("-");
-            text.push_str(&format!("\n错误：{code} {msg}"));
+            text.push_str(&format!("｜错误：{code} {msg}"));
         }
     }
     text.push_str(
-        "\n\n请按系统提示词处理这条回执：有明确建议就自己拍板继续推进（不要停下来问用户）；\
-         只有在你没有推荐选项或动作不可逆时才用普通提问轮次转告用户。\
-         给出最终结果前，先与目标 agent 核对用户的初始需求，再统一汇总。",
+        "｜正文已落对接会话 trace（按上面的会话 id 查）｜请按系统提示词处理：能自行拍板就继续推进（不要停下来问用户），\
+         只有没有推荐选项或动作不可逆时才用普通提问轮次转告用户；\
+         给出最终结果前先与目标 agent 核对用户的初始需求，再统一汇总。",
     );
     text
 }
@@ -752,5 +781,62 @@ mod tests {
             started,
             "终态不得覆盖 started_ms"
         );
+    }
+
+    /// P1-A：回执**正文**落对接会话（`item.session_id`）；只有缺 `session_id` 的降级 item
+    /// 才回落发起方会话——宁可写进主会话也不能静默丢回执。
+    #[test]
+    fn receipt_body_goes_to_dispatch_session_not_origin() {
+        let item = json!({
+            "delivery_id": "dlv-1", "agent": "worker-a", "session_id": "to-worker-a",
+            "status": "done", "elapsed_ms": 1_000,
+        });
+        assert_eq!(receipt_target_session("main", &item), "to-worker-a");
+        let degraded = json!({ "delivery_id": "dlv-2" });
+        assert_eq!(receipt_target_session("main", &degraded), "main");
+        let blank = json!({ "delivery_id": "dlv-3", "session_id": "  " });
+        assert_eq!(receipt_target_session("main", &blank), "main");
+    }
+
+    /// P1-A：正文事件形状不变（前端 `case "dispatch_receipt"` 按这些键渲染），
+    /// 且 `session_id` 是**对接会话**（body 落在那条 trace 上）。
+    #[test]
+    fn receipt_event_keeps_contract_fields() {
+        let item = json!({
+            "delivery_id": "dlv-9", "agent": "worker-a", "session_id": "to-worker-a",
+            "status": "failed", "elapsed_ms": 2_000,
+            "answer_preview": "答复", "error": {"code": "K502", "message": "boom"},
+            "task_id": "T-20261219-27",
+        });
+        let ev = receipt_event(&item);
+        assert_eq!(ev["type"], json!("dispatch_receipt"));
+        assert_eq!(ev["delivery_id"], json!("dlv-9"));
+        assert_eq!(ev["session_id"], json!("to-worker-a"));
+        assert_eq!(ev["answer_preview"], json!("答复"));
+        assert_eq!(ev["error"]["code"], json!("K502"));
+        assert_eq!(ev["task_id"], json!("T-20261219-27"));
+        let bare = receipt_event(&json!({ "delivery_id": "dlv-10" }));
+        assert_eq!(bare["task_id"], Value::Null, "缺字段必须是 null");
+        assert_eq!(bare["error"], Value::Null);
+    }
+
+    /// P1-A：唤醒文本是**一行指针**——不许换行、不带答复正文（正文在对接会话 trace 里），
+    /// 但必须指到会话 id + delivery_id + 状态 + 用时（调度台据此去查正文）。
+    #[test]
+    fn wake_text_is_a_single_line_pointer_without_body() {
+        let item = json!({
+            "delivery_id": "dlv-1", "agent": "worker-a", "session_id": "to-worker-a",
+            "status": "done", "elapsed_ms": 125_000,
+            "answer_preview": "很长很长的答复正文",
+        });
+        let t = wake_text(&item);
+        assert!(!t.contains('\n'), "一行指针不许换行: {t}");
+        assert!(!t.contains("很长很长的答复正文"), "正文已落对接会话，不得再拼进唤醒文本: {t}");
+        assert!(!t.contains("答复摘要："), "旧的多行正文段必须消失: {t}");
+        assert!(
+            t.contains("dlv-1") && t.contains("to-worker-a"),
+            "指针必须能定位到投递与会话: {t}"
+        );
+        assert!(t.contains("done") && t.contains("2 分 5 秒"), "指针必须带状态与用时: {t}");
     }
 }
