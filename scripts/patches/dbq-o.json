@@ -1,0 +1,7 @@
+{
+  "id": "dbq-o",
+  "description": "agents.rs：dispatch_op 响应体回显 lane",
+  "file": "runtime/crates/host/src/agents.rs",
+  "anchor_file": "blocks/dbq-o-anchor.txt",
+  "patch_file": "blocks/dbq-o-patch.txt"
+}

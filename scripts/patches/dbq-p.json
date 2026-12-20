@@ -1,0 +1,7 @@
+{
+  "id": "dbq-p",
+  "description": "agents.rs：新增 to_lane_session(delivery_id)（缺省会话键 lane-<投递号后 6 位>）",
+  "file": "runtime/crates/host/src/agents.rs",
+  "anchor_file": "blocks/dbq-p-anchor.txt",
+  "patch_file": "blocks/dbq-p-patch.txt"
+}

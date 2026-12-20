@@ -1,0 +1,7 @@
+{
+  "id": "dbq-u",
+  "description": "dispatch.rs：同车道连派两单排队单测（position/blocked_by/queue_state + 放行 + lanes[]）",
+  "file": "runtime/crates/host/src/dispatch.rs",
+  "anchor_file": "blocks/dbq-u-anchor.txt",
+  "patch_file": "blocks/dbq-u-patch.txt"
+}

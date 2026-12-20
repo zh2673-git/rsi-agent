@@ -1,0 +1,15 @@
+    fn plan(origin_session: &str, agent: &str) -> DispatchPlan {
+        DispatchPlan {
+            port: 1,
+            agent: agent.to_string(),
+            session_id: format!("{agent}#to-x"),
+            message: "m".to_string(),
+            timeout_ms: 1_000,
+            workspace: "D:/ws".to_string(),
+            origin_instance: "main".to_string(),
+            origin_session: origin_session.to_string(),
+            task_id: None,
+            // T-28：空串 = 用缺省车道 `<agent>:<session_id>`；要显式分车道就在用例里改它。
+            lane: String::new(),
+        }
+    }

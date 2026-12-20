@@ -1,0 +1,12 @@
+        // T-28：车道在拆包**之前**算好（拆包带 `..` 后 plan 已被部分移动）；
+        // 缺省 `<agent>:<session_id>`，调用方显式给了就用它。
+        let lane = plan.lane();
+        let DispatchPlan {
+            port,
+            agent,
+            session_id,
+            message,
+            timeout_ms,
+            origin_session,
+            ..
+        } = plan;

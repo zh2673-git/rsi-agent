@@ -1,0 +1,4 @@
+        // T-28：同车道（agent + lane）已有更早的在办投递时先排队等它结束。等待期间自己
+        // 保持 Pending（仍是 open），靠 ordinal 只认「更早的」避免自锁；排位与挡住我的那单
+        // 由 wait_for_turn 写回登记项，左栏据此显示「排队第 N 位」。
+        let waited = wait_for_turn(&agent, &lane, &delivery_id).await;

@@ -1,0 +1,8 @@
+pub(crate) fn begin(plan: &DispatchPlan) -> String {
+    begin_with_id(plan, next_delivery_id())
+}
+
+/// T-28：与 [`begin`] 同，只是投递号由调用方**预分配**——缺省会话键（`lane-<后 6 位>`）
+/// 要从投递号派生，`dispatch_op` 只能先把号拿到手再拼 plan。
+pub(crate) fn begin_with_id(plan: &DispatchPlan, delivery_id: String) -> String {
+    let d = Delivery {

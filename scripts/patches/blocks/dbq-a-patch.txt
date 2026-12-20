@@ -1,0 +1,23 @@
+    task_id: Option<String>,
+    /// T-28：**车道**（同车道串行、不同车道并行）。缺省 `<agent>:<session_id>`，
+    /// 调用方可显式给 `lane` 把多条单子并成一条队；串行键从 (agent, session_id)
+    /// 升成 (agent, lane)——每单独立会话之后，撞 K409 的根因已经不在会话键上了。
+    lane: String,
+    status: Status,
+    /// T-28：队列派生状态，与 `status` 同口径（`queued|running|done|failed|timeout`）：
+    /// `status=pending` 时它是 `queued`，其余逐字等于 `status`（前端按它上色）。
+    queue_state: String,
+    /// T-28：我在本车道队列里的**排位**（前面还有几单在办）；放行后归 0。
+    position: usize,
+    created_ms: u64,
+    /// T-28：**登记序**（同毫秒内的定序）。`created_ms` 只到毫秒，同一毫秒连派两单时
+    /// 相等——单靠 `created_ms <` 判「谁在前」会两单都不挡对方，串行化静默失效。
+    ordinal: u64,
+    /// T-28：**入队时刻**（= 登记时刻）；`wait_ms` 从它起算，与 `started_ms`（开始投递）分开。
+    enqueued_ms: u64,
+    /// T-28：已排队等了多久（放行那一刻定格 = started_ms - enqueued_ms）。
+    wait_ms: u64,
+    /// T-28：挡住我的是哪一单（本车道最早的在办 delivery_id）；没被挡即 None。
+    blocked_by: Option<String>,
+    /// T-29 预留：谁停的这一单（`POST /api/dispatch/stop` 写）；没被停即 None。
+    stopped_by: Option<String>,

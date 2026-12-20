@@ -1,0 +1,12 @@
+        task_id: plan.task_id.clone(),
+        lane: plan.lane(),
+        status: Status::Pending,
+        // T-28：刚登记 = 排队中（queue_state 与 status 同口径，pending → queued）。
+        queue_state: "queued".to_string(),
+        position: 0,
+        created_ms: now_ms(),
+        ordinal: next_ordinal(),
+        enqueued_ms: now_ms(),
+        wait_ms: 0,
+        blocked_by: None,
+        stopped_by: None,

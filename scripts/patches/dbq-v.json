@@ -1,0 +1,7 @@
+{
+  "id": "dbq-v",
+  "description": "dispatch.rs：begin 标 #[cfg(test)]（生产路径改走 begin_with_id，避免 dead_code 警告）",
+  "file": "runtime/crates/host/src/dispatch.rs",
+  "anchor_file": "blocks/dbq-v-anchor.txt",
+  "patch_file": "blocks/dbq-v-patch.txt"
+}

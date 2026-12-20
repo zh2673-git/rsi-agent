@@ -1,0 +1,7 @@
+{
+  "id": "dbq-s",
+  "description": "dispatch.rs：wait_for_turn 旧单测改按 (agent, lane) 判据（同车道/异 agent/异车道三种不阻塞）",
+  "file": "runtime/crates/host/src/dispatch.rs",
+  "anchor_file": "blocks/dbq-s-anchor.txt",
+  "patch_file": "blocks/dbq-s-patch.txt"
+}

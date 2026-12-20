@@ -1,0 +1,7 @@
+{
+  "id": "dbq-d",
+  "description": "dispatch.rs：DispatchPlan 增 pub lane 字段 + lane() 缺省取 <agent>:<session_id>",
+  "file": "runtime/crates/host/src/dispatch.rs",
+  "anchor_file": "blocks/dbq-d-anchor.txt",
+  "patch_file": "blocks/dbq-d-patch.txt"
+}

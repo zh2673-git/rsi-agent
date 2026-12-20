@@ -1,0 +1,27 @@
+        let session_id = payload
+            .get("session_id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| to_session(&agent));
+
+        // K1：task_id 原样带进 DispatchPlan（缺省 null，不改其他字段语义）。
+        let task_id = payload
+            .get("task_id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let plan = crate::dispatch::DispatchPlan {
+            port,
+            agent: agent.clone(),
+            session_id: session_id.clone(),
+            message,
+            timeout_ms,
+            workspace: workspace.clone(),
+            origin_instance,
+            origin_session,
+            task_id: task_id.clone(),
+        };
+        let delivery_id = crate::dispatch::begin(&plan);

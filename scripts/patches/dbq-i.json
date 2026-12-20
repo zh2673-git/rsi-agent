@@ -1,0 +1,7 @@
+{
+  "id": "dbq-i",
+  "description": "dispatch.rs：begin 拆成 begin + begin_with_id（投递号可由调用方预分配）",
+  "file": "runtime/crates/host/src/dispatch.rs",
+  "anchor_file": "blocks/dbq-i-anchor.txt",
+  "patch_file": "blocks/dbq-i-patch.txt"
+}

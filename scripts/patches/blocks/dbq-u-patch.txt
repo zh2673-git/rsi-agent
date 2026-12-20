@@ -1,0 +1,62 @@
+        assert!(t.contains("done") && t.contains("2 分 5 秒"), "指针必须带状态与用时: {t}");
+    }
+
+    /// T-28：**同车道连派两单**——第二单必须排队而不是并发打进去：
+    /// `status=pending` / `queue_state=queued` / `position>=1` / `blocked_by=第一单`；
+    /// 第一单收尾后第二单放行（`wait_for_turn` 返回 true），排位归 0、`blocked_by` 清空。
+    #[tokio::test]
+    async fn same_lane_second_delivery_queues_behind_first() {
+        let sid = "t-lane-queue";
+        let mut p1 = plan(sid, "worker-a");
+        p1.lane = "L-queue".to_string();
+        let first = begin(&p1);
+        let mut p2 = plan(sid, "worker-a");
+        p2.lane = "L-queue".to_string();
+        let second = begin(&p2);
+
+        let waiting_id = second.clone();
+        let handle = tokio::spawn(async move {
+            wait_for_turn("worker-a", "L-queue", &waiting_id).await
+        });
+        // wait_for_turn 每 250ms 写一次排位，等它至少写过一轮。
+        tokio::time::sleep(Duration::from_millis(400)).await;
+
+        let items = snapshot(Some(sid), 10);
+        let it = items
+            .iter()
+            .find(|v| v["delivery_id"] == json!(second))
+            .expect("排队的第二单必须可见");
+        assert_eq!(it["status"], json!("pending"), "被挡住时状态不动: {it}");
+        assert_eq!(it["queue_state"], json!("queued"), "pending 在队列语境里叫 queued: {it}");
+        assert!(
+            it["position"].as_u64().unwrap_or(0) >= 1,
+            "排位必须 >= 1（前面还有一单）: {it}"
+        );
+        assert_eq!(it["blocked_by"], json!(first), "挡住我的是第一单: {it}");
+        assert_eq!(it["lane"], json!("L-queue"), "显式车道要原样回显: {it}");
+
+        // lanes[] 与 items 同源：这条车道 2 单在办、0 单在跑（都还没开始投递）。
+        let lane = lanes()
+            .into_iter()
+            .find(|v| v["lane"] == json!("L-queue"))
+            .expect("在办车道必须出现在 lanes[] 里");
+        assert_eq!(lane["open"], json!(2), "{lane}");
+        assert_eq!(lane["head"], json!(first), "队首是最早登记的那一单: {lane}");
+
+        // 第一单收尾 → 第二单放行。
+        set_status(&first, Status::Done, None, None);
+        assert!(handle.await.unwrap_or(false), "第一单结束后第二单必须放行");
+
+        set_status(&second, Status::Running, None, None);
+        let after = snapshot(Some(sid), 10);
+        let it2 = after
+            .iter()
+            .find(|v| v["delivery_id"] == json!(second))
+            .expect("放行后条目仍可见");
+        assert_eq!(it2["status"], json!("running"), "放行后转 running: {it2}");
+        assert_eq!(it2["queue_state"], json!("running"), "queue_state 跟 status 同口径: {it2}");
+        assert_eq!(it2["position"], json!(0), "离队后排位归 0: {it2}");
+        assert_eq!(it2["blocked_by"], Value::Null, "离队后不再被谁挡住: {it2}");
+        set_status(&second, Status::Done, None, None);
+    }
+}

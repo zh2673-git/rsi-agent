@@ -1,0 +1,2 @@
+    items.into_iter().take(limit.max(1)).map(Delivery::to_json).collect()
+}

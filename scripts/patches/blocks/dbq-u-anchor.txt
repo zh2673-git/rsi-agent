@@ -1,0 +1,3 @@
+        assert!(t.contains("done") && t.contains("2 分 5 秒"), "指针必须带状态与用时: {t}");
+    }
+}

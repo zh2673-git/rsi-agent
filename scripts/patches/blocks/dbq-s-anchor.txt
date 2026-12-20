@@ -1,0 +1,16 @@
+    /// BUG-1：同目标串行化——不同 agent/不同 session 不阻塞；自己也不该阻塞自己。
+    #[tokio::test]
+    async fn wait_for_turn_ignores_other_targets_and_self() {
+        let sid = "t-wait-turn";
+        let mine = begin(&plan(sid, "worker-a"));
+        // 同一 agent、不同 session：不阻塞；不同 agent、同 session：不阻塞。
+        assert!(wait_for_turn("worker-a", sid, &mine).await);
+        let other = begin(&plan(sid, "worker-other"));
+        assert!(wait_for_turn("worker-other", sid, &other).await);
+        let other_session = begin(&plan("t-other-session", "worker-a"));
+        assert!(wait_for_turn("worker-a", "t-other-session", &other_session).await);
+        // 清理，避免污染其它测试
+        set_status(&mine, Status::Done, None, None);
+        set_status(&other, Status::Done, None, None);
+        set_status(&other_session, Status::Done, None, None);
+    }

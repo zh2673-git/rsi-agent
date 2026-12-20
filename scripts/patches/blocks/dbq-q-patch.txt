@@ -1,0 +1,8 @@
+        // T-28：`lanes[]` 与 `items` 同源（同一份 registry）：每条车道一行——在办几单、
+        // 几个在跑、队首是谁、最长已等多久。左栏直接渲染，不必自己按 lane 分组算排位。
+        json!({
+            "ok": true,
+            "items": crate::dispatch::snapshot(Some(origin), limit),
+            "lanes": crate::dispatch::lanes(),
+        })
+    }

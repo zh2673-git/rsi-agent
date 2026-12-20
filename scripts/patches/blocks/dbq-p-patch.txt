@@ -1,0 +1,27 @@
+fn to_session(target: &str) -> String {
+    let me = local_name();
+    let me = me.trim();
+    if me.is_empty() {
+        format!("to-{target}")
+    } else {
+        format!("{me}#to-{target}")
+    }
+}
+
+/// T-28：**每单独立会话**的缺省会话键：`lane-<投递号后 6 位>`。
+///
+/// 为什么不再用 [`to_session`]（`<本实例>#to-<目标>`）当 dispatch 的缺省：那是
+/// 「同一目标只有一个会话」的旧模型——两单并发打同一个会话就是 K409 的直接来源。
+/// 投递号 `dlv-<毫秒>-<序号>` 天然唯一，取其尾 6 位够短又够分辨（同毫秒并发靠序号区分）。
+fn to_lane_session(delivery_id: &str) -> String {
+    let tail: String = {
+        let s = delivery_id.trim();
+        let n = s.chars().count();
+        s.chars().skip(n.saturating_sub(6)).collect()
+    };
+    if tail.is_empty() {
+        "lane-unknown".to_string()
+    } else {
+        format!("lane-{tail}")
+    }
+}

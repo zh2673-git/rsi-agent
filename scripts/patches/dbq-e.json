@@ -1,0 +1,7 @@
+{
+  "id": "dbq-e",
+  "description": "dispatch.rs：begin 的 Delivery 字面量补新字段（lane/queue_state/position/ordinal/enqueued_ms/wait_ms/blocked_by/stopped_by）",
+  "file": "runtime/crates/host/src/dispatch.rs",
+  "anchor_file": "blocks/dbq-e-anchor.txt",
+  "patch_file": "blocks/dbq-e-patch.txt"
+}

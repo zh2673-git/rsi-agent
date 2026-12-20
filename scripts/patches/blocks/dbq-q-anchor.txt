@@ -1,0 +1,2 @@
+        json!({ "ok": true, "items": crate::dispatch::snapshot(Some(origin), limit) })
+    }

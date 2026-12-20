@@ -1,0 +1,7 @@
+{
+  "id": "dbq-r",
+  "description": "dispatch.rs 测试辅助 plan()：DispatchPlan 字面量补 lane 字段（否则缺字段编译错）",
+  "file": "runtime/crates/host/src/dispatch.rs",
+  "anchor_file": "blocks/dbq-r-anchor.txt",
+  "patch_file": "blocks/dbq-r-patch.txt"
+}

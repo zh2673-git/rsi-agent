@@ -74,6 +74,15 @@ impl Status {
     fn is_open(self) -> bool {
         matches!(self, Status::Pending | Status::Running)
     }
+
+    /// T-28：**队列派生状态**——`status` 的读侧别名：`pending` 在队列语境里叫 `queued`，
+    /// 其余四态逐字等于 `as_str()`。前端只看这一个键上色，不必自己翻译。
+    fn queue_state(self) -> &'static str {
+        match self {
+            Status::Pending => "queued",
+            other => other.as_str(),
+        }
+    }
 }
 
 /// 一次投递的登记内容。`workspace` / `origin` 都留着：左栏要显示「派给谁 / 哪个工作区」，
@@ -87,8 +96,28 @@ struct Delivery {
     origin_session: String,
     /// 可选：被派任务ID（K1），随回执与 /api/dispatch item 透传；缺省 None => null。
     task_id: Option<String>,
+    /// T-28：**车道**（同车道串行、不同车道并行）。缺省 `<agent>:<session_id>`，
+    /// 调用方可显式给 `lane` 把多条单子并成一条队；串行键从 (agent, session_id)
+    /// 升成 (agent, lane)——每单独立会话之后，撞 K409 的根因已经不在会话键上了。
+    lane: String,
     status: Status,
+    /// T-28：队列派生状态，与 `status` 同口径（`queued|running|done|failed|timeout`）：
+    /// `status=pending` 时它是 `queued`，其余逐字等于 `status`（前端按它上色）。
+    queue_state: String,
+    /// T-28：我在本车道队列里的**排位**（前面还有几单在办）；放行后归 0。
+    position: usize,
     created_ms: u64,
+    /// T-28：**登记序**（同毫秒内的定序）。`created_ms` 只到毫秒，同一毫秒连派两单时
+    /// 相等——单靠 `created_ms <` 判「谁在前」会两单都不挡对方，串行化静默失效。
+    ordinal: u64,
+    /// T-28：**入队时刻**（= 登记时刻）；`wait_ms` 从它起算，与 `started_ms`（开始投递）分开。
+    enqueued_ms: u64,
+    /// T-28：已排队等了多久（放行那一刻定格 = started_ms - enqueued_ms）。
+    wait_ms: u64,
+    /// T-28：挡住我的是哪一单（本车道最早的在办 delivery_id）；没被挡即 None。
+    blocked_by: Option<String>,
+    /// T-29 预留：谁停的这一单（`POST /api/dispatch/stop` 写）；没被停即 None。
+    stopped_by: Option<String>,
     /// P1-B②：**实际开始投递**那一刻的 epoch 毫秒；`0` = 还没开始投递
     /// （`pending` 排队中，或这一单没走到 `start()`）。与 `created_ms`（登记时刻）
     /// 分开：排队等待的时间不算「跑了多久」，耗时只能从 started_ms 起算。
@@ -129,6 +158,15 @@ impl Delivery {
             "origin": { "instance": self.origin_instance, "session": self.origin_session },
             // K2：新增字段，缺省 null；不改任何已有字段语义（读侧缺字段即 null）。
             "task_id": self.task_id.as_deref().map(Value::from).unwrap_or(Value::Null),
+            // T-28：车道 + 队列派生字段。**稳定出现**（缺值也有键，读侧不必判 undefined）；
+            // position 排队期间由 wait_for_turn 写，blocked_by/stopped_by 缺省 null。
+            "lane": self.lane,
+            "queue_state": self.queue_state,
+            "position": self.position,
+            "enqueued_ms": self.enqueued_ms,
+            "wait_ms": self.wait_ms,
+            "blocked_by": self.blocked_by.as_deref().map(Value::from).unwrap_or(Value::Null),
+            "stopped_by": self.stopped_by.as_deref().map(Value::from).unwrap_or(Value::Null),
         });
         if let Some(e) = &self.error {
             v["error"] = e.clone();
@@ -156,6 +194,23 @@ pub(crate) struct DispatchPlan {
     pub origin_session: String,
     /// K1：可选任务ID，从 dispatch_agent 入参一路透传到 Delivery 与回执。
     pub task_id: Option<String>,
+    /// T-28：**车道**。同车道串行、不同车道并行；空串 = 用缺省（见 [`DispatchPlan::lane`]）。
+    pub lane: String,
+}
+
+impl DispatchPlan {
+    /// T-28：车道名，空串时缺省取 `<agent>:<session_id>`。
+    ///
+    /// 为什么缺省不是常量（如 "default"）：那样所有单子挤一条队，并行度归零；
+    /// 也不该是 `<agent>` 一个名字——同一目标的不同会话本来就互不相干。
+    pub(crate) fn lane(&self) -> String {
+        let l = self.lane.trim();
+        if l.is_empty() {
+            format!("{}:{}", self.agent, self.session_id)
+        } else {
+            l.to_string()
+        }
+    }
 }
 
 fn registry() -> &'static Mutex<HashMap<String, Delivery>> {
@@ -177,6 +232,19 @@ fn next_delivery_id() -> String {
     format!("dlv-{}-{}", now_ms(), SEQ.fetch_add(1, Ordering::Relaxed))
 }
 
+/// T-28：**登记序**（全局单调）。`created_ms` 只到毫秒——同一毫秒连派两单时它相等，
+/// 于是「谁在前」无从判定、串行化静默失效。队列排位必须有一个不受时钟粒度影响的键。
+fn next_ordinal() -> u64 {
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    SEQ.fetch_add(1, Ordering::Relaxed)
+}
+
+/// T-28：**预分配**投递号。缺省会话键是 `lane-<投递号后 6 位>`，`dispatch_op` 必须先
+/// 拿到号才能拼 plan，故把这个动作单独暴露出来（`begin_with_id` 接住这个号）。
+pub(crate) fn reserve_id() -> String {
+    next_delivery_id()
+}
+
 /// 字符级截断（不按字节切，避免把多字节字符切成乱码）。
 fn truncate(s: &str, max_chars: usize) -> String {
     if s.chars().count() <= max_chars {
@@ -188,8 +256,17 @@ fn truncate(s: &str, max_chars: usize) -> String {
 }
 
 /// 落一条 `pending` 登记，返回 `delivery_id`（`dispatch` 的响应体里要用）。
+///
+/// T-28：生产路径已改走 [`begin_with_id`]（缺省会话键要从预分配的投递号派生），
+/// 这里只剩单测在用——`cfg(test)` 免得非测试构建报 dead_code。
+#[cfg(test)]
 pub(crate) fn begin(plan: &DispatchPlan) -> String {
-    let delivery_id = next_delivery_id();
+    begin_with_id(plan, next_delivery_id())
+}
+
+/// T-28：与 [`begin`] 同，只是投递号由调用方**预分配**——缺省会话键（`lane-<后 6 位>`）
+/// 要从投递号派生，`dispatch_op` 只能先把号拿到手再拼 plan。
+pub(crate) fn begin_with_id(plan: &DispatchPlan, delivery_id: String) -> String {
     let d = Delivery {
         delivery_id: delivery_id.clone(),
         agent: plan.agent.clone(),
@@ -198,8 +275,17 @@ pub(crate) fn begin(plan: &DispatchPlan) -> String {
         origin_instance: plan.origin_instance.clone(),
         origin_session: plan.origin_session.clone(),
         task_id: plan.task_id.clone(),
+        lane: plan.lane(),
         status: Status::Pending,
+        // T-28：刚登记 = 排队中（queue_state 与 status 同口径，pending → queued）。
+        queue_state: "queued".to_string(),
+        position: 0,
         created_ms: now_ms(),
+        ordinal: next_ordinal(),
+        enqueued_ms: now_ms(),
+        wait_ms: 0,
+        blocked_by: None,
+        stopped_by: None,
         // P1-B②：登记时还没开始投递 → 0；预算原样从 plan 带过来（agents.rs 已按
         // DEFAULT_DISPATCH_TIMEOUT_MS / MAX_DISPATCH_TIMEOUT_MS 归一）。
         started_ms: 0,
@@ -230,10 +316,20 @@ pub(crate) fn set_status(
         return;
     };
     d.status = status;
+    // T-28：queue_state 与 status 同口径（pending → queued），一并推进。
+    d.queue_state = status.queue_state().to_string();
     // P1-B②：`pending → running` 这一跳就是「实际开始投递」的那一刻（同目标排队已结束），
     // 只在第一次进入 running 时盖章；后续 done/failed/timeout 不覆盖它。
     if status == Status::Running && d.started_ms == 0 {
         d.started_ms = now_ms();
+    }
+    // T-28：只要离开 pending 就是「离队」——排位归 0、不再被谁挡住，
+    // 等待时长定格为 started_ms - enqueued_ms（没开始投递过就按现在算）。
+    if !matches!(status, Status::Pending) {
+        d.position = 0;
+        d.blocked_by = None;
+        let anchor_ms = if d.started_ms > 0 { d.started_ms } else { now_ms() };
+        d.wait_ms = anchor_ms.saturating_sub(d.enqueued_ms);
     }
     if let Some(e) = error {
         d.error = Some(e);
@@ -285,26 +381,81 @@ pub(crate) fn snapshot(origin_session: Option<&str>, limit: usize) -> Vec<Value>
     items.into_iter().take(limit.max(1)).map(Delivery::to_json).collect()
 }
 
-/// BUG-1：同目标（agent + session_id）串行化——等早于我的在办投递结束再放行，
-/// 避免第二个 dispatch 打同一个 session 触发 K409。只看 registry，不探活、不改状态。
-/// 返回 false 表示我自己被淘汰（取消），调用方应直接结束。
-pub(crate) async fn wait_for_turn(agent: &str, session_id: &str, my_delivery_id: &str) -> bool {
+/// T-28：**车道视图**（`GET /api/dispatch` 的 `lanes[]`）。每条车道一行：谁在跑、
+/// 后面排了几个、排队最久等了多久。与 `items` 同源（同一份 registry）——读侧不必
+/// 自己把 items 按 lane 分组再算排位，也就不会出现「前端算的队首和后台判的队首不同」。
+pub(crate) fn lanes() -> Vec<Value> {
+    let Ok(map) = registry().lock() else {
+        return Vec::new();
+    };
+    let mut by_lane: HashMap<&str, Vec<&Delivery>> = HashMap::new();
+    for d in map.values() {
+        if d.status.is_open() {
+            by_lane.entry(d.lane.as_str()).or_default().push(d);
+        }
+    }
+    let mut out: Vec<Value> = by_lane
+        .into_iter()
+        .map(|(lane, mut items)| {
+            items.sort_by_key(|d| d.ordinal);
+            let running = items.iter().filter(|d| d.status == Status::Running).count();
+            json!({
+                "lane": lane,
+                "open": items.len(),
+                "running": running,
+                "queued": items.len() - running,
+                // head = 本车道的队首（谁在跑 / 谁下一个跑）；空车道不出现在这里。
+                "head": items.first().map(|d| d.delivery_id.clone()),
+                "items": items.iter().map(|d| d.delivery_id.clone()).collect::<Vec<_>>(),
+                "wait_ms": items.iter().map(|d| d.wait_ms).max().unwrap_or(0),
+            })
+        })
+        .collect();
+    out.sort_by(|a, b| {
+        let k = |v: &Value| v["lane"].as_str().unwrap_or("").to_string();
+        k(a).cmp(&k(b))
+    });
+    out
+}
+
+/// T-28：**同车道串行化**——本车道里排在我前面（登记序更早）的在办投递没结束就等着。
+///
+/// 串行键从 (agent, session_id) 升成 (agent, lane)：每单已有独立会话之后，同会话不再
+/// 意味着「同一串活」；反过来同一车道可以横跨多个会话（调度台显式指定 lane）。
+/// 定序用 `ordinal` 而不是 `created_ms`：毫秒粒度下同一毫秒连派两单会判不出先后，
+/// 串行化静默失效（正是「连派两单打同一个会话」那个场景）。
+///
+/// 阻塞期间把 `position`（前面还有几单）/ `blocked_by`（挡住我的那单）/ `wait_ms`
+/// 写回自己的登记项——左栏据此显示「排队第 N 位，等 dlv-xxx」，不必自己算排位。
+/// 只看 registry，不探活、不改状态。返回 false 表示我自己被淘汰（取消），调用方应直接结束。
+pub(crate) async fn wait_for_turn(agent: &str, lane: &str, my_delivery_id: &str) -> bool {
     loop {
-        let (blocked, mine_exists) = {
-            let Ok(map) = registry().lock() else { return true };
+        let blocker = {
+            let Ok(mut map) = registry().lock() else { return true };
             let Some(mine) = map.get(my_delivery_id) else { return false };
-            let mine_created = mine.created_ms;
-            let blocked = map.values().any(|d|
-                d.delivery_id != my_delivery_id
-                && d.status.is_open()
-                && d.created_ms < mine_created
-                && d.agent == agent
-                && d.session_id == session_id
-            );
-            (blocked, true)
+            let (my_ordinal, my_enqueued) = (mine.ordinal, mine.enqueued_ms);
+            // 本车道里排在我前面的在办单子，按登记序排：最早的那一单挡我。
+            let mut ahead: Vec<(u64, String)> = map
+                .values()
+                .filter(|d| {
+                    d.delivery_id != my_delivery_id
+                        && d.status.is_open()
+                        && d.ordinal < my_ordinal
+                        && d.agent == agent
+                        && d.lane == lane
+                })
+                .map(|d| (d.ordinal, d.delivery_id.clone()))
+                .collect();
+            ahead.sort();
+            let blocker = ahead.first().map(|(_, id)| id.clone());
+            if let Some(m) = map.get_mut(my_delivery_id) {
+                m.position = ahead.len();
+                m.blocked_by = blocker.clone();
+                m.wait_ms = now_ms().saturating_sub(my_enqueued);
+            }
+            blocker
         };
-        let _ = mine_exists;
-        if !blocked { return true; }
+        if blocker.is_none() { return true; }
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
 }
@@ -346,6 +497,9 @@ fn persist_delivery(d: &Delivery) {
 /// 宁可少一次唤醒，也不要凭空造一条「看起来跑完了」的回执。
 pub(crate) fn start(host: Option<Arc<dyn HostApi>>, delivery_id: String, plan: DispatchPlan) {
     tokio::spawn(async move {
+        // T-28：车道在拆包**之前**算好（拆包带 `..` 后 plan 已被部分移动）；
+        // 缺省 `<agent>:<session_id>`，调用方显式给了就用它。
+        let lane = plan.lane();
         let DispatchPlan {
             port,
             agent,
@@ -355,10 +509,10 @@ pub(crate) fn start(host: Option<Arc<dyn HostApi>>, delivery_id: String, plan: D
             origin_session,
             ..
         } = plan;
-        // BUG-1：同目标（agent + session）已有更早的在办投递时先排队等它结束，
-        // 不并发打同一个 session（根因：to_session 固定键 → 第二个请求 K409 直接失败）。
-        // 等待期间自己保持 Pending（仍是 open），靠 created_ms 只认「更早的」避免自锁。
-        let waited = wait_for_turn(&agent, &session_id, &delivery_id).await;
+        // T-28：同车道（agent + lane）已有更早的在办投递时先排队等它结束。等待期间自己
+        // 保持 Pending（仍是 open），靠 ordinal 只认「更早的」避免自锁；排位与挡住我的那单
+        // 由 wait_for_turn 写回登记项，左栏据此显示「排队第 N 位」。
+        let waited = wait_for_turn(&agent, &lane, &delivery_id).await;
         if !waited {
             set_status(&delivery_id, Status::Failed, Some(json!({
                 "code": "K409", "message": "同目标投递被取消（等待期间登记项已淘汰）"
@@ -557,6 +711,8 @@ mod tests {
             origin_instance: "main".to_string(),
             origin_session: origin_session.to_string(),
             task_id: None,
+            // T-28：空串 = 用缺省车道 `<agent>:<session_id>`；要显式分车道就在用例里改它。
+            lane: String::new(),
         }
     }
 
@@ -705,21 +861,30 @@ mod tests {
         assert_eq!(none_item["task_id"], Value::Null, "缺字段必须是 null，不能是空串或省略");
     }
 
-    /// BUG-1：同目标串行化——不同 agent/不同 session 不阻塞；自己也不该阻塞自己。
+    /// BUG-1/T-28：同车道串行化——判据是 (agent, lane)，不是 (agent, session_id)。
+    /// 同车道里只有我自己、不同 agent、同 agent 不同车道：三种都不该阻塞。
     #[tokio::test]
     async fn wait_for_turn_ignores_other_targets_and_self() {
         let sid = "t-wait-turn";
-        let mine = begin(&plan(sid, "worker-a"));
-        // 同一 agent、不同 session：不阻塞；不同 agent、同 session：不阻塞。
-        assert!(wait_for_turn("worker-a", sid, &mine).await);
-        let other = begin(&plan(sid, "worker-other"));
-        assert!(wait_for_turn("worker-other", sid, &other).await);
-        let other_session = begin(&plan("t-other-session", "worker-a"));
-        assert!(wait_for_turn("worker-a", "t-other-session", &other_session).await);
+        // ① 同车道里只有我自己 → 不阻塞自己（自锁会让整条车道永远不动）。
+        let mut a = plan(sid, "worker-a");
+        a.lane = "L-wait".to_string();
+        let mine = begin(&a);
+        assert!(wait_for_turn("worker-a", "L-wait", &mine).await);
+        // ② 车道名相同但 agent 不同 → 不阻塞（agent 也参与判据）。
+        let mut b = plan(sid, "worker-b");
+        b.lane = "L-wait".to_string();
+        let other_agent = begin(&b);
+        assert!(wait_for_turn("worker-b", "L-wait", &other_agent).await);
+        // ③ 同 agent 但显式给了别的车道 → 不阻塞。
+        let mut c = plan(sid, "worker-a");
+        c.lane = "L-wait-other".to_string();
+        let other_lane = begin(&c);
+        assert!(wait_for_turn("worker-a", "L-wait-other", &other_lane).await);
         // 清理，避免污染其它测试
         set_status(&mine, Status::Done, None, None);
-        set_status(&other, Status::Done, None, None);
-        set_status(&other_session, Status::Done, None, None);
+        set_status(&other_agent, Status::Done, None, None);
+        set_status(&other_lane, Status::Done, None, None);
     }
 
     /// P1-B②：派发条目必须带 `started_ms` / `timeout_ms` 两个键（稳定出现，不是可选）；
@@ -838,5 +1003,64 @@ mod tests {
             "指针必须能定位到投递与会话: {t}"
         );
         assert!(t.contains("done") && t.contains("2 分 5 秒"), "指针必须带状态与用时: {t}");
+    }
+
+    /// T-28：**同车道连派两单**——第二单必须排队而不是并发打进去：
+    /// `status=pending` / `queue_state=queued` / `position>=1` / `blocked_by=第一单`；
+    /// 第一单收尾后第二单放行（`wait_for_turn` 返回 true），排位归 0、`blocked_by` 清空。
+    #[tokio::test]
+    async fn same_lane_second_delivery_queues_behind_first() {
+        let sid = "t-lane-queue";
+        let mut p1 = plan(sid, "worker-a");
+        p1.lane = "L-queue".to_string();
+        let first = begin(&p1);
+        let mut p2 = plan(sid, "worker-a");
+        p2.lane = "L-queue".to_string();
+        let second = begin(&p2);
+
+        let waiting_id = second.clone();
+        let handle = tokio::spawn(async move {
+            wait_for_turn("worker-a", "L-queue", &waiting_id).await
+        });
+        // wait_for_turn 每 250ms 写一次排位，等它至少写过一轮。
+        tokio::time::sleep(Duration::from_millis(400)).await;
+
+        let items = snapshot(Some(sid), 10);
+        let it = items
+            .iter()
+            .find(|v| v["delivery_id"] == json!(second))
+            .expect("排队的第二单必须可见");
+        assert_eq!(it["status"], json!("pending"), "被挡住时状态不动: {it}");
+        assert_eq!(it["queue_state"], json!("queued"), "pending 在队列语境里叫 queued: {it}");
+        assert!(
+            it["position"].as_u64().unwrap_or(0) >= 1,
+            "排位必须 >= 1（前面还有一单）: {it}"
+        );
+        assert_eq!(it["blocked_by"], json!(first), "挡住我的是第一单: {it}");
+        assert_eq!(it["lane"], json!("L-queue"), "显式车道要原样回显: {it}");
+
+        // lanes[] 与 items 同源：这条车道 2 单在办、0 单在跑（都还没开始投递）。
+        let lane = lanes()
+            .into_iter()
+            .find(|v| v["lane"] == json!("L-queue"))
+            .expect("在办车道必须出现在 lanes[] 里");
+        assert_eq!(lane["open"], json!(2), "{lane}");
+        assert_eq!(lane["head"], json!(first), "队首是最早登记的那一单: {lane}");
+
+        // 第一单收尾 → 第二单放行。
+        set_status(&first, Status::Done, None, None);
+        assert!(handle.await.unwrap_or(false), "第一单结束后第二单必须放行");
+
+        set_status(&second, Status::Running, None, None);
+        let after = snapshot(Some(sid), 10);
+        let it2 = after
+            .iter()
+            .find(|v| v["delivery_id"] == json!(second))
+            .expect("放行后条目仍可见");
+        assert_eq!(it2["status"], json!("running"), "放行后转 running: {it2}");
+        assert_eq!(it2["queue_state"], json!("running"), "queue_state 跟 status 同口径: {it2}");
+        assert_eq!(it2["position"], json!(0), "离队后排位归 0: {it2}");
+        assert_eq!(it2["blocked_by"], Value::Null, "离队后不再被谁挡住: {it2}");
+        set_status(&second, Status::Done, None, None);
     }
 }

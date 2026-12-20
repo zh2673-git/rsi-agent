@@ -1,0 +1,4 @@
+/// 落一条 `pending` 登记，返回 `delivery_id`（`dispatch` 的响应体里要用）。
+pub(crate) fn begin(plan: &DispatchPlan) -> String {
+    begin_with_id(plan, next_delivery_id())
+}

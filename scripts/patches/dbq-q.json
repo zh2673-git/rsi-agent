@@ -1,0 +1,7 @@
+{
+  "id": "dbq-q",
+  "description": "agents.rs：inflight_op 返回体增 lanes[]（GET /api/dispatch 由此透出车道视图）",
+  "file": "runtime/crates/host/src/agents.rs",
+  "anchor_file": "blocks/dbq-q-anchor.txt",
+  "patch_file": "blocks/dbq-q-patch.txt"
+}

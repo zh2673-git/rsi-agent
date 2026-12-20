@@ -249,13 +249,29 @@ impl AgentsPlugin {
                 return err("K500", &format!("dispatch 目标解析任务失败: {e}"), None)
             }
         };
+        // T-28：**每单独立会话**。`session_id` 缺省不再复用 `<本实例>#to-<agent>`
+        // （「同一目标只有一个会话」的旧模型，也是 K409 的根因），改为
+        // `lane-<投递号后 6 位>`：一单一会话、由投递号派生（可读且唯一）。
+        // 因此投递号必须先预分配出来——`begin_with_id` 接住这个号。
+        let delivery_id = crate::dispatch::reserve_id();
         let session_id = payload
             .get("session_id")
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_string)
-            .unwrap_or_else(|| to_session(&agent));
+            .unwrap_or_else(|| to_lane_session(&delivery_id));
+
+        // T-28：车道（可选）。缺省空串 → `DispatchPlan::lane()` 取 `<agent>:<session_id>`，
+        // 即「每单一会话」时等价于旧的 (agent, session) 串行；显式给 lane 可把多条单子
+        // 并成一条队（调度台要「这一串活排队」时用）。
+        let lane = payload
+            .get("lane")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("")
+            .to_string();
 
         // K1：task_id 原样带进 DispatchPlan（缺省 null，不改其他字段语义）。
         let task_id = payload
@@ -274,8 +290,9 @@ impl AgentsPlugin {
             origin_instance,
             origin_session,
             task_id: task_id.clone(),
+            lane: lane.clone(),
         };
-        let delivery_id = crate::dispatch::begin(&plan);
+        let delivery_id = crate::dispatch::begin_with_id(&plan, delivery_id);
         // host 拿不到（插件未 init）时只登记不唤醒：少一次唤醒好过凭空造一条假回执。
         crate::dispatch::start(self.host.get().cloned(), delivery_id.clone(), plan);
         json!({
@@ -283,6 +300,8 @@ impl AgentsPlugin {
             "dispatched_to": agent,
             "session_id": session_id,
             "delivery_id": delivery_id,
+            // T-28：车道一并回给调用方（左栏据此把同车道的单子串起来显示）。
+            "lane": lane,
             "workspace": workspace,
             "timeout_ms": timeout_ms,
             // 明确告诉调用方「这个窗是我刚拉起来的」：模型据此不再自己去找窗/建窗，
@@ -305,7 +324,13 @@ impl AgentsPlugin {
             .and_then(Value::as_u64)
             .unwrap_or(50)
             .clamp(1, 200) as usize;
-        json!({ "ok": true, "items": crate::dispatch::snapshot(Some(origin), limit) })
+        // T-28：`lanes[]` 与 `items` 同源（同一份 registry）：每条车道一行——在办几单、
+        // 几个在跑、队首是谁、最长已等多久。左栏直接渲染，不必自己按 lane 分组算排位。
+        json!({
+            "ok": true,
+            "items": crate::dispatch::snapshot(Some(origin), limit),
+            "lanes": crate::dispatch::lanes(),
+        })
     }
 
     /// S 轮：幂等拉起/复用目标工作区的实例（`ensure_instance` op）。
@@ -420,6 +445,24 @@ fn to_session(target: &str) -> String {
         format!("to-{target}")
     } else {
         format!("{me}#to-{target}")
+    }
+}
+
+/// T-28：**每单独立会话**的缺省会话键：`lane-<投递号后 6 位>`。
+///
+/// 为什么不再用 [`to_session`]（`<本实例>#to-<目标>`）当 dispatch 的缺省：那是
+/// 「同一目标只有一个会话」的旧模型——两单并发打同一个会话就是 K409 的直接来源。
+/// 投递号 `dlv-<毫秒>-<序号>` 天然唯一，取其尾 6 位够短又够分辨（同毫秒并发靠序号区分）。
+fn to_lane_session(delivery_id: &str) -> String {
+    let tail: String = {
+        let s = delivery_id.trim();
+        let n = s.chars().count();
+        s.chars().skip(n.saturating_sub(6)).collect()
+    };
+    if tail.is_empty() {
+        "lane-unknown".to_string()
+    } else {
+        format!("lane-{tail}")
     }
 }
 
@@ -952,5 +995,20 @@ mod tests {
         assert!(!sid.starts_with('#'), "会话键不得以 # 开头：{}", sid);
         assert!(!sid.starts_with("to-") || sid == "to-fake-worker", "无名实例才退化成 to-<目标>：{}", sid);
         assert_eq!(sid.split('#').filter(|s| s.is_empty()).count(), 0, "不得出现空段：{}", sid);
+    }
+
+    /// T-28：**每单独立会话**——缺省会话键由投递号派生（`lane-<后 6 位>`）。
+    /// 与 `to_session`（一目标一会话）的关键差别：同一毫秒连派两单也落在两个不同会话，
+    /// 于是「第二个 dispatch 打同一个 session」这个 K409 根因消失。
+    #[test]
+    fn 车道会话键由投递号派生且一单一个() {
+        let a = to_lane_session("dlv-1797763858569-7");
+        let b = to_lane_session("dlv-1797763858569-8");
+        assert!(a.starts_with("lane-"), "{}", a);
+        assert_eq!(a.chars().count(), 11, "`lane-` + 6 位: {}", a);
+        assert_ne!(a, b, "同毫秒并发靠序号区分，不能撞同一个会话");
+        // 投递号短于 6 位时不 panic、不切出空串。
+        assert_eq!(to_lane_session("  dlv-1  "), "lane-dlv-1", "两端空白要去掉");
+        assert_eq!(to_lane_session(""), "lane-unknown", "空号要给可读兜底");
     }
 }

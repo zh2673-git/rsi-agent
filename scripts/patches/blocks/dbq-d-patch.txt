@@ -1,0 +1,20 @@
+    /// K1：可选任务ID，从 dispatch_agent 入参一路透传到 Delivery 与回执。
+    pub task_id: Option<String>,
+    /// T-28：**车道**。同车道串行、不同车道并行；空串 = 用缺省（见 [`DispatchPlan::lane`]）。
+    pub lane: String,
+}
+
+impl DispatchPlan {
+    /// T-28：车道名，空串时缺省取 `<agent>:<session_id>`。
+    ///
+    /// 为什么缺省不是常量（如 "default"）：那样所有单子挤一条队，并行度归零；
+    /// 也不该是 `<agent>` 一个名字——同一目标的不同会话本来就互不相干。
+    pub(crate) fn lane(&self) -> String {
+        let l = self.lane.trim();
+        if l.is_empty() {
+            format!("{}:{}", self.agent, self.session_id)
+        } else {
+            l.to_string()
+        }
+    }
+}

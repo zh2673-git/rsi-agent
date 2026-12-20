@@ -1,0 +1,3 @@
+pub(crate) fn begin(plan: &DispatchPlan) -> String {
+    let delivery_id = next_delivery_id();
+    let d = Delivery {

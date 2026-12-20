@@ -1,0 +1,3 @@
+        assert_eq!(sid.split('#').filter(|s| s.is_empty()).count(), 0, "不得出现空段：{}", sid);
+    }
+}

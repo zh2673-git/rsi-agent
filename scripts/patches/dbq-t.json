@@ -1,0 +1,7 @@
+{
+  "id": "dbq-t",
+  "description": "agents.rs：to_lane_session 单测（由投递号派生、一单一会话、空白与空号兜底）",
+  "file": "runtime/crates/host/src/agents.rs",
+  "anchor_file": "blocks/dbq-t-anchor.txt",
+  "patch_file": "blocks/dbq-t-patch.txt"
+}

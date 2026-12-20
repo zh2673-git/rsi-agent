@@ -1,0 +1,44 @@
+        // T-28：**每单独立会话**。`session_id` 缺省不再复用 `<本实例>#to-<agent>`
+        // （「同一目标只有一个会话」的旧模型，也是 K409 的根因），改为
+        // `lane-<投递号后 6 位>`：一单一会话、由投递号派生（可读且唯一）。
+        // 因此投递号必须先预分配出来——`begin_with_id` 接住这个号。
+        let delivery_id = crate::dispatch::reserve_id();
+        let session_id = payload
+            .get("session_id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| to_lane_session(&delivery_id));
+
+        // T-28：车道（可选）。缺省空串 → `DispatchPlan::lane()` 取 `<agent>:<session_id>`，
+        // 即「每单一会话」时等价于旧的 (agent, session) 串行；显式给 lane 可把多条单子
+        // 并成一条队（调度台要「这一串活排队」时用）。
+        let lane = payload
+            .get("lane")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("")
+            .to_string();
+
+        // K1：task_id 原样带进 DispatchPlan（缺省 null，不改其他字段语义）。
+        let task_id = payload
+            .get("task_id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let plan = crate::dispatch::DispatchPlan {
+            port,
+            agent: agent.clone(),
+            session_id: session_id.clone(),
+            message,
+            timeout_ms,
+            workspace: workspace.clone(),
+            origin_instance,
+            origin_session,
+            task_id: task_id.clone(),
+            lane: lane.clone(),
+        };
+        let delivery_id = crate::dispatch::begin_with_id(&plan, delivery_id);

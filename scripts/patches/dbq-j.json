@@ -1,0 +1,7 @@
+{
+  "id": "dbq-j",
+  "description": "dispatch.rs：wait_for_turn 串行键改 (agent, lane)，按 ordinal 定序并写回 position/blocked_by/wait_ms",
+  "file": "runtime/crates/host/src/dispatch.rs",
+  "anchor_file": "blocks/dbq-j-anchor.txt",
+  "patch_file": "blocks/dbq-j-patch.txt"
+}

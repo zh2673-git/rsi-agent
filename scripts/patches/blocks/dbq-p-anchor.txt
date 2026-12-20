@@ -1,0 +1,9 @@
+fn to_session(target: &str) -> String {
+    let me = local_name();
+    let me = me.trim();
+    if me.is_empty() {
+        format!("to-{target}")
+    } else {
+        format!("{me}#to-{target}")
+    }
+}

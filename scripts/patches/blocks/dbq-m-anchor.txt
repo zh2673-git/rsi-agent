@@ -1,0 +1,9 @@
+        let DispatchPlan {
+            port,
+            agent,
+            session_id,
+            message,
+            timeout_ms,
+            origin_session,
+            ..
+        } = plan;

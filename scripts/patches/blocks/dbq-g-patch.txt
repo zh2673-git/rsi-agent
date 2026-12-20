@@ -1,0 +1,16 @@
+    d.status = status;
+    // T-28：queue_state 与 status 同口径（pending → queued），一并推进。
+    d.queue_state = status.queue_state().to_string();
+    // P1-B②：`pending → running` 这一跳就是「实际开始投递」的那一刻（同目标排队已结束），
+    // 只在第一次进入 running 时盖章；后续 done/failed/timeout 不覆盖它。
+    if status == Status::Running && d.started_ms == 0 {
+        d.started_ms = now_ms();
+    }
+    // T-28：只要离开 pending 就是「离队」——排位归 0、不再被谁挡住，
+    // 等待时长定格为 started_ms - enqueued_ms（没开始投递过就按现在算）。
+    if !matches!(status, Status::Pending) {
+        d.position = 0;
+        d.blocked_by = None;
+        let anchor_ms = if d.started_ms > 0 { d.started_ms } else { now_ms() };
+        d.wait_ms = anchor_ms.saturating_sub(d.enqueued_ms);
+    }

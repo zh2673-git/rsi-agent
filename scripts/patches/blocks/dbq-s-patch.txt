@@ -1,0 +1,25 @@
+    /// BUG-1/T-28：同车道串行化——判据是 (agent, lane)，不是 (agent, session_id)。
+    /// 同车道里只有我自己、不同 agent、同 agent 不同车道：三种都不该阻塞。
+    #[tokio::test]
+    async fn wait_for_turn_ignores_other_targets_and_self() {
+        let sid = "t-wait-turn";
+        // ① 同车道里只有我自己 → 不阻塞自己（自锁会让整条车道永远不动）。
+        let mut a = plan(sid, "worker-a");
+        a.lane = "L-wait".to_string();
+        let mine = begin(&a);
+        assert!(wait_for_turn("worker-a", "L-wait", &mine).await);
+        // ② 车道名相同但 agent 不同 → 不阻塞（agent 也参与判据）。
+        let mut b = plan(sid, "worker-b");
+        b.lane = "L-wait".to_string();
+        let other_agent = begin(&b);
+        assert!(wait_for_turn("worker-b", "L-wait", &other_agent).await);
+        // ③ 同 agent 但显式给了别的车道 → 不阻塞。
+        let mut c = plan(sid, "worker-a");
+        c.lane = "L-wait-other".to_string();
+        let other_lane = begin(&c);
+        assert!(wait_for_turn("worker-a", "L-wait-other", &other_lane).await);
+        // 清理，避免污染其它测试
+        set_status(&mine, Status::Done, None, None);
+        set_status(&other_agent, Status::Done, None, None);
+        set_status(&other_lane, Status::Done, None, None);
+    }

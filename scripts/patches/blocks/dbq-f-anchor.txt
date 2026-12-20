@@ -1,0 +1,5 @@
+    /// 未收尾（还在办）——左栏据此决定「在办」还是「已回执」。
+    fn is_open(self) -> bool {
+        matches!(self, Status::Pending | Status::Running)
+    }
+}

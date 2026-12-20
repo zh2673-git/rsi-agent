@@ -1,0 +1,12 @@
+            // K2：新增字段，缺省 null；不改任何已有字段语义（读侧缺字段即 null）。
+            "task_id": self.task_id.as_deref().map(Value::from).unwrap_or(Value::Null),
+            // T-28：车道 + 队列派生字段。**稳定出现**（缺值也有键，读侧不必判 undefined）；
+            // position 排队期间由 wait_for_turn 写，blocked_by/stopped_by 缺省 null。
+            "lane": self.lane,
+            "queue_state": self.queue_state,
+            "position": self.position,
+            "enqueued_ms": self.enqueued_ms,
+            "wait_ms": self.wait_ms,
+            "blocked_by": self.blocked_by.as_deref().map(Value::from).unwrap_or(Value::Null),
+            "stopped_by": self.stopped_by.as_deref().map(Value::from).unwrap_or(Value::Null),
+        });

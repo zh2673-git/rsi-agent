@@ -1,0 +1,39 @@
+    items.into_iter().take(limit.max(1)).map(Delivery::to_json).collect()
+}
+
+/// T-28：**车道视图**（`GET /api/dispatch` 的 `lanes[]`）。每条车道一行：谁在跑、
+/// 后面排了几个、排队最久等了多久。与 `items` 同源（同一份 registry）——读侧不必
+/// 自己把 items 按 lane 分组再算排位，也就不会出现「前端算的队首和后台判的队首不同」。
+pub(crate) fn lanes() -> Vec<Value> {
+    let Ok(map) = registry().lock() else {
+        return Vec::new();
+    };
+    let mut by_lane: HashMap<&str, Vec<&Delivery>> = HashMap::new();
+    for d in map.values() {
+        if d.status.is_open() {
+            by_lane.entry(d.lane.as_str()).or_default().push(d);
+        }
+    }
+    let mut out: Vec<Value> = by_lane
+        .into_iter()
+        .map(|(lane, mut items)| {
+            items.sort_by_key(|d| d.ordinal);
+            let running = items.iter().filter(|d| d.status == Status::Running).count();
+            json!({
+                "lane": lane,
+                "open": items.len(),
+                "running": running,
+                "queued": items.len() - running,
+                // head = 本车道的队首（谁在跑 / 谁下一个跑）；空车道不出现在这里。
+                "head": items.first().map(|d| d.delivery_id.clone()),
+                "items": items.iter().map(|d| d.delivery_id.clone()).collect::<Vec<_>>(),
+                "wait_ms": items.iter().map(|d| d.wait_ms).max().unwrap_or(0),
+            })
+        })
+        .collect();
+    out.sort_by(|a, b| {
+        let k = |v: &Value| v["lane"].as_str().unwrap_or("").to_string();
+        k(a).cmp(&k(b))
+    });
+    out
+}

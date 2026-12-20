@@ -1,0 +1,7 @@
+{
+  "id": "dbq-b",
+  "description": "dispatch.rs：to_json 稳定输出 lane/queue_state/position/enqueued_ms/wait_ms/blocked_by/stopped_by 七个键",
+  "file": "runtime/crates/host/src/dispatch.rs",
+  "anchor_file": "blocks/dbq-b-anchor.txt",
+  "patch_file": "blocks/dbq-b-patch.txt"
+}

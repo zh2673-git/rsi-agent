@@ -1,0 +1,7 @@
+{
+  "id": "dbq-h",
+  "description": "dispatch.rs：新增 next_ordinal()（登记序，同毫秒定序）+ reserve_id()（预分配投递号）",
+  "file": "runtime/crates/host/src/dispatch.rs",
+  "anchor_file": "blocks/dbq-h-anchor.txt",
+  "patch_file": "blocks/dbq-h-patch.txt"
+}

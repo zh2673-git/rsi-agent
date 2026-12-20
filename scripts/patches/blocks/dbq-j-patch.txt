@@ -1,0 +1,41 @@
+/// T-28：**同车道串行化**——本车道里排在我前面（登记序更早）的在办投递没结束就等着。
+///
+/// 串行键从 (agent, session_id) 升成 (agent, lane)：每单已有独立会话之后，同会话不再
+/// 意味着「同一串活」；反过来同一车道可以横跨多个会话（调度台显式指定 lane）。
+/// 定序用 `ordinal` 而不是 `created_ms`：毫秒粒度下同一毫秒连派两单会判不出先后，
+/// 串行化静默失效（正是「连派两单打同一个会话」那个场景）。
+///
+/// 阻塞期间把 `position`（前面还有几单）/ `blocked_by`（挡住我的那单）/ `wait_ms`
+/// 写回自己的登记项——左栏据此显示「排队第 N 位，等 dlv-xxx」，不必自己算排位。
+/// 只看 registry，不探活、不改状态。返回 false 表示我自己被淘汰（取消），调用方应直接结束。
+pub(crate) async fn wait_for_turn(agent: &str, lane: &str, my_delivery_id: &str) -> bool {
+    loop {
+        let blocker = {
+            let Ok(mut map) = registry().lock() else { return true };
+            let Some(mine) = map.get(my_delivery_id) else { return false };
+            let (my_ordinal, my_enqueued) = (mine.ordinal, mine.enqueued_ms);
+            // 本车道里排在我前面的在办单子，按登记序排：最早的那一单挡我。
+            let mut ahead: Vec<(u64, String)> = map
+                .values()
+                .filter(|d| {
+                    d.delivery_id != my_delivery_id
+                        && d.status.is_open()
+                        && d.ordinal < my_ordinal
+                        && d.agent == agent
+                        && d.lane == lane
+                })
+                .map(|d| (d.ordinal, d.delivery_id.clone()))
+                .collect();
+            ahead.sort();
+            let blocker = ahead.first().map(|(_, id)| id.clone());
+            if let Some(m) = map.get_mut(my_delivery_id) {
+                m.position = ahead.len();
+                m.blocked_by = blocker.clone();
+                m.wait_ms = now_ms().saturating_sub(my_enqueued);
+            }
+            blocker
+        };
+        if blocker.is_none() { return true; }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+}

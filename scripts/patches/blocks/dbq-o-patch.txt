@@ -1,0 +1,4 @@
+            "delivery_id": delivery_id,
+            // T-28：车道一并回给调用方（左栏据此把同车道的单子串起来显示）。
+            "lane": lane,
+            "workspace": workspace,

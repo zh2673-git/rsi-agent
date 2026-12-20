@@ -1,0 +1,8 @@
+/// 落一条 `pending` 登记，返回 `delivery_id`（`dispatch` 的响应体里要用）。
+///
+/// T-28：生产路径已改走 [`begin_with_id`]（缺省会话键要从预分配的投递号派生），
+/// 这里只剩单测在用——`cfg(test)` 免得非测试构建报 dead_code。
+#[cfg(test)]
+pub(crate) fn begin(plan: &DispatchPlan) -> String {
+    begin_with_id(plan, next_delivery_id())
+}

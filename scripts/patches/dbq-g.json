@@ -1,0 +1,7 @@
+{
+  "id": "dbq-g",
+  "description": "dispatch.rs：set_status 同步 queue_state，离队时 position=0/blocked_by=None/wait_ms 定格",
+  "file": "runtime/crates/host/src/dispatch.rs",
+  "anchor_file": "blocks/dbq-g-anchor.txt",
+  "patch_file": "blocks/dbq-g-patch.txt"
+}

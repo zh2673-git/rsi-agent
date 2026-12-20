@@ -1,0 +1,4 @@
+fn next_delivery_id() -> String {
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    format!("dlv-{}-{}", now_ms(), SEQ.fetch_add(1, Ordering::Relaxed))
+}

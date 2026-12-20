@@ -1,0 +1,7 @@
+{
+  "id": "dbq-l",
+  "description": "dispatch.rs：新增 lanes()（车道视图：open/running/queued/head/items/wait_ms）",
+  "file": "runtime/crates/host/src/dispatch.rs",
+  "anchor_file": "blocks/dbq-l-anchor.txt",
+  "patch_file": "blocks/dbq-l-patch.txt"
+}

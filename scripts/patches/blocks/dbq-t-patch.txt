@@ -1,0 +1,18 @@
+        assert_eq!(sid.split('#').filter(|s| s.is_empty()).count(), 0, "不得出现空段：{}", sid);
+    }
+
+    /// T-28：**每单独立会话**——缺省会话键由投递号派生（`lane-<后 6 位>`）。
+    /// 与 `to_session`（一目标一会话）的关键差别：同一毫秒连派两单也落在两个不同会话，
+    /// 于是「第二个 dispatch 打同一个 session」这个 K409 根因消失。
+    #[test]
+    fn 车道会话键由投递号派生且一单一个() {
+        let a = to_lane_session("dlv-1797763858569-7");
+        let b = to_lane_session("dlv-1797763858569-8");
+        assert!(a.starts_with("lane-"), "{}", a);
+        assert_eq!(a.chars().count(), 11, "`lane-` + 6 位: {}", a);
+        assert_ne!(a, b, "同毫秒并发靠序号区分，不能撞同一个会话");
+        // 投递号短于 6 位时不 panic、不切出空串。
+        assert_eq!(to_lane_session("  dlv-1  "), "lane-dlv-1", "两端空白要去掉");
+        assert_eq!(to_lane_session(""), "lane-unknown", "空号要给可读兜底");
+    }
+}

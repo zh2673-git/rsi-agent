@@ -1,0 +1,17 @@
+fn next_delivery_id() -> String {
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    format!("dlv-{}-{}", now_ms(), SEQ.fetch_add(1, Ordering::Relaxed))
+}
+
+/// T-28：**登记序**（全局单调）。`created_ms` 只到毫秒——同一毫秒连派两单时它相等，
+/// 于是「谁在前」无从判定、串行化静默失效。队列排位必须有一个不受时钟粒度影响的键。
+fn next_ordinal() -> u64 {
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    SEQ.fetch_add(1, Ordering::Relaxed)
+}
+
+/// T-28：**预分配**投递号。缺省会话键是 `lane-<投递号后 6 位>`，`dispatch_op` 必须先
+/// 拿到号才能拼 plan，故把这个动作单独暴露出来（`begin_with_id` 接住这个号）。
+pub(crate) fn reserve_id() -> String {
+    next_delivery_id()
+}

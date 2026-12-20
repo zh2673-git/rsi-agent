@@ -1,0 +1,3 @@
+    /// K1：可选任务ID，从 dispatch_agent 入参一路透传到 Delivery 与回执。
+    pub task_id: Option<String>,
+}

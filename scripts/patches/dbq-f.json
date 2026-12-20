@@ -1,0 +1,7 @@
+{
+  "id": "dbq-f",
+  "description": "dispatch.rs：impl Status 增 queue_state()（Pending→queued，其余同 as_str）",
+  "file": "runtime/crates/host/src/dispatch.rs",
+  "anchor_file": "blocks/dbq-f-anchor.txt",
+  "patch_file": "blocks/dbq-f-patch.txt"
+}

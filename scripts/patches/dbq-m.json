@@ -1,0 +1,7 @@
+{
+  "id": "dbq-m",
+  "description": "dispatch.rs：start() 拆包前先算好 lane（拆包带 .. 后 plan 已被部分移动）",
+  "file": "runtime/crates/host/src/dispatch.rs",
+  "anchor_file": "blocks/dbq-m-anchor.txt",
+  "patch_file": "blocks/dbq-m-patch.txt"
+}

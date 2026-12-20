@@ -1,0 +1,7 @@
+{
+  "id": "dbq-m2",
+  "description": "dispatch.rs：start() 的 wait_for_turn 调用点改为传 lane",
+  "file": "runtime/crates/host/src/dispatch.rs",
+  "anchor_file": "blocks/dbq-m2-anchor.txt",
+  "patch_file": "blocks/dbq-m2-patch.txt"
+}

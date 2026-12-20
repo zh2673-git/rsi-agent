@@ -1,0 +1,7 @@
+{
+  "id": "dbq-a",
+  "description": "dispatch.rs：Delivery 增 lane/queue_state/position/ordinal/enqueued_ms/wait_ms/blocked_by/stopped_by（T-28 车道+队列派生字段）",
+  "file": "runtime/crates/host/src/dispatch.rs",
+  "anchor_file": "blocks/dbq-a-anchor.txt",
+  "patch_file": "blocks/dbq-a-patch.txt"
+}
