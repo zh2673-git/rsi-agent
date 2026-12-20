@@ -1,0 +1,8 @@
+{
+ "id": "V17-C6",
+ "order": 102,
+ "description": "app-board.js：fillLinkLive 返回 activity（供原始 trace 取 session_id）",
+ "file": "runtime/crates/host/web-dist/vendor/app-board.js",
+ "anchor_file": "blocks/v17-fe-fillret-anchor.txt",
+ "patch_file": "blocks/v17-fe-fillret-patch.txt"
+}

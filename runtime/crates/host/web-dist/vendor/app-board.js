@@ -1469,6 +1469,7 @@ function winTaskCard(t) {
     const [tr, act] = await sessLinkFetch(task.id);
     const cur = pane.querySelector(".bw-link-live");
     if (cur) cur.innerHTML = sessLinkLiveHtml(tr, act);
+    return act;
   }
 
   // 原始 trace 折叠成调试区（展开才拉 /api/trace；默认不占视线）。
@@ -1557,8 +1558,10 @@ function winTaskCard(t) {
         };
       });
       // v0.2.17：对接会话面板 = 三段人话（交接单 / 实时进度 / 回执）+ 折叠的原始 trace。
-      await fillLinkLive(pane, t);
-      await fillRawTrace(pane, linkSess);
+      const act = await fillLinkLive(pane, t);
+      // 原始 trace 的会话：优先任务卡/在办条目的对接会话；旧任务没有在办条目时回落到
+      // activity 解析出的 session_id（来自交接账/终态账），否则折叠块会因空会话不渲染。
+      await fillRawTrace(pane, linkSess || (act && act.session_id) || "");
       sessLinkLiveStart(t);
       return;
     }

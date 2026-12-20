@@ -1,0 +1,8 @@
+{
+ "id": "V17-C5",
+ "order": 103,
+ "description": "app-board.js：原始 trace 折叠块在无在办条目时回落到 activity 解析出的 session_id",
+ "file": "runtime/crates/host/web-dist/vendor/app-board.js",
+ "anchor_file": "blocks/v17-fe-rawsid-anchor.txt",
+ "patch_file": "blocks/v17-fe-rawsid-patch.txt"
+}

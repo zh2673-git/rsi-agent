@@ -1,0 +1,5 @@
+  async function fillLinkLive(pane, task) {
+    const [tr, act] = await sessLinkFetch(task.id);
+    const cur = pane.querySelector(".bw-link-live");
+    if (cur) cur.innerHTML = sessLinkLiveHtml(tr, act);
+  }
