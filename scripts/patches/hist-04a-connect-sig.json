@@ -1,0 +1,8 @@
+{
+ "id": "HIST-04A-CONNECT-SIG",
+ "description": "app-events.js connect：加第三参 noTail（「加载更早」整段重放时即使 after=0 也不加 tail 截断）",
+ "file": "runtime/crates/host/web-dist/vendor/app-events.js",
+ "anchor": "function connect(after, useCache) {",
+ "patch": "function connect(after, useCache, noTail) {",
+ "applied_marker": "function connect(after, useCache, noTail) {"
+}

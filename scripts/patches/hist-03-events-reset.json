@@ -1,0 +1,8 @@
+{
+ "id": "HIST-03-EVENTS-RESET",
+ "description": "app-events.js resetSessionFeed：同步清 firstAfter",
+ "file": "runtime/crates/host/web-dist/vendor/app-events.js",
+ "anchor": "  feed.innerHTML = \"\";\n  pending.clear();\n  lastAfter = 0;\n  preciseCursor = false;             // Q 轮：重放回到近似计数口径，收到 cursor 帧后才转精确",
+ "patch": "  feed.innerHTML = \"\";\n  pending.clear();\n  lastAfter = 0;\n  firstAfter = 0;\n  preciseCursor = false;             // Q 轮：重放回到近似计数口径，收到 cursor 帧后才转精确",
+ "applied_marker": "  firstAfter = 0;\n  preciseCursor = false;"
+}

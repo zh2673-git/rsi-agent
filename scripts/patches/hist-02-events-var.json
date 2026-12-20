@@ -1,0 +1,8 @@
+{
+ "id": "HIST-02-EVENTS-VAR",
+ "description": "app-events.js：新增 firstAfter（当前 feed 最早事件游标），供「加载更早」按钮判断",
+ "file": "runtime/crates/host/web-dist/vendor/app-events.js",
+ "anchor": "let es = null, lastAfter = 0, reconnectTimer = null;",
+ "patch": "let es = null, lastAfter = 0, reconnectTimer = null;\n// 2026-12-20：首屏只回放最近 REPLAY_TAIL 条（长 trace 全量重放会卡死页面）。firstAfter\n// 记录当前 feed 里最早一条事件的游标；>1 说明更早历史还在 trace 里，顶部「加载更早」\n// 按钮据此出现并往前翻页（整段重放，不动数据）。\nlet firstAfter = 0;",
+ "applied_marker": "let firstAfter = 0;"
+}

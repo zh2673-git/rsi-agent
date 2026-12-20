@@ -1,0 +1,8 @@
+{
+ "id": "HIST-07-QSESS-SNAPSHOT",
+ "description": "q-session.js snapshotSessionFeed：缓存 firstAfter（会话切换后「加载更早」按钮仍准确）",
+ "file": "runtime/crates/host/web-dist/vendor/q-session.js",
+ "anchor": "    cursor: lastAfter,\n    scrollTop: ($(\"stream\") || {}).scrollTop ?? 0,",
+ "patch": "    cursor: lastAfter,\n    firstAfter,\n    scrollTop: ($(\"stream\") || {}).scrollTop ?? 0,",
+ "applied_marker": "    firstAfter,\n    scrollTop:"
+}

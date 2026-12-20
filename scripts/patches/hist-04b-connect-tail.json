@@ -1,0 +1,8 @@
+{
+ "id": "HIST-04B-CONNECT-TAIL",
+ "description": "app-events.js connect：tail 仅在 after=0 且未显式 noTail 时附加",
+ "file": "runtime/crates/host/web-dist/vendor/app-events.js",
+ "anchor": "  es = new EventSource(`/api/events?session=${encodeURIComponent(session)}&after=${after}` + (after === 0 ? `&tail=${REPLAY_TAIL}` : \"\"));",
+ "patch": "  es = new EventSource(`/api/events?session=${encodeURIComponent(session)}&after=${after}` + (after === 0 && !noTail ? `&tail=${REPLAY_TAIL}` : \"\"));",
+ "applied_marker": "(after === 0 && !noTail ? `&tail=${REPLAY_TAIL}` : \"\")"
+}

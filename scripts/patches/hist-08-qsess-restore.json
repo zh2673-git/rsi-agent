@@ -1,0 +1,8 @@
+{
+ "id": "HIST-08-QSESS-RESTORE",
+ "description": "q-session.js restoreSessionFeed：恢复 firstAfter",
+ "file": "runtime/crates/host/web-dist/vendor/q-session.js",
+ "anchor": "  lastAfter = c.cursor || 0;\n  preciseCursor = lastAfter > 0;",
+ "patch": "  lastAfter = c.cursor || 0;\n  firstAfter = c.firstAfter || 0;\n  preciseCursor = lastAfter > 0;",
+ "applied_marker": "firstAfter = c.firstAfter || 0;"
+}

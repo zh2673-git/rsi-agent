@@ -1,0 +1,8 @@
+{
+ "id": "HIST-09-EVENTS-CLEAR-ERR",
+ "description": "app-events.js：新回合 user 事件清掉上一轮遗留的「出错」状态（重放里旧 error 事件不再让 header 永久显示出错）",
+ "file": "runtime/crates/host/web-dist/vendor/app-events.js",
+ "anchor": "    case \"user\": {\n      doneSids.clear(); // 新回合开始：作废上一回合标记，防止同 round sid 碰撞误伤新回合流式",
+ "patch": "    case \"user\": {\n      if (statusEl.textContent === \"出错\") setStatus(\"\"); // 新回合清掉上一轮遗留的「出错」（重放旧 error 事件后 header 不再永久显示出错）\n      doneSids.clear(); // 新回合开始：作废上一回合标记，防止同 round sid 碰撞误伤新回合流式",
+ "applied_marker": "if (statusEl.textContent === \"出错\") setStatus(\"\");"
+}

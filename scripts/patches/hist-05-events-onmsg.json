@@ -1,0 +1,8 @@
+{
+ "id": "HIST-05-EVENTS-ONMSG",
+ "description": "app-events.js onmessage：带 cursor 帧时同步维护 firstAfter 并排队刷新「加载更早」按钮",
+ "file": "runtime/crates/host/web-dist/vendor/app-events.js",
+ "anchor": "    if (ev && typeof ev.cursor === \"number\" && ev.cursor >= 0) {\n      lastAfter = ev.cursor; preciseCursor = true;\n    } else if (ev && ev.type && !String(ev.type).startsWith(\"stream_\") && !preciseCursor) {",
+ "patch": "    if (ev && typeof ev.cursor === \"number\" && ev.cursor >= 0) {\n      lastAfter = ev.cursor; preciseCursor = true;\n      if (firstAfter === 0 || ev.cursor < firstAfter) { firstAfter = ev.cursor; queueHistMore(); }\n    } else if (ev && ev.type && !String(ev.type).startsWith(\"stream_\") && !preciseCursor) {",
+ "applied_marker": "if (firstAfter === 0 || ev.cursor < firstAfter)"
+}

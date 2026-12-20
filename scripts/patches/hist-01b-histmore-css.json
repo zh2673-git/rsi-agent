@@ -1,0 +1,8 @@
+{
+ "id": "HIST-01B-HISTMORE-CSS",
+ "description": "style.css：#hist-more「加载更早历史」按钮条样式（与 #macro-hints 同宽居中）",
+ "file": "runtime/crates/host/web-dist/style.css",
+ "anchor": "#macro-hints .mh-live { color: var(--ok); }\n#macro-hints .mh-empty { color: var(--faint); }",
+ "patch": "#macro-hints .mh-live { color: var(--ok); }\n#macro-hints .mh-empty { color: var(--faint); }\n\n/* 加载更早历史按钮条（首屏只回放最近 600 条事件，更早的按页往前翻）。 */\n#hist-more { max-width: 820px; margin: 0 auto 10px; text-align: center; }\n#hist-more button {\n  background: none; border: 1px dashed var(--border); color: var(--muted);\n  border-radius: 10px; padding: 6px 14px; font-size: 12px; cursor: pointer;\n}\n#hist-more button:hover:not(:disabled) { color: var(--text); border-color: var(--accent); background: var(--card); }\n#hist-more button:disabled { opacity: .65; cursor: default; }",
+ "applied_marker": "#hist-more { max-width: 820px;"
+}

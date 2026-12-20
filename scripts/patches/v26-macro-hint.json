@@ -1,0 +1,1 @@
+{"id": "V26-MACRO-HINT", "description": "dispatch-chief.md §五：派活后先回宏观提示（N 个任务 / T-xxx 第 X/Y 步 / 正在沟通），长报告不平铺主对话、收进 outcomes（V2-6）", "file": "runtime/plugins/assets/prompts/dispatch-chief.md", "anchor_file": "blocks/v26-macro-anchor.txt", "patch_file": "blocks/v26-macro-patch.txt", "applied_marker": "派活后先回一句宏观提示（硬规则，不许跳过）"}

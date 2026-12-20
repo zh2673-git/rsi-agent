@@ -1,0 +1,8 @@
+{
+ "id": "SCROLL-01-AUTOSCROLL-PIN",
+ "description": "app-core.js：区分程序置底 scroll() 与用户上滚的 scroll 事件——修复快速重放期 scroll 事件竞态把 feedPinned 误判成 false（首屏/加载更早后停在半截、不贴底）",
+ "file": "runtime/crates/host/web-dist/vendor/app-core.js",
+ "anchor": "function scroll() { const s = $(\"stream\"); s.scrollTop = s.scrollHeight; }\n// 页面级跟随（R12）：事件流增长时 #stream 贴底滚动；用户上滚即暂停，距底 <64px 视为\n// 回到底部自动恢复。scrollFeed 供事件驱动路径调用（过程框内滑动、产物/来源卡追加、\n// 正文流式），与 scroll()（强制置底，用于发送消息等用户主动动作）区分。\nlet feedPinned = true;\n$(\"stream\").addEventListener(\"scroll\", () => {\n  const s = $(\"stream\");\n  feedPinned = s.scrollHeight - s.scrollTop - s.clientHeight < 64;\n}, { passive: true });",
+ "patch": "let autoScrolling = false;\nfunction scroll() { const s = $(\"stream\"); autoScrolling = true; s.scrollTop = s.scrollHeight; }\n// 页面级跟随（R12）：事件流增长时 #stream 贴底滚动；用户上滚即暂停，距底 <64px 视为\n// 回到底部自动恢复。scrollFeed 供事件驱动路径调用（过程框内滑动、产物/来源卡追加、\n// 正文流式），与 scroll()（强制置底，用于发送消息等用户主动动作）区分。\nlet feedPinned = true;\n$(\"stream\").addEventListener(\"scroll\", () => {\n  // 2026-12-20：程序置底触发的 scroll 事件是异步派发的，重放期内容还在增长，等事件到达时\n  // 距底早已 >64px，会被误判成「用户上滚」→ feedPinned=false → 首屏/加载更早后不贴底。\n  // 用 autoScrolling 标记吞掉自己触发的 scroll 事件，只有真实用户滚动才改 feedPinned。\n  if (autoScrolling) { autoScrolling = false; return; }\n  const s = $(\"stream\");\n  feedPinned = s.scrollHeight - s.scrollTop - s.clientHeight < 64;\n}, { passive: true });",
+ "applied_marker": "if (autoScrolling) { autoScrolling = false; return; }"
+}

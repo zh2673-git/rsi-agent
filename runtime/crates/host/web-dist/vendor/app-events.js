@@ -28,6 +28,7 @@ function render(ev) {
   }
   switch (ev.type) {
     case "user": {
+      if (statusEl.textContent === "出错") setStatus(""); // 新回合清掉上一轮遗留的「出错」（重放旧 error 事件后 header 不再永久显示出错）
       doneSids.clear(); // 新回合开始：作废上一回合标记，防止同 round sid 碰撞误伤新回合流式
       processBox = processBody = processThink = null; // 过程链框按用户回合划分
       subBoxes.clear(); // 子代理框按用户回合划分（引用随 DOM 重建，旧引用弃用）
@@ -216,6 +217,10 @@ function render(ev) {
 // host 在重放阶段只推持久 trace 事件、不推流式旁路（最终 assistant 已含完整内容），catch up 后才推 stream_*。
 // 这样刷新/重连都只补增量：既不叠加重复气泡，也不整段重绘。
 let es = null, lastAfter = 0, reconnectTimer = null;
+// 2026-12-20：首屏只回放最近 REPLAY_TAIL 条（长 trace 全量重放会卡死页面）。firstAfter
+// 记录当前 feed 里最早一条事件的游标；>1 说明更早历史还在 trace 里，顶部「加载更早」
+// 按钮据此出现并往前翻页（整段重放，不动数据）。
+let firstAfter = 0;
 
 // P7 会话重置集中化：首屏/切换会话/回滚后的全量清场，过去是 connect(0) 里一行 20+ 变量的
 // 手工链（跨模块直改 app-stream/app-files 内部状态），任何一处漏登记就是串台 bug。
@@ -224,6 +229,7 @@ function resetSessionFeed() {
   feed.innerHTML = "";
   pending.clear();
   lastAfter = 0;
+  firstAfter = 0;
   preciseCursor = false;             // Q 轮：重放回到近似计数口径，收到 cursor 帧后才转精确
   doneSids.clear();
   resetStreamState();   // app-stream.js：流式句柄 + 过程框 + 回合卡 + 子代理框 + 缓冲
@@ -237,7 +243,7 @@ function resetSessionFeed() {
   turnFcBox = null;
 }
 
-function connect(after, useCache) {
+function connect(after, useCache, noTail) {
   const cached = useCache && after === undefined ? restoreSessionFeed(session) : null;
   after = after || (cached ? cached.cursor : 0);
   if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
@@ -248,7 +254,7 @@ function connect(after, useCache) {
   // 长 trace 首屏全量重放会把浏览器主线程卡死（main 实测 7 万事件/140MB → 页面无响应、
   // 发消息不显示）：after=0 时只回放最后 REPLAY_TAIL 条，更早历史仍留在 trace 里。
   const REPLAY_TAIL = 600;
-  es = new EventSource(`/api/events?session=${encodeURIComponent(session)}&after=${after}` + (after === 0 ? `&tail=${REPLAY_TAIL}` : ""));
+  es = new EventSource(`/api/events?session=${encodeURIComponent(session)}&after=${after}` + (after === 0 && !noTail ? `&tail=${REPLAY_TAIL}` : ""));
   bindQueueUI(); syncRunUI();
   es.onopen = () => { connEl.classList.add("live"); setStatus(""); };
   // onerror 同时会收到「连接错误」和「服务端 event: error 帧」：带 data 的是业务错误帧，
@@ -274,12 +280,66 @@ function connect(after, useCache) {
     // 跨批/跳帧时前端自增计数会漂，切回缓存会话就会重放重复气泡。
     if (ev && typeof ev.cursor === "number" && ev.cursor >= 0) {
       lastAfter = ev.cursor; preciseCursor = true;
+      if (firstAfter === 0 || ev.cursor < firstAfter) { firstAfter = ev.cursor; queueHistMore(); }
     } else if (ev && ev.type && !String(ev.type).startsWith("stream_") && !preciseCursor) {
       lastAfter++; // 无 cursor 字段的旧服务端：退回自增近似
     }
     if (ev) delete ev.cursor;           // 渲染层不感知游标字段
     try { render(ev); } catch (e) { console.warn("render failed:", ev?.type, e); } // 单事件渲染异常不拖垮游标与后续事件
   };
+}
+
+// ── 加载更早历史（2026-12-20）──────────────────────────────────────────────────
+// 首屏只回放最近 REPLAY_TAIL 条事件（长 trace 全量重放会卡死页面）。更早的事件仍在
+// trace 里：feed 顶部按需出现「加载更早历史」按钮，点击后把重放起点往前挪一页并
+// 整段重放（resetSessionFeed + connect(更早游标, false, true)），与首屏重放走同一条
+// 状态机路径；HIST_MAX_WINDOW 限制单次重放窗口，避免又慢到像卡死。
+const HIST_PAGE = 1500;        // 每页往前多回放多少条事件（约 50 个回合）
+const HIST_MAX_WINDOW = 6000;  // 单次整段重放上限（约 2 天 / 220 个回合）
+let histMoreEl = null, histMoreQueued = false;
+function histMoreBox() {
+  if (histMoreEl && histMoreEl.isConnected) return histMoreEl;
+  const stream = $("stream");
+  if (!stream) return null;
+  histMoreEl = el(`<div id="hist-more" hidden><button type="button"></button></div>`);
+  const feedEl = $("feed");
+  if (feedEl && feedEl.parentNode === stream) stream.insertBefore(histMoreEl, feedEl);
+  else stream.appendChild(histMoreEl);
+  histMoreEl.querySelector("button").onclick = loadEarlier;
+  return histMoreEl;
+}
+function queueHistMore() {
+  if (histMoreQueued) return;
+  histMoreQueued = true;
+  requestAnimationFrame(() => { histMoreQueued = false; renderHistMore(); });
+}
+function renderHistMore() {
+  const box = histMoreBox();
+  if (!box) return;
+  const rest = firstAfter > 1 ? firstAfter - 1 : 0;
+  if (!rest) { box.hidden = true; return; }
+  box.hidden = false;
+  const btn = box.querySelector("button");
+  const startAfter = Math.max(0, firstAfter - 1 - HIST_PAGE);
+  if (lastAfter - startAfter > HIST_MAX_WINDOW) {
+    btn.disabled = true;
+    btn.textContent = `已展开最近约 ${HIST_MAX_WINDOW} 条事件；更早还有 ${rest} 条，仍在 trace 里未加载`;
+    return;
+  }
+  btn.disabled = false;
+  btn.textContent = `加载更早历史（还有 ${rest} 条更早事件）`;
+  btn.title = "从 trace 往前多回放一页；历史不会丢，只是重新渲染更长的窗口";
+}
+function loadEarlier() {
+  if (!firstAfter || firstAfter <= 1) return;
+  const startAfter = Math.max(0, firstAfter - 1 - HIST_PAGE);
+  if (startAfter >= firstAfter - 1) return;
+  if (lastAfter - startAfter > HIST_MAX_WINDOW) return;
+  const btn = histMoreEl && histMoreEl.querySelector("button");
+  if (btn) btn.disabled = true;
+  setStatus("正在加载更早历史…");
+  resetSessionFeed();
+  connect(startAfter, false, true);
 }
 connect();
 // W17：实例名徽章随启动渲染（loadConfig 仅在打开设置/保存时触发，启动路径须单独补）

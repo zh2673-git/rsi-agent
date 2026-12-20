@@ -76,6 +76,7 @@ function snapshotSessionFeed(sid) {
   sessionCache.set(sid, {
     nodes,
     cursor: lastAfter,
+    firstAfter,
     scrollTop: ($("stream") || {}).scrollTop ?? 0,
     userTurns: userTurns.map((u) => ({ ...u, atts: (u.atts || []).slice() })),
     doneSids: [...doneSids],
@@ -94,6 +95,7 @@ function restoreSessionFeed(sid) {
   resetSessionFeed();                    // 集中重置（P7），随后覆盖纯数据状态
   feed.replaceChildren(...c.nodes);       // 搬移活节点：expando / 事件闭包原样保留
   lastAfter = c.cursor || 0;
+  firstAfter = c.firstAfter || 0;
   preciseCursor = lastAfter > 0;
   userTurns = c.userTurns || [];
   doneSids.clear();

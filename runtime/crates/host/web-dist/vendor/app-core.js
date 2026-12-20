@@ -271,12 +271,17 @@ feed.addEventListener("click", (e) => {
 });
 
 function el(html) { const d = document.createElement("div"); d.innerHTML = html; return d.firstElementChild; }
-function scroll() { const s = $("stream"); s.scrollTop = s.scrollHeight; }
+let autoScrolling = false;
+function scroll() { const s = $("stream"); autoScrolling = true; s.scrollTop = s.scrollHeight; }
 // 页面级跟随（R12）：事件流增长时 #stream 贴底滚动；用户上滚即暂停，距底 <64px 视为
 // 回到底部自动恢复。scrollFeed 供事件驱动路径调用（过程框内滑动、产物/来源卡追加、
 // 正文流式），与 scroll()（强制置底，用于发送消息等用户主动动作）区分。
 let feedPinned = true;
 $("stream").addEventListener("scroll", () => {
+  // 2026-12-20：程序置底触发的 scroll 事件是异步派发的，重放期内容还在增长，等事件到达时
+  // 距底早已 >64px，会被误判成「用户上滚」→ feedPinned=false → 首屏/加载更早后不贴底。
+  // 用 autoScrolling 标记吞掉自己触发的 scroll 事件，只有真实用户滚动才改 feedPinned。
+  if (autoScrolling) { autoScrolling = false; return; }
   const s = $("stream");
   feedPinned = s.scrollHeight - s.scrollTop - s.clientHeight < 64;
 }, { passive: true });

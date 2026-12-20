@@ -1,0 +1,8 @@
+{
+ "id": "HIST-01A-STREAM-CSS",
+ "description": "style.css：恢复被 v2 补丁误删的 #stream 基础规则（flex:1 / min-width:0 / overflow-y:auto）——修复对话列缩在左侧、无法滚动只能看到末尾一段",
+ "file": "runtime/crates/host/web-dist/style.css",
+ "anchor": "/* ── 统一任务视图 v2（只改静态文件，刷新即生效）────────────────────────────────\n   左栏只留「任务」：#session-tree 整块不再显示；#dispatch-list 的 P7 合并态\n   已把在办并进任务卡，这里只保留一行摘要。不要碰 #stream 的横向滚动护栏。 */\n#session-tree { display: none !important; }",
+ "patch": "/* 2026-12-20 修复：v2 补丁整段替换时误删了 #stream 的基础规则（flex:1 / min-width:0 /\n   overflow-y:auto），导致对话列缩成 800px 贴在主区最左、且不能纵向滚动（只能看到末尾\n   一段）。原样恢复。 */\n#stream { flex: 1; min-width: 0; overflow-x: hidden; overflow-y: auto; padding: 22px 0; }\n\n/* ── 统一任务视图 v2（只改静态文件，刷新即生效）────────────────────────────────\n   左栏只留「任务」：#session-tree 整块不再显示；#dispatch-list 的 P7 合并态\n   已把在办并进任务卡，这里只保留一行摘要。不要碰 #stream 的横向滚动护栏。 */\n#session-tree { display: none !important; }",
+ "applied_marker": "2026-12-20 修复：v2 补丁整段替换时误删了 #stream"
+}
