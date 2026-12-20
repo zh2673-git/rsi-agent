@@ -1,0 +1,4 @@
+        // session 名允许的字符集（群会话带 # 前缀）
+        assert_eq!(parse_trace_query("session=%23to-fake-worker").unwrap().0, "#to-fake-worker");
+    }
+}

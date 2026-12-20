@@ -1,0 +1,8 @@
+{
+  "id": "sp3-compact-trigger",
+  "description": "提速：repo config.json 的 compact_trigger 80→120（减少条数闸触发的 LLM 摘要调用；token 闸 CTX_BUDGET_TOKENS=64K 仍兜底）。",
+  "file": "config.json",
+  "anchor": "\"compact_trigger\": 80,",
+  "patch": "\"compact_trigger\": 120,",
+  "applied_marker": "\"compact_trigger\": 120,"
+}

@@ -1,0 +1,118 @@
+// P4：trace 行索引（假分页治理）。trace.read 过去每次轮询（网关 300ms 一次）全文件重读
+// + 全行 JSON.parse（O(全文件)）；大 trace（5MB+）下每 300ms 一次全量解析纯烧 CPU。
+// 增量索引缓存 = {已扫描字节位置, mtimeMs, 各事件行字节偏移, 已加载技能}：
+// - 文件未变 → 直接复用（O(1)）；
+// - 文件只追加（size 增长且边界签名一致）→ 仅扫描新增尾部（O(新增字节)）；
+// - 文件变短 / 内容被改写（如回滚 truncate）→ 全量重建一次。
+// session.skills 的技能集合同样随索引增量维护：过去每轮对话都重扫完整 trace（144MB
+// 的 main.jsonl 实测约 1s/轮且随文件线性增长），现在稳态只扫新增尾部。
+// 末尾未以换行结束的半行不索引（并发写入的瞬时态），留待下次追加后一起处理。
+type TraceIndex = {
+  scanned: number; // 已处理到的字节位置（最后一个完整行之后）
+  mtimeMs: number;
+  offsets: number[]; // 有效事件行的起始字节偏移
+  skills: string[]; // skill_loaded 技能名（去重保序）
+  tailSig: string; // scanned 前最多 64 字节的签名，用于识别文件被截断后重新增长
+};
+const traceIdx = new Map<string, TraceIndex>();
+
+function traceTailSig(file: string, end: number): string {
+  if (end <= 0) return "";
+  const start = Math.max(0, end - 64);
+  const len = end - start;
+  const fd = fs.openSync(file, "r");
+  try {
+    const buf = Buffer.alloc(len);
+    const n = fs.readSync(fd, buf, 0, len, start);
+    return buf.subarray(0, n).toString("utf8");
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+/// 扫描 [base, end) 内以 \n 结尾的完整行：有效事件偏移追加进 offsets，skill_loaded
+/// 技能名追加进 skills（去重保序）。返回最后处理到的字节位置（未完结的半行不计入）。
+function scanTraceRange(
+  file: string,
+  base: number,
+  end: number,
+  offsets: number[],
+  skills: string[],
+  seen: Set<string>,
+): number {
+  if (end <= base) return base;
+  const fd = fs.openSync(file, "r");
+  let buf: Buffer;
+  try {
+    buf = Buffer.alloc(end - base);
+    let read = 0;
+    while (read < buf.length) {
+      const n = fs.readSync(fd, buf, read, buf.length - read, base + read);
+      if (n <= 0) break;
+      read += n;
+    }
+    if (read < buf.length) buf = buf.subarray(0, read);
+  } finally {
+    fs.closeSync(fd);
+  }
+  let lineStart = 0;
+  let consumed = base;
+  for (let i = 0; i < buf.length; i++) {
+    if (buf[i] !== 0x0a) continue;
+    const raw = buf.toString("utf8", lineStart, i).trim();
+    if (raw) {
+      try {
+        const ev = JSON.parse(raw) as { type?: unknown; skill?: unknown } | null;
+        offsets.push(base + lineStart);
+        if (
+          ev &&
+          ev.type === "skill_loaded" &&
+          typeof ev.skill === "string" &&
+          ev.skill.length > 0 &&
+          !seen.has(ev.skill)
+        ) {
+          seen.add(ev.skill);
+          skills.push(ev.skill);
+        }
+      } catch {
+        /* 损坏行（半行写入容忍）：不进索引 */
+      }
+    }
+    consumed = base + i + 1;
+    lineStart = i + 1;
+  }
+  return consumed;
+}
+
+function traceIndex(file: string): TraceIndex {
+  const st = fs.statSync(file);
+  const hit = traceIdx.get(file);
+  if (hit && hit.scanned === st.size && hit.mtimeMs === st.mtimeMs) return hit;
+  if (hit && st.size > hit.scanned && traceTailSig(file, hit.scanned) === hit.tailSig) {
+    // 仅尾部追加：只扫描新增区间（O(新增)），技能集合同步增量更新。
+    const seen = new Set<string>(hit.skills);
+    const scanned = scanTraceRange(file, hit.scanned, st.size, hit.offsets, hit.skills, seen);
+    hit.scanned = scanned;
+    hit.mtimeMs = st.mtimeMs;
+    hit.tailSig = traceTailSig(file, scanned);
+    return hit;
+  }
+  // 首次读取 / 文件被截断或改写：全量重建一次。
+  const offsets: number[] = [];
+  const skills: string[] = [];
+  const seen = new Set<string>();
+  const scanned = scanTraceRange(file, 0, st.size, offsets, skills, seen);
+  const idx: TraceIndex = {
+    scanned,
+    mtimeMs: st.mtimeMs,
+    offsets,
+    skills,
+    tailSig: traceTailSig(file, scanned),
+  };
+  traceIdx.set(file, idx);
+  return idx;
+}
+
+function traceOffsets(file: string): number[] {
+  return traceIndex(file).offsets;
+}

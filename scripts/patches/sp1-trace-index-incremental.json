@@ -1,0 +1,8 @@
+{
+  "id": "sp1-trace-index-incremental",
+  "description": "提速：trace 行索引由「每次增长全量重建」改为增量扫描（只扫新增尾部，O(新增字节)），并随索引维护 skill_loaded 技能集合；截断/改写时回退全量重建。",
+  "file": "runtime/plugins/memory/memory_plugin.ts",
+  "anchor_file": "blocks/sp1-trace-index-anchor.txt",
+  "patch_file": "blocks/sp1-trace-index-patch.txt",
+  "applied_marker": "type TraceIndex = {"
+}

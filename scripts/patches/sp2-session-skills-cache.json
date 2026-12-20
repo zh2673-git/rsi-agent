@@ -1,0 +1,8 @@
+{
+  "id": "sp2-session-skills-cache",
+  "description": "提速：session.skills 直接复用增量索引里维护的技能集合，不再逐行 open/read 整份 trace（144MB 实测 ~1s/轮 → 稳态 O(新增字节)）。",
+  "file": "runtime/plugins/memory/memory_plugin.ts",
+  "anchor_file": "blocks/sp2-session-skills-anchor.txt",
+  "patch_file": "blocks/sp2-session-skills-patch.txt",
+  "applied_marker": "const idx = traceIndex(file);"
+}

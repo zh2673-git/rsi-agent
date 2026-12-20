@@ -1,0 +1,21 @@
+        // M2：session.skills —— 会话级已加载技能集合。
+        //
+        // 技能集随增量索引（traceIndex）维护：仍覆盖**完整** trace（不是只看第一页；
+        // 过去 agent-loop 用 trace.read(after=0) 只读第一页，长 trace 里第 800 条之后
+        // 的 skill_loaded 会被漏掉），但不再每次调用都逐行 open/read 整份 trace——
+        // 那在 144MB 的 main.jsonl 上实测约 1s/轮且随文件线性增长。现在与 trace.read /
+        // trace.meta 共享同一份增量索引，稳态只扫新增尾部（O(新增字节)）。
+        // 返回去重、保持首次出现顺序的技能名（type==="skill_loaded" 且 skill 为非空字符串）。
+        if (op === "session.skills") {
+          const file = traceFile(sessionId);
+          let skills: string[] = [];
+          let total = 0;
+          try {
+            const idx = traceIndex(file);
+            total = idx.offsets.length;
+            skills = idx.skills.slice();
+          } catch {
+            /* 尚无 trace 文件 → 空集合 */
+          }
+          return { ok: true, skills, total_events: total };
+        }

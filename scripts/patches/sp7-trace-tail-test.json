@@ -1,0 +1,8 @@
+{
+  "id": "sp7-trace-tail-test",
+  "description": "测试：/api/trace 尾部读取与整文件扫描逐字段一致（跨窗口、末行半行、缺失文件、limit 超总条数）。",
+  "file": "runtime/crates/host/src/web/api/trace.rs",
+  "anchor_file": "blocks/sp7-trace-tail-test-anchor.txt",
+  "patch_file": "blocks/sp7-trace-tail-test-patch.txt",
+  "applied_marker": "fn read_tail_items_matches_full_scan_across_windows()"
+}

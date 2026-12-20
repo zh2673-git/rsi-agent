@@ -1,0 +1,8 @@
+{
+  "id": "sp4-config-example-compact",
+  "description": "提速：config.example.json（新装种子）的 compact_trigger 40→120，与调优后的配置一致。",
+  "file": "config.example.json",
+  "anchor": "\"compact_trigger\": 40,",
+  "patch": "\"compact_trigger\": 120,",
+  "applied_marker": "\"compact_trigger\": 120,"
+}

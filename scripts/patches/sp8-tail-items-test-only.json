@@ -1,0 +1,8 @@
+{
+  "id": "sp8-tail-items-test-only",
+  "description": "清理：tail_items 仅剩单测参照，标 #[cfg(test)] 消除 release 构建 dead_code 告警。",
+  "file": "runtime/crates/host/src/web/api/trace.rs",
+  "anchor": "fn tail_items(text: &str, limit: usize) -> Vec<Value> {\n    let mut items: Vec<Value> = text.lines().filter_map(parse_event_line).collect();",
+  "patch": "#[cfg(test)]\nfn tail_items(text: &str, limit: usize) -> Vec<Value> {\n    let mut items: Vec<Value> = text.lines().filter_map(parse_event_line).collect();",
+  "applied_marker": "#[cfg(test)]\nfn tail_items(text: &str, limit: usize) -> Vec<Value> {"
+}

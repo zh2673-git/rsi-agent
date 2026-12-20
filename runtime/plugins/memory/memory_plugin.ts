@@ -123,30 +123,121 @@ function persist(sessionId: string, msgs: Msg[]): void {
 
 // P4：trace 行索引（假分页治理）。trace.read 过去每次轮询（网关 300ms 一次）全文件重读
 // + 全行 JSON.parse（O(全文件)）；大 trace（5MB+）下每 300ms 一次全量解析纯烧 CPU。
-// sidecar 缓存 = {文件size, mtimeMs, 各事件行字节偏移}：两者与当前文件一致 → 按偏移
-// 随机直读所需页（O(页)）；文件有增长 → 全量重建一次并写回（生成期仍 O(N)，稳态 O(1)）。
-const traceIdx = new Map<string, { size: number; mtimeMs: number; offsets: number[] }>();
+// 增量索引缓存 = {已扫描字节位置, mtimeMs, 各事件行字节偏移, 已加载技能}：
+// - 文件未变 → 直接复用（O(1)）；
+// - 文件只追加（size 增长且边界签名一致）→ 仅扫描新增尾部（O(新增字节)）；
+// - 文件变短 / 内容被改写（如回滚 truncate）→ 全量重建一次。
+// session.skills 的技能集合同样随索引增量维护：过去每轮对话都重扫完整 trace（144MB
+// 的 main.jsonl 实测约 1s/轮且随文件线性增长），现在稳态只扫新增尾部。
+// 末尾未以换行结束的半行不索引（并发写入的瞬时态），留待下次追加后一起处理。
+type TraceIndex = {
+  scanned: number; // 已处理到的字节位置（最后一个完整行之后）
+  mtimeMs: number;
+  offsets: number[]; // 有效事件行的起始字节偏移
+  skills: string[]; // skill_loaded 技能名（去重保序）
+  tailSig: string; // scanned 前最多 64 字节的签名，用于识别文件被截断后重新增长
+};
+const traceIdx = new Map<string, TraceIndex>();
 
-function traceOffsets(file: string): number[] {
-  const st = fs.statSync(file);
-  const hit = traceIdx.get(file);
-  if (hit && hit.size === st.size && hit.mtimeMs === st.mtimeMs) return hit.offsets;
-  const offsets: number[] = [];
-  let offset = 0;
-  for (const line of fs.readFileSync(file, "utf8").split("\n")) {
-    const t = line.trim();
-    if (t) {
+function traceTailSig(file: string, end: number): string {
+  if (end <= 0) return "";
+  const start = Math.max(0, end - 64);
+  const len = end - start;
+  const fd = fs.openSync(file, "r");
+  try {
+    const buf = Buffer.alloc(len);
+    const n = fs.readSync(fd, buf, 0, len, start);
+    return buf.subarray(0, n).toString("utf8");
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+/// 扫描 [base, end) 内以 \n 结尾的完整行：有效事件偏移追加进 offsets，skill_loaded
+/// 技能名追加进 skills（去重保序）。返回最后处理到的字节位置（未完结的半行不计入）。
+function scanTraceRange(
+  file: string,
+  base: number,
+  end: number,
+  offsets: number[],
+  skills: string[],
+  seen: Set<string>,
+): number {
+  if (end <= base) return base;
+  const fd = fs.openSync(file, "r");
+  let buf: Buffer;
+  try {
+    buf = Buffer.alloc(end - base);
+    let read = 0;
+    while (read < buf.length) {
+      const n = fs.readSync(fd, buf, read, buf.length - read, base + read);
+      if (n <= 0) break;
+      read += n;
+    }
+    if (read < buf.length) buf = buf.subarray(0, read);
+  } finally {
+    fs.closeSync(fd);
+  }
+  let lineStart = 0;
+  let consumed = base;
+  for (let i = 0; i < buf.length; i++) {
+    if (buf[i] !== 0x0a) continue;
+    const raw = buf.toString("utf8", lineStart, i).trim();
+    if (raw) {
       try {
-        JSON.parse(t);
-        offsets.push(offset);
+        const ev = JSON.parse(raw) as { type?: unknown; skill?: unknown } | null;
+        offsets.push(base + lineStart);
+        if (
+          ev &&
+          ev.type === "skill_loaded" &&
+          typeof ev.skill === "string" &&
+          ev.skill.length > 0 &&
+          !seen.has(ev.skill)
+        ) {
+          seen.add(ev.skill);
+          skills.push(ev.skill);
+        }
       } catch {
         /* 损坏行（半行写入容忍）：不进索引 */
       }
     }
-    offset += Buffer.byteLength(line + "\n", "utf8");
+    consumed = base + i + 1;
+    lineStart = i + 1;
   }
-  traceIdx.set(file, { size: st.size, mtimeMs: st.mtimeMs, offsets });
-  return offsets;
+  return consumed;
+}
+
+function traceIndex(file: string): TraceIndex {
+  const st = fs.statSync(file);
+  const hit = traceIdx.get(file);
+  if (hit && hit.scanned === st.size && hit.mtimeMs === st.mtimeMs) return hit;
+  if (hit && st.size > hit.scanned && traceTailSig(file, hit.scanned) === hit.tailSig) {
+    // 仅尾部追加：只扫描新增区间（O(新增)），技能集合同步增量更新。
+    const seen = new Set<string>(hit.skills);
+    const scanned = scanTraceRange(file, hit.scanned, st.size, hit.offsets, hit.skills, seen);
+    hit.scanned = scanned;
+    hit.mtimeMs = st.mtimeMs;
+    hit.tailSig = traceTailSig(file, scanned);
+    return hit;
+  }
+  // 首次读取 / 文件被截断或改写：全量重建一次。
+  const offsets: number[] = [];
+  const skills: string[] = [];
+  const seen = new Set<string>();
+  const scanned = scanTraceRange(file, 0, st.size, offsets, skills, seen);
+  const idx: TraceIndex = {
+    scanned,
+    mtimeMs: st.mtimeMs,
+    offsets,
+    skills,
+    tailSig: traceTailSig(file, scanned),
+  };
+  traceIdx.set(file, idx);
+  return idx;
+}
+
+function traceOffsets(file: string): number[] {
+  return traceIndex(file).offsets;
 }
 
 // X3（首屏性能，实测 67x）：每条事件都读满 1MB 的代价。
@@ -156,22 +247,20 @@ function traceOffsets(file: string): number[] {
 // 实测 32s，页面打开看到的就是长时间空白。
 // 索引 (traceOffsets) 本来就有下一行的字节偏移，传进来即可按行长精确读：
 // 单批 1757ms → 26ms。`end` 缺省（末行 / 未知）时才退回原来的 1MB 上限。
-function readEventLine(file: string, off: number, end?: number): unknown {
-  const fd = fs.openSync(file, "r");
+// 提速：由调用方持有已打开的 fd 与文件大小（整页只 open/close 一次）。
+// 旧实现每条事件都 openSync + fstatSync + closeSync，Windows 下实测约 0.6ms/条，
+// 800 条/页 ≈ 0.5s，主 trace 全量重放 90 页要 ~48s。
+function readEventLine(fd: number, size: number, off: number, end?: number): unknown {
+  const cap = Math.min(1 << 20, size - off); // 单事件上限 1MB（与分页字节预算同量级）
+  if (cap <= 0) return null;
+  const len = end !== undefined && end > off ? Math.min(end - off, cap) : cap;
+  const buf = Buffer.alloc(len);
+  fs.readSync(fd, buf, 0, len, off);
+  const t = buf.toString("utf8").split("\n")[0].trim();
   try {
-    const cap = Math.min(1 << 20, fs.fstatSync(fd).size - off); // 单事件上限 1MB（与分页字节预算同量级）
-    if (cap <= 0) return null;
-    const len = end !== undefined && end > off ? Math.min(end - off, cap) : cap;
-    const buf = Buffer.alloc(len);
-    fs.readSync(fd, buf, 0, len, off);
-    const t = buf.toString("utf8").split("\n")[0].trim();
-    try {
-      return JSON.parse(t);
-    } catch {
-      return null;
-    }
-  } finally {
-    fs.closeSync(fd);
+    return JSON.parse(t);
+  } catch {
+    return null;
   }
 }
 
@@ -491,19 +580,28 @@ export const memoryPlugin: Plugin = {
           const events: unknown[] = [];
           let bytes = 0;
           let cursor = after;
-          while (cursor < total && events.length < MAX_EVENTS) {
-            // X3：传入下一条事件的起始偏移，readEventLine 据此只读本行字节
-            // （末条无后继 → 传 undefined，退回文件尾/1MB 上限）。
-            const ev = readEventLine(file, offsets[cursor], offsets[cursor + 1]);
-            if (ev === null) {
-              cursor++;
-              continue;
+          if (cursor < total && events.length < MAX_EVENTS) {
+            // 提速：整页只开一次 fd（旧实现每条事件 open/read/close 一次）。
+            const fd = fs.openSync(file, "r");
+            try {
+              const fileSize = fs.fstatSync(fd).size;
+              while (cursor < total && events.length < MAX_EVENTS) {
+                // X3：传入下一条事件的起始偏移，readEventLine 据此只读本行字节
+                // （末条无后继 → 传 undefined，退回文件尾/1MB 上限）。
+                const ev = readEventLine(fd, fileSize, offsets[cursor], offsets[cursor + 1]);
+                if (ev === null) {
+                  cursor++;
+                  continue;
+                }
+                const size = Buffer.byteLength(JSON.stringify(ev), "utf8") + 1;
+                if (events.length > 0 && bytes + size > MAX_BYTES) break;
+                events.push(ev);
+                bytes += size;
+                cursor++;
+              }
+            } finally {
+              fs.closeSync(fd);
             }
-            const size = Buffer.byteLength(JSON.stringify(ev), "utf8") + 1;
-            if (events.length > 0 && bytes + size > MAX_BYTES) break;
-            events.push(ev);
-            bytes += size;
-            cursor++;
           }
           return { ok: true, events, next: cursor };
         }
@@ -550,30 +648,24 @@ export const memoryPlugin: Plugin = {
         }
         // M2：session.skills —— 会话级已加载技能集合。
         //
-        // 走 traceOffsets + readEventLine 扫描**完整** trace（不是只看第一页）：过去
-        // agent-loop 用 trace.read(after=0) 只读第一页，长 trace 里第 800 条之后的
-        // skill_loaded 会被漏掉。技能状态是「会话级事实」，应由 Memory 从 trace 这个
-        // 唯一真相源汇总后提供给编排层，而不是把 trace 内部分页细节泄漏给 agent-loop。
+        // 技能集随增量索引（traceIndex）维护：仍覆盖**完整** trace（不是只看第一页；
+        // 过去 agent-loop 用 trace.read(after=0) 只读第一页，长 trace 里第 800 条之后
+        // 的 skill_loaded 会被漏掉），但不再每次调用都逐行 open/read 整份 trace——
+        // 那在 144MB 的 main.jsonl 上实测约 1s/轮且随文件线性增长。现在与 trace.read /
+        // trace.meta 共享同一份增量索引，稳态只扫新增尾部（O(新增字节)）。
         // 返回去重、保持首次出现顺序的技能名（type==="skill_loaded" 且 skill 为非空字符串）。
         if (op === "session.skills") {
           const file = traceFile(sessionId);
-          const skills = new Set<string>();
+          let skills: string[] = [];
           let total = 0;
           try {
-            const offsets = traceOffsets(file);
-            total = offsets.length;
-            for (let i = 0; i < offsets.length; i++) {
-              const ev = readEventLine(file, offsets[i], offsets[i + 1]);
-              if (ev === null) continue;
-              const e = ev as { type?: unknown; skill?: unknown };
-              if (e.type === "skill_loaded" && typeof e.skill === "string" && e.skill.length > 0) {
-                skills.add(e.skill);
-              }
-            }
+            const idx = traceIndex(file);
+            total = idx.offsets.length;
+            skills = idx.skills.slice();
           } catch {
             /* 尚无 trace 文件 → 空集合 */
           }
-          return { ok: true, skills: Array.from(skills), total_events: total };
+          return { ok: true, skills, total_events: total };
         }
         return err(`unknown op: ${String(op)}`);
       }

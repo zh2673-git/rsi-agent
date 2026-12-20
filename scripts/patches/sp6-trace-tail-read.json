@@ -1,0 +1,8 @@
+{
+  "id": "sp6-trace-tail-read",
+  "description": "提速：/api/trace 只读文件尾部取最后 limit 条事件（按 64KB 起倍增窗口，够数即停），不再整文件 read_to_string + 逐行 parse（144MB main.jsonl 约 0.6s/次 → 与文件总大小无关）。",
+  "file": "runtime/crates/host/src/web/api/trace.rs",
+  "anchor_file": "blocks/sp6-trace-tail-anchor.txt",
+  "patch_file": "blocks/sp6-trace-tail-patch.txt",
+  "applied_marker": "fn read_tail_items(path: &std::path::Path, limit: usize) -> Vec<Value> {"
+}

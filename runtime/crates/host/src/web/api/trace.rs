@@ -79,31 +79,87 @@ fn parse_trace_query(query: &str) -> Result<(String, usize), Value> {
     Ok((session, limit))
 }
 
+/// 单行事件解析：坏行/空行 → None；透传全部字段并补 `kind`（= 原始 `type`）。
+fn parse_event_line(line: &str) -> Option<Value> {
+    let l = line.trim();
+    if l.is_empty() {
+        return None;
+    }
+    let mut ev: Value = serde_json::from_str(l).ok()?;
+    if let Some(obj) = ev.as_object_mut() {
+        if !obj.contains_key("kind") {
+            let kind = obj.get("type").cloned().unwrap_or(Value::Null);
+            obj.insert("kind".to_string(), kind);
+        }
+    }
+    Some(ev)
+}
+
 /// 从 jsonl 正文取**最后 `limit` 条**事件，保持时间正序（行序即时间序）。
 ///
 /// 每条 item 透传原始事件的**全部字段**（不裁剪成只剩类型——UI 要正文、工具名、耗时），
 /// 并补一个 `kind`（= 原始 `type`），让前端统一按 `kind` 渲染而不必知道落盘键叫 `type`。
 /// 坏行跳过而不是整体失败：trace 尾部可能正被另一个进程追加写入，半行是常态。
+#[cfg(test)]
 fn tail_items(text: &str, limit: usize) -> Vec<Value> {
-    let mut items: Vec<Value> = text
-        .lines()
-        .filter(|l| !l.trim().is_empty())
-        .filter_map(|l| serde_json::from_str::<Value>(l.trim()).ok())
-        .map(|mut ev| {
-            if let Some(obj) = ev.as_object_mut() {
-                if !obj.contains_key("kind") {
-                    let kind = obj.get("type").cloned().unwrap_or(Value::Null);
-                    obj.insert("kind".to_string(), kind);
-                }
-            }
-            ev
-        })
-        .collect();
+    let mut items: Vec<Value> = text.lines().filter_map(parse_event_line).collect();
     let total = items.len();
     if total > limit {
         items = items.split_off(total - limit);
     }
     items
+}
+
+/// 只读文件尾部取最后 `limit` 条有效事件（时间正序），不整文件载入。
+///
+/// 为什么不再 `read_to_string` 整份 trace（实测依据）：main.jsonl 已 144MB / 7.1 万条，
+/// 每次打开黑盒（或前端刷新）都整文件读入 + 逐行 JSON.parse，实测约 0.6s 阻塞宿主工作
+/// 线程且随文件线性增长；而 UI 只要最后 N 条（limit ≤ 2000）。从文件尾按 64KB 起倍增
+/// 读窗口，够 limit 条就停——复杂度 O(limit × 行长)，与 trace 总大小无关。
+/// 窗口未到文件头时首行可能是被切断的半行：丢弃到第一个换行之后；末行半行按坏行跳过。
+fn read_tail_items(path: &std::path::Path, limit: usize) -> Vec<Value> {
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(mut f) = std::fs::File::open(path) else {
+        return Vec::new();
+    };
+    let Ok(len) = f.metadata().map(|m| m.len()) else {
+        return Vec::new();
+    };
+    if len == 0 || limit == 0 {
+        return Vec::new();
+    }
+    let mut window: u64 = 64 * 1024;
+    loop {
+        let start = len.saturating_sub(window);
+        let mut buf = vec![0u8; (len - start) as usize];
+        if f.seek(SeekFrom::Start(start)).is_err() || f.read_exact(&mut buf).is_err() {
+            return Vec::new();
+        }
+        let text = String::from_utf8_lossy(&buf);
+        let body = if start == 0 {
+            text.as_ref()
+        } else {
+            match text.find('\n') {
+                Some(i) => &text[i + 1..],
+                None => {
+                    if window >= len {
+                        return Vec::new();
+                    }
+                    window = window.saturating_mul(2).min(len);
+                    continue;
+                }
+            }
+        };
+        let mut items: Vec<Value> = body.lines().filter_map(parse_event_line).collect();
+        let total = items.len();
+        if total > limit {
+            return items.split_off(total - limit);
+        }
+        if start == 0 {
+            return items;
+        }
+        window = window.saturating_mul(2).min(len);
+    }
 }
 
 /// GET /api/trace?session=<key>&limit=<n>：只读该会话的事件流水尾部。
@@ -113,11 +169,9 @@ pub(crate) async fn get_trace(stream: &mut TcpStream, query: &str) -> anyhow::Re
         Err(payload) => return json_resp(stream, 400, payload).await,
     };
     let path = traces_dir().join(format!("{session}.jsonl"));
-    // 读不到（文件不存在 / 无权限 / 非 UTF-8）一律按「没有流水」处理：200 + 空列表。
-    let items = match std::fs::read_to_string(&path) {
-        Ok(text) => tail_items(&text, limit),
-        Err(_) => Vec::new(),
-    };
+    // 读不到（文件不存在 / 无权限）一律按「没有流水」处理：200 + 空列表。
+    // 提速：只读尾部字节（旧实现 read_to_string 整份 trace，144MB 约 0.6s/次）。
+    let items = read_tail_items(&path, limit);
     json_resp(
         stream,
         200,
@@ -221,5 +275,36 @@ mod tests {
         assert_eq!(parse_trace_query("session=main&limit=7").unwrap().1, 7);
         // session 名允许的字符集（群会话带 # 前缀）
         assert_eq!(parse_trace_query("session=%23to-fake-worker").unwrap().0, "#to-fake-worker");
+    }
+
+    /// 尾部读取与整文件 tail_items 结果一致（含窗口跨多块、末行半行、缺失文件）。
+    #[test]
+    fn read_tail_items_matches_full_scan_across_windows() {
+        let dir = std::env::temp_dir().join(format!("rsi-trace-tail-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let path = dir.join("big.jsonl");
+        let mut text = String::new();
+        for i in 0..3000 {
+            text.push_str(&format!(
+                "{{\"type\":\"tool_result\",\"ts\":{i},\"text\":\"{}\"}}\n",
+                "x".repeat(200)
+            ));
+        }
+        // 末行半行（并发追加的瞬时态）应被跳过
+        text.push_str("{\"type\":\"assistant\",\"ts\":9999");
+        std::fs::write(&path, &text).expect("write");
+
+        let got = read_tail_items(&path, 200);
+        let want = tail_items(&text, 200);
+        assert_eq!(got.len(), 200, "limit=200 必须回 200 条");
+        assert_eq!(got, want, "尾部读取必须与整文件扫描逐字段一致");
+        assert_eq!(got[0]["ts"], 2800, "取尾部：首条应为 ts=2800");
+        assert_eq!(got[199]["ts"], 2999, "时间正序：末条 ts=2999");
+        assert_eq!(got[199]["kind"], "tool_result");
+
+        // limit 大于总条数：全给；缺失文件 → 空（不 panic）
+        assert_eq!(read_tail_items(&path, 5000).len(), 3000);
+        assert!(read_tail_items(&dir.join("missing.jsonl"), 10).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

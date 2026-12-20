@@ -1,0 +1,8 @@
+{
+  "id": "sp5b-trace-read-fd-once",
+  "description": "提速：trace.read 整页只 open/close fd 一次（800 条/页由 ~0.5s 降到毫秒级）。",
+  "file": "runtime/plugins/memory/memory_plugin.ts",
+  "anchor_file": "blocks/sp5b-trace-read-loop-anchor.txt",
+  "patch_file": "blocks/sp5b-trace-read-loop-patch.txt",
+  "applied_marker": "const fd = fs.openSync(file, \"r\");\n            try {\n              const fileSize = fs.fstatSync(fd).size;"
+}

@@ -1,0 +1,35 @@
+        // session 名允许的字符集（群会话带 # 前缀）
+        assert_eq!(parse_trace_query("session=%23to-fake-worker").unwrap().0, "#to-fake-worker");
+    }
+
+    /// 尾部读取与整文件 tail_items 结果一致（含窗口跨多块、末行半行、缺失文件）。
+    #[test]
+    fn read_tail_items_matches_full_scan_across_windows() {
+        let dir = std::env::temp_dir().join(format!("rsi-trace-tail-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let path = dir.join("big.jsonl");
+        let mut text = String::new();
+        for i in 0..3000 {
+            text.push_str(&format!(
+                "{{\"type\":\"tool_result\",\"ts\":{i},\"text\":\"{}\"}}\n",
+                "x".repeat(200)
+            ));
+        }
+        // 末行半行（并发追加的瞬时态）应被跳过
+        text.push_str("{\"type\":\"assistant\",\"ts\":9999");
+        std::fs::write(&path, &text).expect("write");
+
+        let got = read_tail_items(&path, 200);
+        let want = tail_items(&text, 200);
+        assert_eq!(got.len(), 200, "limit=200 必须回 200 条");
+        assert_eq!(got, want, "尾部读取必须与整文件扫描逐字段一致");
+        assert_eq!(got[0]["ts"], 2800, "取尾部：首条应为 ts=2800");
+        assert_eq!(got[199]["ts"], 2999, "时间正序：末条 ts=2999");
+        assert_eq!(got[199]["kind"], "tool_result");
+
+        // limit 大于总条数：全给；缺失文件 → 空（不 panic）
+        assert_eq!(read_tail_items(&path, 5000).len(), 3000);
+        assert!(read_tail_items(&dir.join("missing.jsonl"), 10).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

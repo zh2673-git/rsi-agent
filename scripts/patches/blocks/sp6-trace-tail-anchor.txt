@@ -1,0 +1,52 @@
+/// 从 jsonl 正文取**最后 `limit` 条**事件，保持时间正序（行序即时间序）。
+///
+/// 每条 item 透传原始事件的**全部字段**（不裁剪成只剩类型——UI 要正文、工具名、耗时），
+/// 并补一个 `kind`（= 原始 `type`），让前端统一按 `kind` 渲染而不必知道落盘键叫 `type`。
+/// 坏行跳过而不是整体失败：trace 尾部可能正被另一个进程追加写入，半行是常态。
+fn tail_items(text: &str, limit: usize) -> Vec<Value> {
+    let mut items: Vec<Value> = text
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .filter_map(|l| serde_json::from_str::<Value>(l.trim()).ok())
+        .map(|mut ev| {
+            if let Some(obj) = ev.as_object_mut() {
+                if !obj.contains_key("kind") {
+                    let kind = obj.get("type").cloned().unwrap_or(Value::Null);
+                    obj.insert("kind".to_string(), kind);
+                }
+            }
+            ev
+        })
+        .collect();
+    let total = items.len();
+    if total > limit {
+        items = items.split_off(total - limit);
+    }
+    items
+}
+
+/// GET /api/trace?session=<key>&limit=<n>：只读该会话的事件流水尾部。
+pub(crate) async fn get_trace(stream: &mut TcpStream, query: &str) -> anyhow::Result<()> {
+    let (session, limit) = match parse_trace_query(query) {
+        Ok(v) => v,
+        Err(payload) => return json_resp(stream, 400, payload).await,
+    };
+    let path = traces_dir().join(format!("{session}.jsonl"));
+    // 读不到（文件不存在 / 无权限 / 非 UTF-8）一律按「没有流水」处理：200 + 空列表。
+    let items = match std::fs::read_to_string(&path) {
+        Ok(text) => tail_items(&text, limit),
+        Err(_) => Vec::new(),
+    };
+    json_resp(
+        stream,
+        200,
+        json!({
+            "ok": true,
+            "session": session,
+            "limit": limit,
+            "count": items.len(),
+            "items": items,
+        }),
+    )
+    .await
+}

@@ -1,0 +1,27 @@
+        // M2：session.skills —— 会话级已加载技能集合。
+        //
+        // 走 traceOffsets + readEventLine 扫描**完整** trace（不是只看第一页）：过去
+        // agent-loop 用 trace.read(after=0) 只读第一页，长 trace 里第 800 条之后的
+        // skill_loaded 会被漏掉。技能状态是「会话级事实」，应由 Memory 从 trace 这个
+        // 唯一真相源汇总后提供给编排层，而不是把 trace 内部分页细节泄漏给 agent-loop。
+        // 返回去重、保持首次出现顺序的技能名（type==="skill_loaded" 且 skill 为非空字符串）。
+        if (op === "session.skills") {
+          const file = traceFile(sessionId);
+          const skills = new Set<string>();
+          let total = 0;
+          try {
+            const offsets = traceOffsets(file);
+            total = offsets.length;
+            for (let i = 0; i < offsets.length; i++) {
+              const ev = readEventLine(file, offsets[i], offsets[i + 1]);
+              if (ev === null) continue;
+              const e = ev as { type?: unknown; skill?: unknown };
+              if (e.type === "skill_loaded" && typeof e.skill === "string" && e.skill.length > 0) {
+                skills.add(e.skill);
+              }
+            }
+          } catch {
+            /* 尚无 trace 文件 → 空集合 */
+          }
+          return { ok: true, skills: Array.from(skills), total_events: total };
+        }

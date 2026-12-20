@@ -1,0 +1,27 @@
+// P4：trace 行索引（假分页治理）。trace.read 过去每次轮询（网关 300ms 一次）全文件重读
+// + 全行 JSON.parse（O(全文件)）；大 trace（5MB+）下每 300ms 一次全量解析纯烧 CPU。
+// sidecar 缓存 = {文件size, mtimeMs, 各事件行字节偏移}：两者与当前文件一致 → 按偏移
+// 随机直读所需页（O(页)）；文件有增长 → 全量重建一次并写回（生成期仍 O(N)，稳态 O(1)）。
+const traceIdx = new Map<string, { size: number; mtimeMs: number; offsets: number[] }>();
+
+function traceOffsets(file: string): number[] {
+  const st = fs.statSync(file);
+  const hit = traceIdx.get(file);
+  if (hit && hit.size === st.size && hit.mtimeMs === st.mtimeMs) return hit.offsets;
+  const offsets: number[] = [];
+  let offset = 0;
+  for (const line of fs.readFileSync(file, "utf8").split("\n")) {
+    const t = line.trim();
+    if (t) {
+      try {
+        JSON.parse(t);
+        offsets.push(offset);
+      } catch {
+        /* 损坏行（半行写入容忍）：不进索引 */
+      }
+    }
+    offset += Buffer.byteLength(line + "\n", "utf8");
+  }
+  traceIdx.set(file, { size: st.size, mtimeMs: st.mtimeMs, offsets });
+  return offsets;
+}

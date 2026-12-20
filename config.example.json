@@ -24,7 +24,7 @@
     "max_rounds": 2000,
     "system_prompt": null,
     "history_limit": 0,
-    "compact_trigger": 40,
+    "compact_trigger": 120,
     "compact_keep": 10,
     "tool_result_limit": 4000,
     "budget_secs": 0,

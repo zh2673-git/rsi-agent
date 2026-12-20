@@ -1,0 +1,8 @@
+{
+  "id": "sp5a-read-event-fd",
+  "description": "提速：readEventLine 改为复用调用方持有的 fd 与文件大小，不再每条事件 open/close 一次。",
+  "file": "runtime/plugins/memory/memory_plugin.ts",
+  "anchor_file": "blocks/sp5a-read-event-fd-anchor.txt",
+  "patch_file": "blocks/sp5a-read-event-fd-patch.txt",
+  "applied_marker": "function readEventLine(fd: number, size: number, off: number, end?: number): unknown {"
+}
