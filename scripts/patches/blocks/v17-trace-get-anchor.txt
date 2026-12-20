@@ -1,0 +1,4 @@
+    let path = traces_dir().join(format!("{session}.jsonl"));
+    // 读不到（文件不存在 / 无权限）一律按「没有流水」处理：200 + 空列表。
+    // 提速：只读尾部字节（旧实现 read_to_string 整份 trace，144MB 约 0.6s/次）。
+    let items = read_tail_items(&path, limit);

@@ -38,6 +38,45 @@ fn traces_dir() -> PathBuf {
     }
 }
 
+/// v0.2.17：解析会话 trace 的真实路径——先主 traces 目录，再扫
+/// `.instances/<实例>/memory/traces/`（多实例）。
+///
+/// 为什么必须扫实例目录（黑盒根因之一）：任务 agent 跑在**独立实例**里，它的 trace 落在
+/// 实例自己的 `memory/traces/<session>.jsonl`；旧实现只查主目录，于是「对接会话」的流水
+/// 永远返回空——不是没跑，是读错了地方。多实例同名会话取 mtime 最新的那一份。
+/// `RSI_INSTANCES_ROOT` 可显式指定实例根（测试 / 非标准部署用）。
+pub(super) fn resolve_trace_path(session: &str) -> Option<PathBuf> {
+    let fname = format!("{session}.jsonl");
+    let main = traces_dir().join(&fname);
+    if main.is_file() {
+        return Some(main);
+    }
+    let mut roots: Vec<PathBuf> = Vec::new();
+    if let Ok(v) = std::env::var("RSI_INSTANCES_ROOT") {
+        let v = v.trim();
+        if !v.is_empty() {
+            roots.push(PathBuf::from(v));
+        }
+    }
+    roots.push(crate::instances::instances_root());
+    let mut best: Option<(std::time::SystemTime, PathBuf)> = None;
+    for root in roots {
+        let Ok(rd) = std::fs::read_dir(&root) else { continue };
+        for ent in rd.flatten() {
+            let p = ent.path().join("memory").join("traces").join(&fname);
+            let Ok(md) = std::fs::metadata(&p) else { continue };
+            if !md.is_file() {
+                continue;
+            }
+            let m = md.modified().unwrap_or(std::time::UNIX_EPOCH);
+            if best.as_ref().map(|(t, _)| m > *t).unwrap_or(true) {
+                best = Some((m, p));
+            }
+        }
+    }
+    best.map(|(_, p)| p)
+}
+
 /// 解析 query：`session`（必填）+ `limit`（可选；非法值/0 回落默认，不 panic）。
 /// `Err(payload)` = 确定性 K400（缺参或 session 名不合法），调用方直接回 400。
 fn parse_trace_query(query: &str) -> Result<(String, usize), Value> {
@@ -117,7 +156,7 @@ fn tail_items(text: &str, limit: usize) -> Vec<Value> {
 /// 线程且随文件线性增长；而 UI 只要最后 N 条（limit ≤ 2000）。从文件尾按 64KB 起倍增
 /// 读窗口，够 limit 条就停——复杂度 O(limit × 行长)，与 trace 总大小无关。
 /// 窗口未到文件头时首行可能是被切断的半行：丢弃到第一个换行之后；末行半行按坏行跳过。
-fn read_tail_items(path: &std::path::Path, limit: usize) -> Vec<Value> {
+pub(super) fn read_tail_items(path: &std::path::Path, limit: usize) -> Vec<Value> {
     use std::io::{Read, Seek, SeekFrom};
     let Ok(mut f) = std::fs::File::open(path) else {
         return Vec::new();
@@ -168,10 +207,13 @@ pub(crate) async fn get_trace(stream: &mut TcpStream, query: &str) -> anyhow::Re
         Ok(v) => v,
         Err(payload) => return json_resp(stream, 400, payload).await,
     };
-    let path = traces_dir().join(format!("{session}.jsonl"));
+    // v0.2.17：主目录找不到时扫 `.instances/*/memory/traces/`（任务 agent 在独立实例里）。
     // 读不到（文件不存在 / 无权限）一律按「没有流水」处理：200 + 空列表。
     // 提速：只读尾部字节（旧实现 read_to_string 整份 trace，144MB 约 0.6s/次）。
-    let items = read_tail_items(&path, limit);
+    let items = match resolve_trace_path(&session) {
+        Some(path) => read_tail_items(&path, limit),
+        None => Vec::new(),
+    };
     json_resp(
         stream,
         200,

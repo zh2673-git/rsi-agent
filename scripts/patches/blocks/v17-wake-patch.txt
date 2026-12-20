@@ -1,0 +1,25 @@
+    if let Some(e) = item.get("error") {
+        if !e.is_null() {
+            let code = e.get("code").and_then(Value::as_str).unwrap_or("-");
+            let msg = e.get("message").and_then(Value::as_str).unwrap_or("-");
+            text.push_str(&format!("｜错误：{code} {msg}"));
+        }
+    }
+    // v0.2.17：带一段 ≤200 字的回执摘要（单行）——调度台一眼看到「对面回了什么」，
+    // 才能判断要不要追问/核对；全文仍在对接会话 trace 与 `.rsi/dispatch-transcript.jsonl`
+    // （`python scripts/board.py transcript <task_id>`），长正文不铺进主对话。
+    if let Some(a) = item.get("answer_preview").and_then(Value::as_str) {
+        let brief: String = a.chars().take(200).collect();
+        let brief = brief.replace(['\r', '\n'], " ");
+        if !brief.trim().is_empty() {
+            text.push_str(&format!("｜回执摘要：{}", brief.trim()));
+        }
+    }
+    text.push_str(
+        "｜正文已落对接会话 trace 与交接账（python scripts/board.py transcript <task_id> 看交接单/回执全文，\
+         python scripts/board.py activity <task_id> 看对面实时进度）｜请按系统提示词处理：能自行拍板就继续推进（不要停下来问用户），\
+         只有没有推荐选项或动作不可逆时才用普通提问轮次转告用户；\
+         给出最终结果前先与目标 agent 核对用户的初始需求，再统一汇总。",
+    );
+    text
+}

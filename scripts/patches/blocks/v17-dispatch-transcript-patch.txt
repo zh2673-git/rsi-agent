@@ -1,0 +1,30 @@
+    } else {
+        tracing::warn!(target: "dispatch", delivery_id = %d.delivery_id, "投递终态落盘失败");
+    }
+}
+
+/// v0.2.17：**人话交接账**（`.rsi/dispatch-transcript.jsonl`，只追加一行一条）。
+///
+/// 为什么单独一本账：`dispatch-deliveries.jsonl` 只有 id/状态/时间，**不存正文**——
+/// 调度台派了什么、对面回了什么，此前只存在于目标会话的 trace 里，调度台读不到，
+/// 「把关任务 agent 做没做对」缺了原料。本账把两段人话直接落盘：
+///   - `kind=handoff`：受理派单时写（交接单正文 = `plan.message`）；
+///   - `kind=receipt`：投递收尾时写（答复正文或错误原因）；
+///   - `kind=progress` / `error`：预留，读侧一律透传。
+/// 字段：`ts / kind / task_id / delivery_id / from / to / session_id / text`
+/// （receipt 另带 `status / elapsed_ms / error`；handoff 另带 `workspace / instances_root`）。
+///
+/// 失败只 warn 不阻断投递：交接账是观测面，不是投递的必要条件。
+fn append_transcript(entry: Value) {
+    let root = std::env::var("WORKSPACE_ROOT").unwrap_or_else(|_| ".".into());
+    let path = std::path::Path::new(&root).join(".rsi/dispatch-transcript.jsonl");
+    if let Some(p) = path.parent() {
+        let _ = std::fs::create_dir_all(p);
+    }
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        let _ = writeln!(f, "{}", entry);
+    } else {
+        tracing::warn!(target: "dispatch", "人话交接账落盘失败");
+    }
+}

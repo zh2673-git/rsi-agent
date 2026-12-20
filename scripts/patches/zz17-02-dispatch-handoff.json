@@ -1,0 +1,8 @@
+{
+ "id": "V17-A2",
+ "order": 100,
+ "description": "dispatch.rs：受理派单时把交接单正文落人话账（kind=handoff）",
+ "file": "runtime/crates/host/src/dispatch.rs",
+ "anchor_file": "blocks/v17-dispatch-handoff-anchor.txt",
+ "patch_file": "blocks/v17-dispatch-handoff-patch.txt"
+}

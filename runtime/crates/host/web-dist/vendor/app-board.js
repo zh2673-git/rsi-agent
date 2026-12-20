@@ -1031,6 +1031,8 @@ let sessOpen = { tid: "", tab: "", expanded: false };
 // /api/board/link 的结果按「任务 id|会话」缓存：开一次 tab 查一次，轮询重绘卡片时
 // 不重发请求（没缓存的话每次重绘都会再打一枪，后端白扫一遍 trace）。
 const sessLinkCache = new Map();
+// v0.2.17：对接会话 tab 打开时的 2s 实时刷新定时器（单例；卡片重建/收起时换新或停掉）。
+let sessLiveTimer = null;
 
 // 跳转主会话的唯一调用点：面板底部的「在新视图打开」是次要操作，主操作是切 tab
 // （不离开任务卡）。集中在一处，别的调用点一律走它。
@@ -1328,12 +1330,16 @@ function winTaskCard(t) {
         `<span class="bw-tl-v">${boardEsc(x.text)}</span></div>`).join("") + `</div>`;
   }
 
-  // 对接会话面板：只在办登记表（宿主内存，重启即空）里同 task_id 的条目。
+  // 对接会话面板：在办登记表（宿主内存，重启即空）+ v0.2.17 人话三段（交接单/实时进度/回执）。
   // T-32：每行补 position 徽标 + 等待时长 + 「停止当前回合」按钮；卡头补 stale / 等你回答。
   function linkPaneHtml() {
+    const liveBox = `<div class="bw-link-live" data-tid="${boardEsc(t.id)}">` +
+      `<div class="bw-sess-meta">正在读取交接单/进度…</div></div>`;
     if (!dItems.length) {
-      return `<div class="bw-sess-empty">暂无对接记录` +
-        `<span class="bw-sess-why">对接记录来自宿主内存登记表，重启后清空</span></div>`;
+      return `<div class="bw-sess-meta">` +
+          `<span class="bw-mono">${boardEsc(linkSess || "未记录会话 id")}</span>` +
+          `<span class="bw-k"> · 暂无在办登记条目（宿主重启后内存清空，交接单/回执仍在盘上）</span></div>` +
+        liveBox;
     }
     const head = `<div class="bw-sess-meta">` +
       `<span class="bw-mono">${boardEsc(linkSess || "未记录会话 id")}</span>` +
@@ -1368,7 +1374,143 @@ function winTaskCard(t) {
           `<span class="bw-tl-k bw-mono">${boardEsc(it?.delivery_id || "")}</span>${err}${stopBtn}` +
         `</div>${prev}`;
     }).join("");
-    return head + `<div class="bw-tl">` + rows + `</div>`;
+    return head + `<div class="bw-tl">` + rows + `</div>` + liveBox;
+  }
+
+  // v0.2.17：对接会话三段人话（交接单 / 实时进度 / 回执）。
+  // 数据来自 /api/dispatch/transcript（.rsi/dispatch-transcript.jsonl）与
+  // /api/dispatch/activity（任务会话 trace 尾读派生）；旧宿主 404 时各自降级成一行说明。
+  function sessLinkLiveHtml(tr, act) {
+    const items = Array.isArray(tr?.items) ? tr.items : [];
+    const handoffs = items.filter((x) => x?.kind === "handoff");
+    const receipts = items.filter((x) => x?.kind === "receipt" || x?.kind === "error");
+    const fmtTs = (ts) => {
+      const n = Number(ts) || 0;
+      return n ? sessAgo(new Date(n).toISOString()) : "";
+    };
+    const block = (title, inner) => `<div class="bw-live-sec"><b>${title}</b>${inner}</div>`;
+    const pre = (txt) => `<pre style="white-space:pre-wrap;word-break:break-word;margin:4px 0;padding:6px 8px;max-height:240px;overflow:auto;background:rgba(127,127,127,.08);border-radius:6px;font-size:12px;line-height:1.5">${boardEsc(txt)}</pre>`;
+
+    // ① 交接单（我派了什么）
+    let handoffHtml;
+    if (!tr) {
+      handoffHtml = `<div class="bw-sess-empty">接口不可用（旧宿主 404，需重启 host 生效）</div>`;
+    } else if (!handoffs.length) {
+      handoffHtml = `<div class="bw-sess-empty">还没有交接单记录` +
+        `<span class="bw-sess-why">派单受理时写入 .rsi/dispatch-transcript.jsonl；旧派单没有落正文</span></div>`;
+    } else {
+      handoffHtml = handoffs.map((h) => `<div class="bw-sess-meta">` +
+        `<span class="bw-mono">${boardEsc(h.delivery_id || "")}</span>` +
+        `<span class="bw-k"> · ${boardEsc(h.from || "调度台")} → ${boardEsc(h.to || "?")}` +
+        `${h.ts ? " · " + boardEsc(fmtTs(h.ts)) : ""}</span></div>` +
+        pre(String(h.text || ""))).join("");
+    }
+
+    // ② 实时进度（对面此刻在干嘛）
+    let liveHtml;
+    if (!act) {
+      liveHtml = `<div class="bw-sess-empty">进度接口不可用（旧宿主 404，需重启 host 生效）</div>`;
+    } else if (act.found === false) {
+      liveHtml = `<div class="bw-sess-empty">${boardEsc(act.note || "未找到派发记录")}</div>`;
+    } else {
+      const a = act.activity || {};
+      const head = `<div class="bw-sess-meta">` +
+        `<span class="bw-mono">${boardEsc(act.session_id || "未记录会话 id")}</span>` +
+        `<span class="bw-k"> · ${boardEsc(sessStateText(act.status || ""))}` +
+        (a.round ? ` · 第 ${Number(a.round)} 轮` : "") +
+        (a.tool_calls ? ` · 工具 ${Number(a.tool_calls)} 次` : "") +
+        (a.file_changes ? ` · 文件改动 ${Number(a.file_changes)} 次` : "") +
+        (a.last_event_ts ? ` · 最后活动 ${boardEsc(fmtTs(a.last_event_ts))}` : "") +
+        `</span>` +
+        (act.stale === true ? `<span class="bw-stale">30 秒无新活动</span>` : "") + `</div>`;
+      if (act.trace_found !== true) {
+        liveHtml = head + `<div class="bw-sess-empty">未找到任务会话 trace` +
+          `<span class="bw-sess-why">会话可能还没落盘，或任务尚未开跑</span></div>`;
+      } else {
+        const rows = (a.recent || []).map((r) => `<div class="bw-tl-row">` +
+          `<span class="bw-tl-k bw-mono">${boardEsc(r.kind || "")}${r.name ? " " + boardEsc(r.name) : ""}</span>` +
+          `<span class="bw-tl-k">${boardEsc(fmtTs(r.ts))}</span>` +
+          `<span class="bw-tl-v">${boardEsc(r.text || "")}</span></div>`).join("");
+        liveHtml = head +
+          (a.last_tool ? `<div class="bw-sess-meta"><span class="bw-k">最近动作</span>` +
+            `<span class="bw-mono">${boardEsc(a.last_tool.name || "")}</span>` +
+            `<span class="bw-tl-v">${boardEsc(a.last_tool.brief || "")}</span></div>` : "") +
+          (rows ? `<div class="bw-tl">${rows}</div>`
+                : `<div class="bw-sess-empty">会话 trace 里还没有工具调用</div>`);
+      }
+    }
+
+    // ③ 回执（对面回了什么）
+    let receiptHtml;
+    if (!receipts.length) {
+      receiptHtml = `<div class="bw-sess-empty">尚无回执` +
+        `<span class="bw-sess-why">任务仍在跑，或旧派单没有落正文</span></div>`;
+    } else {
+      receiptHtml = receipts.map((r) => `<div class="bw-sess-meta">` +
+        `<span class="bw-mono">${boardEsc(r.delivery_id || "")}</span>` +
+        `<span class="bw-tl-st st-${boardEsc(r.status || "")}">${boardEsc(sessStateText(r.status || ""))}</span>` +
+        `${r.ts ? `<span class="bw-k"> · ${boardEsc(fmtTs(r.ts))}</span>` : ""}` +
+        (r.elapsed_ms ? `<span class="bw-k"> · 用时 ${boardEsc(sessElapsed({ elapsed_ms: r.elapsed_ms }))}</span>` : "") +
+        `</div>` +
+        pre(String(r.text || (r.error && r.error.message) || ""))).join("");
+    }
+
+    return block("交接单", handoffHtml) + block("实时进度", liveHtml) + block("回执", receiptHtml);
+  }
+
+  async function sessLinkFetch(tid) {
+    return Promise.all([
+      boardReq("GET", `/api/dispatch/transcript?task_id=${encodeURIComponent(tid)}&limit=200`).catch(() => null),
+      boardReq("GET", `/api/dispatch/activity?task_id=${encodeURIComponent(tid)}&limit=40`).catch(() => null),
+    ]);
+  }
+
+  async function fillLinkLive(pane, task) {
+    const [tr, act] = await sessLinkFetch(task.id);
+    const cur = pane.querySelector(".bw-link-live");
+    if (cur) cur.innerHTML = sessLinkLiveHtml(tr, act);
+  }
+
+  // 原始 trace 折叠成调试区（展开才拉 /api/trace；默认不占视线）。
+  async function fillRawTrace(pane, sid) {
+    if (!sid) return;
+    const det = el("details", "bw-sess-raw");
+    det.innerHTML = `<summary>原始 trace（调试，会话 ${boardEsc(sid)}）</summary>` +
+      `<div class="bw-raw-body"><div class="bw-sess-meta">展开后加载…</div></div>`;
+    pane.appendChild(det);
+    let loaded = false;
+    det.ontoggle = async () => {
+      if (!det.open || loaded) return;
+      loaded = true;
+      const body = det.querySelector(".bw-raw-body");
+      try {
+        body.innerHTML = sessTraceHtml(sid, await sessTrace(sid, SESS_TRACE_LIMIT));
+      } catch (err) {
+        body.innerHTML = `<div class="bw-sess-meta">流水读取失败：${boardEsc(err.message)}</div>`;
+      }
+    };
+  }
+
+  // 2s 实时刷新：只换 .bw-link-live 的内容，不动整张卡（5s 看板轮询重建卡时本定时器会换新）。
+  function sessLinkLiveStart(task) {
+    if (sessLiveTimer) { clearInterval(sessLiveTimer); sessLiveTimer = null; }
+    sessLiveTimer = setInterval(async () => {
+      if (!sessOpen.expanded || sessOpen.tab !== "link") {
+        if (sessLiveTimer) { clearInterval(sessLiveTimer); sessLiveTimer = null; }
+        return;
+      }
+      const box = document.querySelector("#bw-root .bw-link-live");
+      if (!box || box.dataset.tid !== task.id) {
+        if (sessLiveTimer) { clearInterval(sessLiveTimer); sessLiveTimer = null; }
+        return;
+      }
+      try {
+        const [tr, act] = await sessLinkFetch(task.id);
+        const cur = document.querySelector("#bw-root .bw-link-live");
+        if (!cur || cur.dataset.tid !== task.id) return;
+        cur.innerHTML = sessLinkLiveHtml(tr, act);
+      } catch (_) { /* 轮询失败静默：下一拍再试 */ }
+    }, 2000);
   }
 
   // v3 P1：tab 面板 = 原有记录（/api/board/link 或派发条目）+ 只读流水（/api/trace）。
@@ -1414,8 +1556,10 @@ function winTaskCard(t) {
           }
         };
       });
-      // 对接会话的流水在**目标侧**会话里（dispatch_session / item.session_id）。
-      await fillTrace(pane, linkSess);
+      // v0.2.17：对接会话面板 = 三段人话（交接单 / 实时进度 / 回执）+ 折叠的原始 trace。
+      await fillLinkLive(pane, t);
+      await fillRawTrace(pane, linkSess);
+      sessLinkLiveStart(t);
       return;
     }
     if (!pubKnown) {

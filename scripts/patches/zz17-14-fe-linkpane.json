@@ -1,0 +1,8 @@
+{
+ "id": "V17-C2",
+ "order": 100,
+ "description": "app-board.js：对接会话面板加 .bw-link-live 容器（无在办条目也显示交接单/回执）",
+ "file": "runtime/crates/host/web-dist/vendor/app-board.js",
+ "anchor_file": "blocks/v17-fe-linkpane-anchor2.txt",
+ "patch_file": "blocks/v17-fe-linkpane-patch.txt"
+}

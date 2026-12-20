@@ -1,0 +1,3 @@
+      // 对接会话的流水在**目标侧**会话里（dispatch_session / item.session_id）。
+      await fillTrace(pane, linkSess);
+      return;

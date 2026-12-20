@@ -1,0 +1,3 @@
+  // v3 P1：tab 面板 = 原有记录（/api/board/link 或派发条目）+ 只读流水（/api/trace）。
+  // 两段互不牵连：link 失败也要能把流水显示出来，反之亦然（各自一段独立 try）。
+  async function fillTrace(pane, sid) {

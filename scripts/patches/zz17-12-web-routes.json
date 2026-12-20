@@ -1,0 +1,8 @@
+{
+ "id": "V17-B7",
+ "order": 100,
+ "description": "web/mod.rs：新增 GET /api/dispatch/transcript 与 /api/dispatch/activity 路由",
+ "file": "runtime/crates/host/src/web/mod.rs",
+ "anchor": "        (\"GET\", \"/api/trace\") => api::get_trace(&mut stream, query).await,",
+ "patch": "        (\"GET\", \"/api/trace\") => api::get_trace(&mut stream, query).await,\n        // v0.2.17：调度台↔任务 agent 人话视图（只读）：交接单/回执正文 + 任务会话实时进度。\n        (\"GET\", \"/api/dispatch/transcript\") => api::get_dispatch_transcript(&mut stream, query).await,\n        (\"GET\", \"/api/dispatch/activity\") => api::get_dispatch_activity(&mut stream, query).await,"
+}

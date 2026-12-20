@@ -1,0 +1,8 @@
+{
+ "id": "V17-C4",
+ "order": 100,
+ "description": "app-board.js：对接会话 tab 改走人话三段 + 折叠原始 trace",
+ "file": "runtime/crates/host/web-dist/vendor/app-board.js",
+ "anchor_file": "blocks/v17-fe-linkcall-anchor.txt",
+ "patch_file": "blocks/v17-fe-linkcall-patch.txt"
+}

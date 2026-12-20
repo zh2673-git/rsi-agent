@@ -1,0 +1,22 @@
+    /// v0.2.17：唤醒文本仍是**一行**（不许换行），但带一段 ≤200 字的回执摘要 +
+    /// 交接账指路（`board.py transcript`）——调度台要能一眼看到对面回了什么。
+    /// 长正文仍不铺进主对话（全文在对接会话 trace 与 `.rsi/dispatch-transcript.jsonl`）。
+    #[test]
+    fn wake_text_is_a_single_line_pointer_without_body() {
+        let long_body = "很长很长的答复正文".repeat(60);
+        let item = json!({
+            "delivery_id": "dlv-1", "agent": "worker-a", "session_id": "to-worker-a",
+            "status": "done", "elapsed_ms": 125_000,
+            "answer_preview": long_body,
+        });
+        let t = wake_text(&item);
+        assert!(!t.contains('\n'), "一行指针不许换行: {t}");
+        assert!(!t.contains(&long_body), "完整正文不得拼进唤醒文本（只带 200 字摘要）: {t}");
+        assert!(t.contains("回执摘要："), "必须带一小段回执摘要: {t}");
+        assert!(t.contains("board.py transcript"), "必须指到交接账全文入口: {t}");
+        assert!(
+            t.contains("dlv-1") && t.contains("to-worker-a"),
+            "指针必须能定位到投递与会话: {t}"
+        );
+        assert!(t.contains("done") && t.contains("2 分 5 秒"), "指针必须带状态与用时: {t}");
+    }

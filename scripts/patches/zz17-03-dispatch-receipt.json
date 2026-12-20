@@ -1,0 +1,8 @@
+{
+ "id": "V17-A3",
+ "order": 100,
+ "description": "dispatch.rs：投递收尾时把回执正文落人话账（kind=receipt）",
+ "file": "runtime/crates/host/src/dispatch.rs",
+ "anchor_file": "blocks/v17-dispatch-receipt-anchor.txt",
+ "patch_file": "blocks/v17-dispatch-receipt-patch.txt"
+}

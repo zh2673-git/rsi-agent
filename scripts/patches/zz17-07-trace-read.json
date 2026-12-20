@@ -1,0 +1,8 @@
+{
+ "id": "V17-B2",
+ "order": 100,
+ "description": "trace.rs：read_tail_items 开放给同 crate api 子模块复用",
+ "file": "runtime/crates/host/src/web/api/trace.rs",
+ "anchor_file": "blocks/v17-trace-read-anchor.txt",
+ "patch_file": "blocks/v17-trace-read-patch.txt"
+}

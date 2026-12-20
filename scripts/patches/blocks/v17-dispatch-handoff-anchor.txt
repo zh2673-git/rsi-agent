@@ -1,0 +1,5 @@
+    if let Ok(mut map) = registry().lock() {
+        map.insert(delivery_id.clone(), d);
+    }
+    delivery_id
+}

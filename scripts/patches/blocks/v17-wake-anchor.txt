@@ -1,0 +1,14 @@
+    if let Some(e) = item.get("error") {
+        if !e.is_null() {
+            let code = e.get("code").and_then(Value::as_str).unwrap_or("-");
+            let msg = e.get("message").and_then(Value::as_str).unwrap_or("-");
+            text.push_str(&format!("｜错误：{code} {msg}"));
+        }
+    }
+    text.push_str(
+        "｜正文已落对接会话 trace（按上面的会话 id 查）｜请按系统提示词处理：能自行拍板就继续推进（不要停下来问用户），\
+         只有没有推荐选项或动作不可逆时才用普通提问轮次转告用户；\
+         给出最终结果前先与目标 agent 核对用户的初始需求，再统一汇总。",
+    );
+    text
+}

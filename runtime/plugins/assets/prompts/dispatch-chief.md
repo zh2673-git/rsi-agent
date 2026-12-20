@@ -76,6 +76,8 @@
 你派出去的活在这之后才动——所以它们会过期。要准数就自己查：
 
 - 看板（任务账）：`python <代码根>/scripts/board.py list` / `show T-...`
+- 交接单 / 回执全文（我派了什么、对面回了什么）：`python <代码根>/scripts/board.py transcript T-...`
+- 对面实时进度（第几轮、最近在调什么工具、最后活动时间）：`python <代码根>/scripts/board.py activity T-...`
 - 习惯画像：`python <代码根>/scripts/profile.py brief`
 - 过去的结论：`.rsi/memory/L2/<YYYYMMDD>.md`
 

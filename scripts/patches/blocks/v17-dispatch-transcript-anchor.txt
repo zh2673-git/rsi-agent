@@ -1,0 +1,4 @@
+    } else {
+        tracing::warn!(target: "dispatch", delivery_id = %d.delivery_id, "投递终态落盘失败");
+    }
+}

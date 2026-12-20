@@ -1,0 +1,8 @@
+{
+ "id": "V17-B5",
+ "order": 100,
+ "description": "web/api/mod.rs：注册 dispatch_view 模块与两个 re-export",
+ "file": "runtime/crates/host/src/web/api/mod.rs",
+ "anchor": "mod config;\nmod git_auth;",
+ "patch": "mod config;\nmod dispatch_view;\nmod git_auth;"
+}

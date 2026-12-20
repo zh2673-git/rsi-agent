@@ -1,0 +1,21 @@
+    if let Ok(mut map) = registry().lock() {
+        map.insert(delivery_id.clone(), d);
+    }
+    // v0.2.17：交接单正文落人话账（`.rsi/dispatch-transcript.jsonl`）。此前只存在于
+    // 目标会话 trace 里，调度台/看板都读不到「我到底派了什么」；此处落一份原文。
+    append_transcript(json!({
+        "ts": now_ms(),
+        "kind": "handoff",
+        "task_id": plan.task_id,
+        "delivery_id": delivery_id,
+        "from": "调度台",
+        "to": plan.agent,
+        "session_id": plan.session_id,
+        "workspace": plan.workspace,
+        // 任务实例目录是编译期锚点（runtime/.instances），board.py 不知道这个路径；
+        // 写进交接单让 CLI 的 activity 子命令能直接定位任务会话 trace。
+        "instances_root": crate::instances::instances_root().display().to_string(),
+        "text": plan.message,
+    }));
+    delivery_id
+}

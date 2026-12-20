@@ -1,0 +1,8 @@
+{
+ "id": "V17-C1",
+ "order": 100,
+ "description": "app-board.js：新增对接会话实时刷新定时器单例 sessLiveTimer",
+ "file": "runtime/crates/host/web-dist/vendor/app-board.js",
+ "anchor": "const sessLinkCache = new Map();",
+ "patch": "const sessLinkCache = new Map();\n// v0.2.17：对接会话 tab 打开时的 2s 实时刷新定时器（单例；卡片重建/收起时换新或停掉）。\nlet sessLiveTimer = null;"
+}

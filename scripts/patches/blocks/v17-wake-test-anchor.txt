@@ -1,0 +1,19 @@
+    /// P1-A：唤醒文本是**一行指针**——不许换行、不带答复正文（正文在对接会话 trace 里），
+    /// 但必须指到会话 id + delivery_id + 状态 + 用时（调度台据此去查正文）。
+    #[test]
+    fn wake_text_is_a_single_line_pointer_without_body() {
+        let item = json!({
+            "delivery_id": "dlv-1", "agent": "worker-a", "session_id": "to-worker-a",
+            "status": "done", "elapsed_ms": 125_000,
+            "answer_preview": "很长很长的答复正文",
+        });
+        let t = wake_text(&item);
+        assert!(!t.contains('\n'), "一行指针不许换行: {t}");
+        assert!(!t.contains("很长很长的答复正文"), "正文已落对接会话，不得再拼进唤醒文本: {t}");
+        assert!(!t.contains("答复摘要："), "旧的多行正文段必须消失: {t}");
+        assert!(
+            t.contains("dlv-1") && t.contains("to-worker-a"),
+            "指针必须能定位到投递与会话: {t}"
+        );
+        assert!(t.contains("done") && t.contains("2 分 5 秒"), "指针必须带状态与用时: {t}");
+    }

@@ -461,6 +461,22 @@ pub(crate) fn begin_with_id(plan: &DispatchPlan, delivery_id: String) -> String 
     if let Ok(mut map) = registry().lock() {
         map.insert(delivery_id.clone(), d);
     }
+    // v0.2.17：交接单正文落人话账（`.rsi/dispatch-transcript.jsonl`）。此前只存在于
+    // 目标会话 trace 里，调度台/看板都读不到「我到底派了什么」；此处落一份原文。
+    append_transcript(json!({
+        "ts": now_ms(),
+        "kind": "handoff",
+        "task_id": plan.task_id,
+        "delivery_id": delivery_id,
+        "from": "调度台",
+        "to": plan.agent,
+        "session_id": plan.session_id,
+        "workspace": plan.workspace,
+        // 任务实例目录是编译期锚点（runtime/.instances），board.py 不知道这个路径；
+        // 写进交接单让 CLI 的 activity 子命令能直接定位任务会话 trace。
+        "instances_root": crate::instances::instances_root().display().to_string(),
+        "text": plan.message,
+    }));
     delivery_id
 }
 
@@ -801,6 +817,32 @@ fn persist_delivery(d: &Delivery) {
     }
 }
 
+/// v0.2.17：**人话交接账**（`.rsi/dispatch-transcript.jsonl`，只追加一行一条）。
+///
+/// 为什么单独一本账：`dispatch-deliveries.jsonl` 只有 id/状态/时间，**不存正文**——
+/// 调度台派了什么、对面回了什么，此前只存在于目标会话的 trace 里，调度台读不到，
+/// 「把关任务 agent 做没做对」缺了原料。本账把两段人话直接落盘：
+///   - `kind=handoff`：受理派单时写（交接单正文 = `plan.message`）；
+///   - `kind=receipt`：投递收尾时写（答复正文或错误原因）；
+///   - `kind=progress` / `error`：预留，读侧一律透传。
+/// 字段：`ts / kind / task_id / delivery_id / from / to / session_id / text`
+/// （receipt 另带 `status / elapsed_ms / error`；handoff 另带 `workspace / instances_root`）。
+///
+/// 失败只 warn 不阻断投递：交接账是观测面，不是投递的必要条件。
+fn append_transcript(entry: Value) {
+    let root = std::env::var("WORKSPACE_ROOT").unwrap_or_else(|_| ".".into());
+    let path = std::path::Path::new(&root).join(".rsi/dispatch-transcript.jsonl");
+    if let Some(p) = path.parent() {
+        let _ = std::fs::create_dir_all(p);
+    }
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        let _ = writeln!(f, "{}", entry);
+    } else {
+        tracing::warn!(target: "dispatch", "人话交接账落盘失败");
+    }
+}
+
 /// 起投递任务：**立即返回**，真正往返在 `tokio::spawn` 里。
 
 ///
@@ -890,12 +932,36 @@ pub(crate) fn start(host: Option<Arc<dyn HostApi>>, delivery_id: String, plan: D
                 None,
             ),
         };
+        // v0.2.17：收尾前先把「回执正文」抄一份——answer 会被 move 进 set_status；
+        // 没有 answer 的失败/超时用错误 message 当正文（同一段话，调度台不用翻两个字段）。
+        let receipt_text = answer.clone().unwrap_or_else(|| {
+            error
+                .as_ref()
+                .and_then(|e| e.get("message"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string()
+        });
         set_status(&delivery_id, status, error, answer);
         // 回执：先取快照（此时状态已落定，elapsed 也停了），再写 trace + 唤醒。
         let item = snapshot(Some(&origin_session), KEEP_FINISHED)
             .into_iter()
             .find(|v| v.get("delivery_id").and_then(Value::as_str) == Some(delivery_id.as_str()))
             .unwrap_or_else(|| json!({ "delivery_id": delivery_id }));
+        // v0.2.17：回执正文落人话账（调度台/看板经 transcript API 或 board.py 回读全文）。
+        append_transcript(json!({
+            "ts": now_ms(),
+            "kind": "receipt",
+            "task_id": item.get("task_id").cloned().unwrap_or(Value::Null),
+            "delivery_id": delivery_id,
+            "from": agent,
+            "to": "调度台",
+            "session_id": session_id,
+            "status": status.as_str(),
+            "elapsed_ms": item.get("elapsed_ms").cloned().unwrap_or(Value::Null),
+            "error": item.get("error").cloned().unwrap_or(Value::Null),
+            "text": receipt_text,
+        }));
         if let Some(h) = host {
             notify_origin(&h, &origin_session, &item).await;
         }
@@ -1020,8 +1086,19 @@ fn wake_text(item: &Value) -> String {
             text.push_str(&format!("｜错误：{code} {msg}"));
         }
     }
+    // v0.2.17：带一段 ≤200 字的回执摘要（单行）——调度台一眼看到「对面回了什么」，
+    // 才能判断要不要追问/核对；全文仍在对接会话 trace 与 `.rsi/dispatch-transcript.jsonl`
+    // （`python scripts/board.py transcript <task_id>`），长正文不铺进主对话。
+    if let Some(a) = item.get("answer_preview").and_then(Value::as_str) {
+        let brief: String = a.chars().take(200).collect();
+        let brief = brief.replace(['\r', '\n'], " ");
+        if !brief.trim().is_empty() {
+            text.push_str(&format!("｜回执摘要：{}", brief.trim()));
+        }
+    }
     text.push_str(
-        "｜正文已落对接会话 trace（按上面的会话 id 查）｜请按系统提示词处理：能自行拍板就继续推进（不要停下来问用户），\
+        "｜正文已落对接会话 trace 与交接账（python scripts/board.py transcript <task_id> 看交接单/回执全文，\
+         python scripts/board.py activity <task_id> 看对面实时进度）｜请按系统提示词处理：能自行拍板就继续推进（不要停下来问用户），\
          只有没有推荐选项或动作不可逆时才用普通提问轮次转告用户；\
          给出最终结果前先与目标 agent 核对用户的初始需求，再统一汇总。",
     );
@@ -1317,19 +1394,22 @@ mod tests {
         assert_eq!(bare["error"], Value::Null);
     }
 
-    /// P1-A：唤醒文本是**一行指针**——不许换行、不带答复正文（正文在对接会话 trace 里），
-    /// 但必须指到会话 id + delivery_id + 状态 + 用时（调度台据此去查正文）。
+    /// v0.2.17：唤醒文本仍是**一行**（不许换行），但带一段 ≤200 字的回执摘要 +
+    /// 交接账指路（`board.py transcript`）——调度台要能一眼看到对面回了什么。
+    /// 长正文仍不铺进主对话（全文在对接会话 trace 与 `.rsi/dispatch-transcript.jsonl`）。
     #[test]
     fn wake_text_is_a_single_line_pointer_without_body() {
+        let long_body = "很长很长的答复正文".repeat(60);
         let item = json!({
             "delivery_id": "dlv-1", "agent": "worker-a", "session_id": "to-worker-a",
             "status": "done", "elapsed_ms": 125_000,
-            "answer_preview": "很长很长的答复正文",
+            "answer_preview": long_body,
         });
         let t = wake_text(&item);
         assert!(!t.contains('\n'), "一行指针不许换行: {t}");
-        assert!(!t.contains("很长很长的答复正文"), "正文已落对接会话，不得再拼进唤醒文本: {t}");
-        assert!(!t.contains("答复摘要："), "旧的多行正文段必须消失: {t}");
+        assert!(!t.contains(&long_body), "完整正文不得拼进唤醒文本（只带 200 字摘要）: {t}");
+        assert!(t.contains("回执摘要："), "必须带一小段回执摘要: {t}");
+        assert!(t.contains("board.py transcript"), "必须指到交接账全文入口: {t}");
         assert!(
             t.contains("dlv-1") && t.contains("to-worker-a"),
             "指针必须能定位到投递与会话: {t}"

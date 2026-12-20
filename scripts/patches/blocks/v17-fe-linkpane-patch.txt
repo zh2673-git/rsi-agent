@@ -1,0 +1,46 @@
+  // 对接会话面板：在办登记表（宿主内存，重启即空）+ v0.2.17 人话三段（交接单/实时进度/回执）。
+  // T-32：每行补 position 徽标 + 等待时长 + 「停止当前回合」按钮；卡头补 stale / 等你回答。
+  function linkPaneHtml() {
+    const liveBox = `<div class="bw-link-live" data-tid="${boardEsc(t.id)}">` +
+      `<div class="bw-sess-meta">正在读取交接单/进度…</div></div>`;
+    if (!dItems.length) {
+      return `<div class="bw-sess-meta">` +
+          `<span class="bw-mono">${boardEsc(linkSess || "未记录会话 id")}</span>` +
+          `<span class="bw-k"> · 暂无在办登记条目（宿主重启后内存清空，交接单/回执仍在盘上）</span></div>` +
+        liveBox;
+    }
+    const head = `<div class="bw-sess-meta">` +
+      `<span class="bw-mono">${boardEsc(linkSess || "未记录会话 id")}</span>` +
+      `<span class="bw-k"> · ${dItems.length} 条对接</span></div>`;
+    const rows = dItems.map((it) => {
+      const st = it?.status ?? "";
+      const qs = it?.queue_state === "queued" ? "queued" : st;
+      const pos = Number(it?.position) || 0;
+      const posChip = qs === "queued"
+        ? `<span class="bw-pos">排队${pos > 0 ? " #" + pos : ""}</span>`
+        : "";
+      const wait = sessWaitInfo(it);
+      const err = it?.error ? `<span class="bw-tl-bad">${boardEsc(it.error.message || it.error.code || "失败")}</span>` : "";
+      const prev = it?.answer_preview ? `<div class="bw-tl-prev">${boardEsc(it.answer_preview)}</div>` : "";
+      // T-31：疑似中断 / 等你回答（ask_user）两个徽标视觉区分，不混成一句话。
+      const staleChip = it?.stale === true
+        ? `<span class="bw-stale">疑似中断（30s 无新活动）</span>` : "";
+      const waitUserChip = it?.ui_state === "awaiting_user"
+        ? `<span class="bw-waituser">等你回答（ask_user）</span>` : "";
+      const open = st === "pending" || st === "running";
+      const stopBtn = open
+        ? `<button type="button" class="bw-stop" data-did="${boardEsc(it?.delivery_id || "")}" ` +
+          `title="协作式中断：置取消信号，本轮结束后收敛为 K499">停止当前回合</button>`
+        : "";
+      return `<div class="bw-tl-row">` +
+          `<span class="bw-tl-k">${boardEsc(it?.agent || "未记录 agent")}</span>` +
+          `<span class="bw-tl-st st-${boardEsc(qs)}">${boardEsc(qs === "queued" ? "排队中" : sessStateText(st))}</span>` +
+          posChip + staleChip + waitUserChip +
+          // v3 P1：已跑时长 / 超时预算（started_ms / timeout_ms），排队与已开跑可区分
+          `<span class="bw-tl-k">${boardEsc(sessRunInfo(it))}</span>` +
+          (wait ? `<span class="bw-tl-k">${boardEsc(wait)}</span>` : "") +
+          `<span class="bw-tl-k bw-mono">${boardEsc(it?.delivery_id || "")}</span>${err}${stopBtn}` +
+        `</div>${prev}`;
+    }).join("");
+    return head + `<div class="bw-tl">` + rows + `</div>` + liveBox;
+  }

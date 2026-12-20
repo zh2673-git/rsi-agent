@@ -826,6 +826,14 @@ def _run_check(check: dict, ws: Path, log_dir: Path | None = None) -> dict:
         scope = str(check.get("scope") or ".")
         root = Path(scope)
         root = root if root.is_absolute() else ws / root
+        # v0.2.17：scope 路径根本不存在 → **skip 而非 fail**。旧行为把「扫描目标不在这个
+        # 工作区（比如安装树里没有 runtime/crates/host/src）」判成 hits=0 → fail，
+        # 于是同一条 checks 在主仓库通过、在安装树被误降 doing（假阴性）。不存在 = 没法判。
+        if not root.exists():
+            return {"status": "skip",
+                    "evidence": {**ev, "pattern": pattern, "scope": scope,
+                                 "reason": "scope_not_found",
+                                 "note": f"scope 路径不存在: {scope}（无法判定，记 skip 而非 fail）"}}
         hits = 0
         sample: list[str] = []
         try:
@@ -1172,7 +1180,21 @@ def cmd_show(args: argparse.Namespace) -> dict:
     board = load()
     for t in all_tasks(board):
         if t.get("id") == args.id:
-            return {"ok": True, "task": t, "path": str(board_path())}
+            out = {"ok": True, "task": t, "path": str(board_path())}
+            # v0.2.17：带交接单/回执摘要（人话账），show 一眼能看到「派了什么 / 回了什么」。
+            tr = _transcript_for(task_id=args.id)
+            if tr:
+                handoffs = [x for x in tr if x.get("kind") == "handoff"]
+                receipts = [x for x in tr if x.get("kind") in ("receipt", "error")]
+                out["dispatch"] = {
+                    "count": len(tr),
+                    "handoff": (handoffs[-1].get("text") if handoffs else None),
+                    "receipt": ({"status": receipts[-1].get("status"),
+                                 "text": receipts[-1].get("text")} if receipts else None),
+                    "note": "全文用 `board.py transcript " + str(args.id) +
+                            "`，实时进度用 `board.py activity`",
+                }
+            return out
     for i in board["inspirations"]:
         if i.get("id") == args.id:
             return {"ok": True, "inspiration": i, "path": str(board_path())}
@@ -1608,6 +1630,253 @@ def scan_ref_turns(ref_id: str, session: str = "main", limit: int = 12) -> list[
     return out[-limit:]
 
 
+# ── v0.2.17：调度台↔任务 agent 人话视图（transcript / activity，只读）──────────
+def _transcript_path() -> Path:
+    """人话交接账路径（与 Rust dispatch.rs 同口径：`<工作区>/.rsi/dispatch-transcript.jsonl`）。"""
+    for p in (board_path().parent / "dispatch-transcript.jsonl",
+              workspace_root() / ".rsi" / "dispatch-transcript.jsonl"):
+        if p.is_file():
+            return p
+    return board_path().parent / "dispatch-transcript.jsonl"
+
+
+def _read_jsonl(p: Path) -> list[dict]:
+    """只读 jsonl：坏行/空行跳过（账本尾部可能有并发追加的半行）。"""
+    out: list[dict] = []
+    try:
+        with p.open(encoding="utf-8", errors="replace") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    v = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(v, dict):
+                    out.append(v)
+    except OSError:
+        return []
+    return out
+
+
+def _match_entry(v: dict, task_id: str, delivery_id: str) -> bool:
+    if task_id and str(v.get("task_id") or "") != task_id:
+        return False
+    if delivery_id and str(v.get("delivery_id") or "") != delivery_id:
+        return False
+    return True
+
+
+def _transcript_for(task_id: str = "", delivery_id: str = "") -> list[dict]:
+    return [v for v in _read_jsonl(_transcript_path()) if _match_entry(v, task_id, delivery_id)]
+
+
+def cmd_transcript(args: argparse.Namespace) -> dict:
+    """人话交接账：交接单（我派了什么）/ 回执（对面回了什么）正文。"""
+    task_id = str(getattr(args, "id", "") or "").strip()
+    delivery_id = str(getattr(args, "delivery", "") or "").strip()
+    if not task_id and not delivery_id:
+        raise BoardError("需要 task_id（位置参数）或 --delivery", code="BAD_ARG", field="id")
+    all_items = _transcript_for(task_id, delivery_id)
+    lim = max(1, int(getattr(args, "limit", 200) or 200))
+    items = all_items[-lim:]
+    out = {"ok": True, "task_id": task_id or None, "delivery_id": delivery_id or None,
+           "path": str(_transcript_path()), "total": len(all_items),
+           "count": len(items), "items": items}
+    if not items:
+        out["note"] = ("交接账里没有匹配记录：老派单没有落正文，或这单还没受理"
+                       "（v0.2.17 起 dispatch.rs 在受理/收尾时写入）")
+    return out
+
+
+def _deliveries_for(task_id: str = "", delivery_id: str = "") -> list[dict]:
+    p = board_path().parent / "dispatch-deliveries.jsonl"
+    if not p.is_file():
+        alt = workspace_root() / ".rsi" / "dispatch-deliveries.jsonl"
+        p = alt if alt.is_file() else p
+    return [v for v in _read_jsonl(p) if _match_entry(v, task_id, delivery_id)]
+
+
+def _instances_roots(handoff: dict | None = None) -> list[Path]:
+    """候选实例根：env → 交接单里 host 写的编译期路径 → 常见部署位置（去重、只留存在的）。"""
+    cands: list[Path] = []
+    env = os.environ.get("RSI_INSTANCES_ROOT", "").strip()
+    if env:
+        cands.append(Path(env))
+    if handoff and handoff.get("instances_root"):
+        cands.append(Path(str(handoff["instances_root"])))
+    script_root = Path(__file__).resolve().parent.parent
+    for base in (data_root(), workspace_root(), script_root):
+        cands.append(base / "runtime" / ".instances")
+        cands.append(base / ".instances")
+    seen: set[str] = set()
+    out: list[Path] = []
+    for c in cands:
+        k = str(c)
+        if k in seen:
+            continue
+        seen.add(k)
+        if c.is_dir():
+            out.append(c)
+    return out
+
+
+def _trace_candidates(session_id: str, handoff: dict | None = None) -> list[Path]:
+    fname = f"{session_id}.jsonl"
+    out: list[Path] = []
+    env = os.environ.get("MEMORY_DATA_DIR", "").strip()
+    if env:
+        out.append(Path(env) / "traces" / fname)
+    script_root = Path(__file__).resolve().parent.parent
+    for base in (data_root(), workspace_root(), script_root):
+        out.append(base / "runtime" / "plugins" / "memory" / "data" / "traces" / fname)
+    for root in _instances_roots(handoff):
+        out.extend(root.glob(f"*/memory/traces/{fname}"))
+    return [p for p in out if p.is_file()]
+
+
+def _tail_lines(p: Path, max_lines: int = 400) -> list[str]:
+    """从文件尾读最多 max_lines 行（trace 可能上百 MB，不整文件载入）。"""
+    try:
+        size = p.stat().st_size
+        if size <= 0:
+            return []
+        window = 64 * 1024
+        while True:
+            start = max(0, size - window)
+            with p.open("rb") as f:
+                f.seek(start)
+                chunk = f.read(size - start)
+            lines = chunk.decode("utf-8", errors="replace").splitlines()
+            if start > 0 and lines:
+                lines = lines[1:]  # 窗口未到文件头：首行可能是半行
+            if len(lines) >= max_lines or start == 0:
+                return lines[-max_lines:]
+            window *= 2
+    except OSError:
+        return []
+
+
+def _tool_brief(name: str, args) -> str:
+    if not isinstance(args, dict):
+        return ""
+    pick = lambda k: str(args.get(k) or "")
+    if name == "bash":
+        raw = pick("command")
+    elif name in ("read_file", "write_file", "edit_file"):
+        raw = pick("path")
+        if args.get("offset") is not None or args.get("limit") is not None:
+            raw += f" (offset {args.get('offset', '?')}, limit {args.get('limit', '?')})"
+    elif name in ("grep", "glob"):
+        raw = pick("pattern") + (f" @ {pick('path')}" if pick("path") else "")
+    else:
+        raw = json.dumps(args, ensure_ascii=False)
+    return " ".join(raw.split())[:160]
+
+
+def _summarize_activity(events: list[dict], now_ms: int) -> dict:
+    round_no = tool_calls = file_changes = compactions = 0
+    last_ts = 0
+    last_tool = None
+    recent: list[dict] = []
+    for ev in events:
+        kind = str(ev.get("kind") or ev.get("type") or "")
+        try:
+            ts = int(ev.get("ts") or 0)
+        except (TypeError, ValueError):
+            ts = 0
+        last_ts = max(last_ts, ts)
+        try:
+            round_no = max(round_no, int(ev.get("round") or 0))
+        except (TypeError, ValueError):
+            pass
+        if kind == "tool_call":
+            tool_calls += 1
+            name = str(ev.get("name") or "?")
+            brief = _tool_brief(name, ev.get("args"))
+            last_tool = {"ts": ts, "name": name, "brief": brief, "round": ev.get("round")}
+            recent.append({"ts": ts, "kind": "tool", "name": name, "text": brief})
+        elif kind == "file_change":
+            file_changes += 1
+            recent.append({"ts": ts, "kind": "file",
+                           "text": str(ev.get("path") or ev.get("file") or "?")})
+        elif kind == "compaction":
+            compactions += 1
+            recent.append({"ts": ts, "kind": "compaction", "text": "上下文压缩"})
+        elif kind == "user":
+            recent.append({"ts": ts, "kind": "user", "text": str(ev.get("text") or "")[:120]})
+    return {"round": round_no, "tool_calls": tool_calls, "file_changes": file_changes,
+            "compactions": compactions, "last_event_ts": last_ts,
+            "idle_ms": (now_ms - last_ts) if last_ts else 0,
+            "last_tool": last_tool, "recent": recent[-12:]}
+
+
+def cmd_activity(args: argparse.Namespace) -> dict:
+    """任务 agent 实时进度：按 task_id 找派发记录 → 会话 trace → 尾读摘要。"""
+    task_id = str(getattr(args, "id", "") or "").strip()
+    delivery_id = str(getattr(args, "delivery", "") or "").strip()
+    if not task_id and not delivery_id:
+        raise BoardError("需要 task_id（位置参数）或 --delivery", code="BAD_ARG", field="id")
+    now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+    transcript = _transcript_for(task_id, delivery_id)
+    handoffs = [x for x in transcript if x.get("kind") == "handoff"]
+    handoff = handoffs[-1] if handoffs else None
+    deliveries = _deliveries_for(task_id, delivery_id)
+    dv = deliveries[-1] if deliveries else None
+    if dv is None and handoff:
+        dv = {"delivery_id": handoff.get("delivery_id"), "task_id": handoff.get("task_id"),
+              "agent": handoff.get("to"), "session_id": handoff.get("session_id"),
+              "workspace": handoff.get("workspace"), "status": "unknown",
+              "created_ms": handoff.get("ts")}
+    if dv is None:
+        return {"ok": True, "found": False, "task_id": task_id or None,
+                "delivery_id": delivery_id or None,
+                "note": "未找到派发记录（.rsi/dispatch-deliveries.jsonl 与交接账都没有）"}
+    session_id = str(dv.get("session_id")
+                     or (handoff.get("session_id") if handoff else "") or "").strip()
+    status = str(dv.get("status") or "unknown")
+    open_ = status in ("pending", "running")
+    started = int(dv.get("started_ms") or 0)
+    created = int(dv.get("created_ms") or 0)
+    base = started or created
+    end = now_ms if open_ else int(dv.get("finished_ms") or now_ms)
+    elapsed_ms = max(0, end - base) if base else 0
+    out = {"ok": True, "found": True, "task_id": dv.get("task_id") or task_id or None,
+           "delivery_id": dv.get("delivery_id") or delivery_id or None,
+           "agent": dv.get("agent"), "session_id": session_id,
+           "workspace": dv.get("workspace"), "status": status,
+           "elapsed_ms": elapsed_ms, "trace_found": False}
+    if not session_id:
+        out["note"] = "派发记录没有 session_id，无法定位任务会话 trace"
+        return out
+    cands = _trace_candidates(session_id, handoff)
+    if not cands:
+        out["note"] = "未找到任务会话 trace（会话还没落盘，或任务尚未开跑）"
+        return out
+    trace = max(cands, key=lambda p: p.stat().st_mtime)
+    events: list[dict] = []
+    for line in _tail_lines(trace, 400):
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            v = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(v, dict):
+            events.append(v)
+    summary = _summarize_activity(events, now_ms)
+    last_ts = summary["last_event_ts"]
+    out.update({
+        "trace": str(trace),
+        "trace_found": True,
+        "stale": bool(open_ and last_ts and now_ms - last_ts > 30_000),
+        "activity": summary,
+    })
+    return out
+
+
 def cmd_link(args: argparse.Namespace) -> dict:
     """任务/灵感 ↔ 对话轮次：读 trace 的 refs 字段（D4）。"""
     board = load()
@@ -1723,12 +1992,26 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--session", default="main")
     p.add_argument("--limit", default=12)
     p.set_defaults(fn=cmd_link)
+
+    # v0.2.17：调度台↔任务 agent 人话视图（只读）。transcript = 交接单/回执正文；
+    # activity = 任务会话 trace 尾读派生的实时进度（轮次/最近工具/最后活动）。
+    p = sub.add_parser("transcript", help="交接单/回执正文（读 .rsi/dispatch-transcript.jsonl）")
+    p.add_argument("id", nargs="?", default="", help="任务 id（如 T-20261220-23）")
+    p.add_argument("--delivery", default="", help="按 delivery_id 过滤")
+    p.add_argument("--limit", default=200)
+    p.set_defaults(fn=cmd_transcript)
+
+    p = sub.add_parser("activity", help="任务 agent 实时进度（尾读任务会话 trace）")
+    p.add_argument("id", nargs="?", default="", help="任务 id（如 T-20261220-23）")
+    p.add_argument("--delivery", default="", help="按 delivery_id 过滤")
+    p.add_argument("--limit", default=40)
+    p.set_defaults(fn=cmd_activity)
     return ap
 
 
 # 只读命令：不取锁（读不互斥，取锁只会让看板刷新互相排队）。
 READ_ONLY_CMDS = frozenset({
-    "list", "show", "stats", "digest", "resolve", "link",
+    "list", "show", "stats", "digest", "resolve", "link", "transcript", "activity",
 })
 
 

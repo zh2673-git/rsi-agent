@@ -9,6 +9,7 @@
 //! 本文件保留共享件：R3 附件校验（`/api/chat` 闸）。
 mod board;
 mod config;
+mod dispatch_view;
 mod git_auth;
 mod groups;
 mod misc;
@@ -43,6 +44,8 @@ pub(super) use routegroups::{
 pub(super) use groups::{groups_create, groups_delete, groups_list, groups_show};
 // P1-B③：会话执行流水只读端点（/api/trace）。追加在末尾——同上，不插进 publish/skills 之间。
 pub(super) use trace::get_trace;
+// v0.2.17：调度台↔任务 agent 人话视图（交接单/回执正文 + 任务会话实时进度）。追加在末尾。
+pub(super) use dispatch_view::{get_dispatch_activity, get_dispatch_transcript};
 
 use super::bad_request;
 use serde_json::{json, Value};

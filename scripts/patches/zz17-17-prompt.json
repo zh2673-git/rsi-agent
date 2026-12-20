@@ -1,0 +1,8 @@
+{
+ "id": "V17-D1",
+ "order": 100,
+ "description": "dispatch-chief.md：调度台把关任务 agent 的人话入口（board.py transcript / activity）",
+ "file": "runtime/plugins/assets/prompts/dispatch-chief.md",
+ "anchor": "- 看板（任务账）：`python <代码根>/scripts/board.py list` / `show T-...`\n- 习惯画像：`python <代码根>/scripts/profile.py brief`",
+ "patch": "- 看板（任务账）：`python <代码根>/scripts/board.py list` / `show T-...`\n- 交接单 / 回执全文（我派了什么、对面回了什么）：`python <代码根>/scripts/board.py transcript T-...`\n- 对面实时进度（第几轮、最近在调什么工具、最后活动时间）：`python <代码根>/scripts/board.py activity T-...`\n- 习惯画像：`python <代码根>/scripts/profile.py brief`"
+}

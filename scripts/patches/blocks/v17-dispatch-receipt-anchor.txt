@@ -1,0 +1,9 @@
+        set_status(&delivery_id, status, error, answer);
+        // 回执：先取快照（此时状态已落定，elapsed 也停了），再写 trace + 唤醒。
+        let item = snapshot(Some(&origin_session), KEEP_FINISHED)
+            .into_iter()
+            .find(|v| v.get("delivery_id").and_then(Value::as_str) == Some(delivery_id.as_str()))
+            .unwrap_or_else(|| json!({ "delivery_id": delivery_id }));
+        if let Some(h) = host {
+            notify_origin(&h, &origin_session, &item).await;
+        }

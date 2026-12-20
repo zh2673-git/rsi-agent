@@ -1,0 +1,8 @@
+{
+ "id": "V17-B1",
+ "order": 100,
+ "description": "trace.rs：resolve_trace_path 支持扫 .instances/*/memory/traces/（任务 agent 独立实例）",
+ "file": "runtime/crates/host/src/web/api/trace.rs",
+ "anchor_file": "blocks/v17-trace-resolve-anchor.txt",
+ "patch_file": "blocks/v17-trace-resolve-patch.txt"
+}

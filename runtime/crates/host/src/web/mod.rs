@@ -476,6 +476,9 @@ async fn handle_conn(mut stream: TcpStream, kernel: Arc<Kernel>) -> anyhow::Resu
         // 为什么新增而不是复用 /api/events：那是 SSE 增量重放（要 after 游标 + 长连接），
         // 前端「拉一眼尾部」用它既拿不到定长快照、也不该为看一眼开一条长连接。
         ("GET", "/api/trace") => api::get_trace(&mut stream, query).await,
+        // v0.2.17：调度台↔任务 agent 人话视图（只读）：交接单/回执正文 + 任务会话实时进度。
+        ("GET", "/api/dispatch/transcript") => api::get_dispatch_transcript(&mut stream, query).await,
+        ("GET", "/api/dispatch/activity") => api::get_dispatch_activity(&mut stream, query).await,
         ("GET", r) if r.starts_with("/files/") => {
             files::serve_workspace_file(&mut stream, r.trim_start_matches("/files/"), query).await
         }

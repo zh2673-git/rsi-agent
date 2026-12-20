@@ -1,0 +1,8 @@
+{
+ "id": "V17-B4",
+ "order": 100,
+ "description": "新增 web/api/dispatch_view.rs：/api/dispatch/transcript 与 /api/dispatch/activity 只读端点",
+ "file": "runtime/crates/host/src/web/api/dispatch_view.rs",
+ "create": true,
+ "content_file": "blocks/v17-dispatch-view-rs.txt"
+}

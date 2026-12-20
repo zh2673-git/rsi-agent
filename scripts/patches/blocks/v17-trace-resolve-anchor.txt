@@ -1,0 +1,11 @@
+fn traces_dir() -> PathBuf {
+    match std::env::var("MEMORY_DATA_DIR") {
+        Ok(v) if !v.trim().is_empty() => PathBuf::from(v.trim()).join("traces"),
+        _ => PathBuf::from(crate::config::workspace_root())
+            .join("runtime")
+            .join("plugins")
+            .join("memory")
+            .join("data")
+            .join("traces"),
+    }
+}

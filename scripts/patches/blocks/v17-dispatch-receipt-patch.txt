@@ -1,0 +1,33 @@
+        // v0.2.17：收尾前先把「回执正文」抄一份——answer 会被 move 进 set_status；
+        // 没有 answer 的失败/超时用错误 message 当正文（同一段话，调度台不用翻两个字段）。
+        let receipt_text = answer.clone().unwrap_or_else(|| {
+            error
+                .as_ref()
+                .and_then(|e| e.get("message"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string()
+        });
+        set_status(&delivery_id, status, error, answer);
+        // 回执：先取快照（此时状态已落定，elapsed 也停了），再写 trace + 唤醒。
+        let item = snapshot(Some(&origin_session), KEEP_FINISHED)
+            .into_iter()
+            .find(|v| v.get("delivery_id").and_then(Value::as_str) == Some(delivery_id.as_str()))
+            .unwrap_or_else(|| json!({ "delivery_id": delivery_id }));
+        // v0.2.17：回执正文落人话账（调度台/看板经 transcript API 或 board.py 回读全文）。
+        append_transcript(json!({
+            "ts": now_ms(),
+            "kind": "receipt",
+            "task_id": item.get("task_id").cloned().unwrap_or(Value::Null),
+            "delivery_id": delivery_id,
+            "from": agent,
+            "to": "调度台",
+            "session_id": session_id,
+            "status": status.as_str(),
+            "elapsed_ms": item.get("elapsed_ms").cloned().unwrap_or(Value::Null),
+            "error": item.get("error").cloned().unwrap_or(Value::Null),
+            "text": receipt_text,
+        }));
+        if let Some(h) = host {
+            notify_origin(&h, &origin_session, &item).await;
+        }

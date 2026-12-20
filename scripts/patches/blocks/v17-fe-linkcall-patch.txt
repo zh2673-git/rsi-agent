@@ -1,0 +1,5 @@
+      // v0.2.17：对接会话面板 = 三段人话（交接单 / 实时进度 / 回执）+ 折叠的原始 trace。
+      await fillLinkLive(pane, t);
+      await fillRawTrace(pane, linkSess);
+      sessLinkLiveStart(t);
+      return;
