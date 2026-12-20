@@ -1,0 +1,3 @@
+    let Some(dv) = find_delivery(&task_id, &delivery_id)
+        .or_else(|| handoff_delivery(&task_id, &delivery_id))
+    else {

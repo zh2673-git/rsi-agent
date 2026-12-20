@@ -192,6 +192,7 @@ fn find_delivery(task_id: &str, delivery_id: &str) -> Option<Value> {
         return Some(v);
     }
     let path = rsi_root().join(".rsi").join("dispatch-deliveries.jsonl");
+    let mut from_file: Option<Value> = None;
     if let Ok(text) = std::fs::read_to_string(&path) {
         for line in text.lines().rev() {
             let l = line.trim();
@@ -200,12 +201,29 @@ fn find_delivery(task_id: &str, delivery_id: &str) -> Option<Value> {
             }
             if let Ok(v) = serde_json::from_str::<Value>(l) {
                 if hit(&v) {
-                    return Some(v);
+                    from_file = Some(v);
+                    break;
                 }
             }
         }
     }
-    None
+    // 同一 task 可能派过多批：终态账里只有已收尾的旧批；在办批还没落终态账，
+    // 只有交接账里有 handoff。按时间取更新的一份，否则会拿旧批的会话去读 trace。
+    let handoff = handoff_delivery(task_id, delivery_id);
+    match (from_file, handoff) {
+        (Some(f), Some(h)) => {
+            let fts = f.get("created_ms").and_then(Value::as_u64).unwrap_or(0);
+            let hts = h.get("created_ms").and_then(Value::as_u64).unwrap_or(0);
+            if hts > fts {
+                Some(h)
+            } else {
+                Some(f)
+            }
+        }
+        (Some(f), None) => Some(f),
+        (None, Some(h)) => Some(h),
+        (None, None) => None,
+    }
 }
 
 /// 兜底：登记表/终态账都没有时，从人话交接账的 handoff 条目反推会话与工作区
@@ -361,9 +379,7 @@ pub(crate) async fn get_dispatch_activity(
     }
     let limit = parse_limit(&q, ACTIVITY_LIMIT_DEFAULT, ACTIVITY_LIMIT_MAX);
     let now = now_ms();
-    let Some(dv) = find_delivery(&task_id, &delivery_id)
-        .or_else(|| handoff_delivery(&task_id, &delivery_id))
-    else {
+    let Some(dv) = find_delivery(&task_id, &delivery_id) else {
         return json_resp(
             stream,
             200,
@@ -389,7 +405,7 @@ pub(crate) async fn get_dispatch_activity(
         .and_then(Value::as_str)
         .unwrap_or("unknown")
         .to_string();
-    let open = matches!(status.as_str(), "pending" | "running");
+    let open = matches!(status.as_str(), "pending" | "running" | "unknown");
     let elapsed_ms = dv.get("elapsed_ms").and_then(Value::as_u64).unwrap_or_else(|| {
         let started = dv.get("started_ms").and_then(Value::as_u64).unwrap_or(0);
         let created = dv.get("created_ms").and_then(Value::as_u64).unwrap_or(0);

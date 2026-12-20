@@ -1,0 +1,16 @@
+    let path = rsi_root().join(".rsi").join("dispatch-deliveries.jsonl");
+    if let Ok(text) = std::fs::read_to_string(&path) {
+        for line in text.lines().rev() {
+            let l = line.trim();
+            if l.is_empty() {
+                continue;
+            }
+            if let Ok(v) = serde_json::from_str::<Value>(l) {
+                if hit(&v) {
+                    return Some(v);
+                }
+            }
+        }
+    }
+    None
+}

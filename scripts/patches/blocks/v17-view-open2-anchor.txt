@@ -1,0 +1,1 @@
+    let open = matches!(status.as_str(), "pending" | "running");

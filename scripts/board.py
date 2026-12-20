@@ -1824,7 +1824,11 @@ def cmd_activity(args: argparse.Namespace) -> dict:
     handoff = handoffs[-1] if handoffs else None
     deliveries = _deliveries_for(task_id, delivery_id)
     dv = deliveries[-1] if deliveries else None
-    if dv is None and handoff:
+    # 同一 task 可能派过多批：终态账里只有已收尾的旧批；在办批还没落终态账，只有交接账
+    # 里有 handoff。按时间取更新的一份，否则会拿旧批的会话去读 trace（读到的不是当前在办）。
+    h_ts = int((handoff or {}).get("ts") or 0)
+    dv_ts = int((dv or {}).get("created_ms") or 0)
+    if handoff and (dv is None or h_ts > dv_ts):
         dv = {"delivery_id": handoff.get("delivery_id"), "task_id": handoff.get("task_id"),
               "agent": handoff.get("to"), "session_id": handoff.get("session_id"),
               "workspace": handoff.get("workspace"), "status": "unknown",
@@ -1836,7 +1840,7 @@ def cmd_activity(args: argparse.Namespace) -> dict:
     session_id = str(dv.get("session_id")
                      or (handoff.get("session_id") if handoff else "") or "").strip()
     status = str(dv.get("status") or "unknown")
-    open_ = status in ("pending", "running")
+    open_ = status in ("pending", "running", "unknown")
     started = int(dv.get("started_ms") or 0)
     created = int(dv.get("created_ms") or 0)
     base = started or created
