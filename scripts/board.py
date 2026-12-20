@@ -42,6 +42,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -67,6 +68,9 @@ MAX_NOTE = 500
 MAX_INSP_TEXT = 2000
 MAX_TAG = 32
 MAX_ID = 40
+# 会话 id 上限：session / origin_session / dispatch_session 同一个尺（与 Rust 侧
+# `/api/trace`、`/api/board/link` 的 64 字符校验同源）。
+MAX_SESSION = 64
 # 评价体系（C1）：acceptance = 人读的标准；checks = 机跑的证明；evaluation = 跑出来的结论。
 MAX_CHECKS = 30
 # I-4 证据落盘：一次检查的完整输出上限。evidence 只留尾部 2000 字，中段（多行报错、
@@ -129,9 +133,14 @@ JSON schema（task-upsert 读 ONE JSON 对象；`--file -` 从 stdin 读）
                 kind 取 {"|".join(CHECK_KINDS)}；grep 另接受 scope（文件或目录，缺省 "." 会扫整个工作区）
                 与 pattern（默认取 target）。
   outcomes      {{brief, pro}}，两条短句，移到 done 时写。
-  session       可选，发布该任务的会话 id（≤64 字符）；缺省取当前会话（bash 工具注入的
-                RSI_SESSION，子代理会话归到父会话），无则 "main"；更新存量任务沿用原值。
-                前端「发布会话」入口读此字段：非 main 才显示跳转按钮；存量任务不清洗。
+  session       旧字段（**兼容别名，仍读写**），等价于 origin_session。
+  origin_session   可选，发布该任务的会话 id（≤64 字符）=「用户↔调度台」那一路；缺省取
+                当前会话（bash 工具注入的 RSI_SESSION，子代理会话归到父会话），无则 "main"；
+                更新存量任务沿用原值。前端「发布会话」入口读此字段：非 main 才显示跳转按钮。
+  dispatch_session 可选，**调度台↔任务 agent** 那一路的会话 id（≤64 字符），缺省 ""（还没派发
+                过就留空）。它由调度台派发时写，不是「发布会话」；前端第二个 tab 读它。
+                旧账本只有 session 一个字段，跑 `backfill-sessions` 回填：session → origin_session，
+                dispatch_session 留空（除非 .rsi/dispatch-deliveries.jsonl 能明确推出）。
 
 常见拒因（实测撞过的，照着改就能过）：
   - status: 'in_progress'        → task 级没有它，用 doing / verifying
@@ -679,7 +688,27 @@ def validate_task(raw: dict, existing: dict | None) -> dict:
     if "#sub-" in _sid:
         _sid = _sid.split("#sub-", 1)[0]
     default_session = _sid or "main"
-    task["session"] = _str(raw.get("session", base.get("session", default_session)), "session", 64, required=False) or default_session
+    # P1-B④：一个 session 拆成**两路**——origin_session（用户↔调度台，即「发布会话」）与
+    # dispatch_session（调度台↔任务 agent）。旧 `session` 键保留原值不删，作兼容别名：
+    # 读侧缺 origin_session 时回落它（旧账本 / 旧前端都还认这个键）。
+    # 优先级：显式 origin_session > 存量 origin_session > 显式 session（老调用方只认旧键）
+    #        > 存量 session（旧账）> 当前会话。
+    _origin = raw.get("origin_session") if "origin_session" in raw else (
+        base.get("origin_session") or raw.get("session") or base.get("session")
+    )
+    task["origin_session"] = _str(_origin, "origin_session", MAX_SESSION, required=False) or default_session
+    # dispatch_session 缺省空串：没派发过就是没有，**不猜**（存量回填同理，只有
+    # dispatch-deliveries.jsonl 能唯一推出时才填，见 backfill_sessions）。
+    task["dispatch_session"] = _str(
+        raw.get("dispatch_session") if "dispatch_session" in raw else base.get("dispatch_session"),
+        "dispatch_session", MAX_SESSION, required=False,
+    )
+    # 旧别名：显式给了就用给的；否则沿用存量原值；新任务跟随 origin_session。
+    if "session" in raw or base.get("session"):
+        task["session"] = _str(raw.get("session", base.get("session")), "session", MAX_SESSION,
+                               required=False) or default_session
+    else:
+        task["session"] = task["origin_session"]
     # v12：归属工作区标签。规则：
     #   ① 显式给了就用给的（用户/agent 可以纠正归属）；
     #   ② 更新既有任务时**沿用原值**——否则在 A 窗口改一下 B 窗口的任务，归属就被
@@ -1097,6 +1126,11 @@ def _ws_matches(item: dict, want: str) -> bool:
     return not tag or tag == want
 
 
+def _origin_session(t: dict) -> str:
+    """任务的「用户↔调度台」会话 id：新字段优先，缺了回落旧 `session`（旧账本 / 旧前端）。"""
+    return str(t.get("origin_session") or t.get("session") or "")
+
+
 def cmd_list(args: argparse.Namespace) -> dict:
     board = load()
     tasks = board["tasks"]
@@ -1107,6 +1141,12 @@ def cmd_list(args: argparse.Namespace) -> dict:
     want = str(getattr(args, "workspace", "") or "")
     if want:
         tasks = [t for t in tasks if _ws_matches(t, want)]
+    # P1-B④：`--session <id>` 同时匹配**两路**会话（origin_session / dispatch_session），
+    # 旧 `session` 作 origin 的回落——这样「这个会话牵涉到哪些任务」一问就全（发布它的 +
+    # 在它里面干活的）。空 = 不过滤。
+    want_sid = str(getattr(args, "session", "") or "")
+    if want_sid:
+        tasks = [t for t in tasks if want_sid in (_origin_session(t), str(t.get("dispatch_session") or ""))]
     tasks = sorted(tasks, key=lambda t: (PRIORITIES.index(t.get("priority", "P2"))
                                          if t.get("priority") in PRIORITIES else 9,
                                          str(t.get("updated_at", ""))), reverse=False)
@@ -1116,11 +1156,12 @@ def cmd_list(args: argparse.Namespace) -> dict:
     for t in tasks:
         t["stale"] = task_is_stale(t)
     if args.compact:
-        tasks = [{k: t.get(k) for k in ("id", "title", "status", "priority", "progress", "workspace", "stale")}
+        tasks = [{k: t.get(k) for k in ("id", "title", "status", "priority", "progress", "workspace",
+                                        "stale", "origin_session", "dispatch_session")}
                  for t in tasks]
     out = {"ok": True, "path": str(board_path()), "tasks": tasks, "total": len(tasks),
            "workspace": want or None, "current_workspace": workspace_tag(),
-           "stale_minutes": stale_minutes()}
+           "session": want_sid or None, "stale_minutes": stale_minutes()}
     if board.get("corrupt"):
         out["corrupt"] = True
         out["note"] = "board.json 解析失败，已按空板返回；原文件未改动，请人工核对"
@@ -1374,6 +1415,100 @@ def cmd_refresh(args: argparse.Namespace) -> dict:
     return {"ok": True, "fixed": fixed, "path": str(board_path())}
 
 
+def read_dispatch_sessions() -> dict[str, str]:
+    """从 `.rsi/dispatch-deliveries.jsonl` 推出「这条任务的对接会话」。
+
+    只认**唯一可判**的情况：同一条 `task_id` 下所有记录的 `session_id` 去重后恰好剩 1 个
+    才算「明确推出」；剩 2 个以上（同一步派过多个会话、或混进了探针会话）就留空——
+    猜一个只会让前端的第二个 tab 打开一个错会话，比留空更坏。
+    """
+    p = board_path().parent / "dispatch-deliveries.jsonl"
+    try:
+        lines = p.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return {}
+    seen: dict[str, set[str]] = {}
+    for line in lines:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(rec, dict):
+            continue
+        tid = str(rec.get("task_id") or "").strip()
+        sid = str(rec.get("session_id") or "").strip()
+        if tid and sid:
+            seen.setdefault(tid, set()).add(sid)
+    return {tid: next(iter(sids)) for tid, sids in seen.items() if len(sids) == 1}
+
+
+def backfill_sessions(board: dict, derived: dict[str, str]) -> dict:
+    """把旧账本的单个 `session` 拆成 `origin_session` / `dispatch_session`（幂等）。
+
+    只加/补这两个字段，**不动** status/plan/checks/acceptance/progress，也**不删**旧
+    `session` 键（旧前端与 Rust 侧还在读它，删了等于单方面改契约）。
+    `origin_session` 取 `session`（缺省不猜当前会话——回填的是历史事实，不是新任务）；
+    `dispatch_session` 只有 `derived` 能唯一推出时才填，否则留空。
+    """
+    changed: list[str] = []
+    derived_hit: list[str] = []
+    for t in all_tasks(board):
+        origin = str(t.get("origin_session") or t.get("session") or "")
+        dispatch = str(t.get("dispatch_session") or "")
+        if not dispatch:
+            dispatch = derived.get(str(t.get("id") or ""), "")
+            if dispatch:
+                derived_hit.append(str(t.get("id") or ""))
+        if (t.get("origin_session") == origin and t.get("dispatch_session") == dispatch
+                and "origin_session" in t and "dispatch_session" in t):
+            continue
+        t["origin_session"] = origin
+        t["dispatch_session"] = dispatch
+        changed.append(str(t.get("id") or ""))
+    return {"changed": changed, "derived_dispatch": derived_hit}
+
+
+def cmd_backfill_sessions(args: argparse.Namespace) -> dict:
+    """存量回填（P1-B④）：一个 session → origin_session / dispatch_session。
+
+    为什么是显式命令而不是 load() 自动补：`load()` 被只读命令（list/show/stats）调用，
+    在那里写盘会绕开 board.lock 的并发契约（只读命令不取锁）。回填是一次性迁移动作，
+    该由人/agent 显式触发，并且**改前留备份**。
+    """
+    board = load()
+    if board.get("corrupt"):
+        raise BoardError("board.json 解析失败：先人工修好再回填（不猜、不覆盖坏文件）",
+                         code="CORRUPT", field="board")
+    derived = {} if args.no_deliveries else read_dispatch_sessions()
+    res = backfill_sessions(board, derived)
+    changed = res["changed"]
+    p = board_path()
+    out = {"ok": True, "path": str(p), "changed": len(changed), "ids": changed,
+           "dispatch_filled": sorted(set(res["derived_dispatch"])),
+           "deliveries": "skipped" if args.no_deliveries else "read"}
+    if not changed:
+        out["written"] = False
+        out["note"] = "无变更（已回填过或账本本就带两个字段）"
+        return out
+    if args.dry_run:
+        out["written"] = False
+        out["note"] = "dry-run：未写盘、未生成备份"
+        return out
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    backup = p.with_name(p.name + ".bak-" + stamp)
+    if p.is_file():
+        shutil.copy2(p, backup)   # 改前留整份备份：回填错了能一键退回
+        out["backup"] = str(backup)
+    else:
+        out["backup"] = None
+    save(board)
+    out["written"] = True
+    return out
+
+
 def cmd_task_rm(args: argparse.Namespace) -> dict:
     """删除任务（D1 可编辑的一部分）。
 
@@ -1497,6 +1632,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--compact", action="store_true")
     # v12：按归属工作区过滤。空 = 全部（agent 与秘书要的就是全部）。
     p.add_argument("--workspace", default="")
+    # P1-B④：按会话过滤，同时匹配 origin_session 与 dispatch_session（旧 session 作回落）。
+    p.add_argument("--session", default="")
     p.set_defaults(fn=cmd_list)
 
     p = sub.add_parser("show", help="查看任务或灵感详情")
@@ -1546,6 +1683,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("refresh", help="补齐缺失字段（不删条目）")
     p.set_defaults(fn=cmd_refresh)
+
+    p = sub.add_parser("backfill-sessions",
+                       help="存量回填：session → origin_session / dispatch_session（幂等，改前留备份）")
+    p.add_argument("--dry-run", action="store_true", help="只看会改多少条，不写盘、不留备份")
+    p.add_argument("--no-deliveries", action="store_true",
+                   help="不从 dispatch-deliveries.jsonl 推 dispatch_session（一律留空）")
+    p.set_defaults(fn=cmd_backfill_sessions)
 
     p = sub.add_parser("eval", help="跑可执行验收（checks），写回 evaluation")
     p.add_argument("id")
