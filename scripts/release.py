@@ -65,6 +65,11 @@ def exe_stale(bin_dir: Path) -> bool:
         if not exe.is_file():
             return True
     t = min(exe.stat().st_mtime for exe in exes)
+    # runtime/Cargo.toml 不在 runtime/crates 下：sync_versions 改版本号后它不会触发上面的
+    # rglob，导致 v0.2.16 曾把 0.2.15 的 exe 打进包（版本串/更新检查对不上）。显式纳入。
+    for p in (REPO / "runtime" / "Cargo.toml",):
+        if p.is_file() and p.stat().st_mtime > t:
+            return True
     for sub in ("runtime/crates", "runtime/plugins", "runtime/kernel"):
         for p in (REPO / sub).rglob("*"):
             if p.is_file() and "target" not in p.parts and p.suffix in (".rs", ".py", ".toml", ".html", ".js", ".css", ".json", ".wasm"):
