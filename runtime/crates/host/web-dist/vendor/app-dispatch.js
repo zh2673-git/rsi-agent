@@ -240,6 +240,7 @@ async function refreshDispatchList() {
   dlistItems = items;
   dlistBad = bad;
   renderDispatchList();
+  try { if (typeof window.renderMacroHints === "function") window.renderMacroHints(); } catch (_) {}
   // P7h: 合并态任务卡里的在办段跟着 5 秒轮询走；弹窗未开时是 no-op。
   try { if (typeof window.refreshBoardWindow === "function") window.refreshBoardWindow(); } catch (_) {}
 }
@@ -269,6 +270,9 @@ function dlistTick() {
 })();
 
 // P7：给任务卡供数（只读，不写宿主状态）与状态文案；跨文件调用一律容错。
+window.dispatchItemsForMacro = function () { return dlistItems.map((it) => ({
+  status: it.status, task_id: it.task_id, agent: it.agent,
+})); };
 window.dispatchItemsForTask = function (tid) {
   if (!tid) return [];
   return (dlistItems || []).filter((it) => it && it.task_id === tid && dlistVisible(it));

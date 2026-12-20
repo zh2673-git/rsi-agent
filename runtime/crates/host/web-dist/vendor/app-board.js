@@ -21,7 +21,7 @@ const KIND_ORDER = ["tasks", "metrics", "inspirations"];
 const KIND_LABEL = { tasks: "任务", metrics: "指标", inspirations: "灵感" };
 // 无 layout 时的兜底（旧板 / 手改坏板也能渲染，不白屏）。
 const DEFAULT_SECTIONS = [
-  { id: "tasks", kind: "tasks", title: "任务看板", group_by: "status", filter: "all", limit: 30 },
+  { id: "tasks", kind: "tasks", title: "任务", group_by: "status", filter: "all", limit: 30 },
   { id: "insp", kind: "inspirations", title: "灵感" },
 ];
 
@@ -510,7 +510,16 @@ function taskRow(t) {
     (bits.length ? `<div class="tmeta">${bits.map((b) => `<span>${boardEsc(b)}</span>`).join("")}</div>` : "") +
     `<div class="tdetail" hidden></div>`;
   row.querySelector(".tref").onclick = (e) => { e.stopPropagation(); mentionRef(t.id); };
-  row.querySelector(".tline").onclick = () => toggleTaskDetail(row, t);
+  row.querySelector(".tline").onclick = () => {
+    if (typeof window.openTaskCardById === "function") {
+      try {
+        const p = window.openTaskCardById(t.id);
+        if (p && typeof p.then === "function") p.then((ok) => { if (!ok) toggleTaskDetail(row, t); });
+        return;
+      } catch { /* 回落：旧宿主无全景入口，仍展开行内摘要 */ }
+    }
+    toggleTaskDetail(row, t);
+  };
   if (boardOpen.has(t.id)) {
     const box = row.querySelector(".tdetail");
     fillTaskDetail(box, t);
@@ -975,6 +984,7 @@ async function refreshBoard() {
   try {
     boardData = await boardReq("GET", "/api/board");
     refreshSections();
+    try { if (typeof window.renderMacroHints === "function") window.renderMacroHints(); } catch (_) {}
     // 车道条随看板刷新重绘：任务的新建/推进/收口（一律由 agent 经 board.py 完成）
     // 会改变车道清单，前端只是跟着重排。必须在 boardData 赋值之后——laneList() 读它。
     if (typeof renderLanes === "function") renderLanes();
@@ -1035,7 +1045,7 @@ function winTaskCard(t) {
       ? `<span class="bw-ws" title="这条任务在哪个工作区产生">${boardEsc(t.workspace)}</span>`
       : "") +
     `<button class="bw-ref" title="在输入框引用这个任务（@T）">@ 引用</button>` +
-    `<button class="bw-link" title="查哪几轮对话提过它（读 trace 的 refs 字段）">${ICO.search} 对话</button>`;
+    `<button class="bw-link" title="查哪几轮对话提过它（读 trace 的 refs 字段）">${ICO.search} 引用轮次</button>`;
   card.appendChild(head);
 
   if (t.goal) {
@@ -1045,7 +1055,7 @@ function winTaskCard(t) {
   }
   if (total > 0) {
     const bar = el("div", "bw-bar");
-    bar.innerHTML = `<i style="width:${pct}%"></i><span>${done}/${total}（${pct}%）</span>`;
+    bar.innerHTML = `<i style="width:${pct}%"></i><span>第 ${done}/${total} 步（${pct}%）</span>`;
     card.appendChild(bar);
   }
 
@@ -1076,6 +1086,35 @@ function winTaskCard(t) {
     card.appendChild(sec);
   }
 
+  // V2：会话入口（发布会话 / 对接会话）单独成行，放在人财物之前——
+  // 用户点开任务卡最想找的是「这事从哪条会话来 / 调度台跟谁在聊」。
+  // 原始会话：t.session 来自 board.py 的 session 字段；当前多数老任务仍是 "main"，
+  // 此时诚实显示「未记录」，不编造锚点。对接会话：/api/dispatch 同 task_id 的
+  // origin.session（发起会话）；没有在办则显示「暂无在办」。
+  const sessSec = el("div", "bw-sec bw-sessions");
+  const pubSess = String(t.session ?? "main");
+  let linkSess = "";
+  try {
+    if (typeof window.dispatchItemsForTask === "function") {
+      const hit = (window.dispatchItemsForTask(t.id) || []).find((it) => it?.origin?.session || it?.session_id);
+      linkSess = String(hit?.origin?.session || hit?.session_id || "");
+    }
+  } catch { linkSess = ""; }
+  sessSec.innerHTML =
+    `<b>会话</b>` +
+    (pubSess && pubSess !== "main"
+      ? `<button type="button" data-sess="${boardEsc(pubSess)}" title="跳到发布该任务的原始会话">原始会话</button>`
+      : `<span class="bw-sess-none">原始会话未记录</span>`) +
+    (linkSess
+      ? `<button type="button" data-sess="${boardEsc(linkSess)}" title="跳到调度 agent 与任务 agent 的对接会话">对接会话</button>`
+      : `<span class="bw-sess-none">暂无在办对接</span>`);
+  sessSec.querySelectorAll("button[data-sess]").forEach((b) => {
+    b.onclick = () => {
+      try { if (typeof switchSession === "function") switchSession(b.dataset.sess); } catch (_) {}
+    };
+  });
+  card.appendChild(sessSec);
+
   // 人财物：模型 / 力度 / 部门（技能）/ 工具 / 预算
   const resRow = el("div", "bw-res");
   resRow.innerHTML =
@@ -1093,7 +1132,8 @@ function winTaskCard(t) {
     const ownerLabel = { self: "本体", subagent: "子代理", skill: "现造技能" };
     sec.innerHTML = `<b>计划</b><ul class="dplan">` + plan.map((s) =>
       `<li><span class="pdot ${boardEsc(s.status)}"></span>${boardEsc(s.step)}` +
-      (s.owner && s.owner !== "self"
+      `<span class="bw-step-state">${boardEsc(s.status === "completed" ? "已完成" : "未完成")}</span>` +
+      (s.owner
         ? `<span class="bw-owner o-${boardEsc(s.owner)}">${boardEsc(ownerLabel[s.owner] ?? s.owner)}</span>` : "") +
       `</li>`).join("") + `</ul>`;
     card.appendChild(sec);
@@ -1390,6 +1430,9 @@ function initBoardWin() {
 }
 
 // P7：弹窗升主入口。供左栏「展开全文」与在办行点击调用；找到任务即在弹窗里选中、高亮。
+window.boardDataForMacro = function () { return (boardData?.board?.tasks ?? []).map((t) => ({
+  id: t.id, title: t.title, status: t.status, progress: t.progress,
+})); };
 window.openBoardWin = openBoardWin;
 window.refreshBoardWindow = function () {
   try { if (boardWinOpen()) renderBoardWin(); } catch { /* 只读视图：渲染失败不打断对话 */ }
