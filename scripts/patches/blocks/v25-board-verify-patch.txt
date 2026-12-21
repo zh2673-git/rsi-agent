@@ -1,0 +1,9 @@
+    task["acceptance"] = _str_list(
+        raw.get("acceptance", base.get("acceptance")), "acceptance", 300, MAX_ACCEPTANCE
+    )
+    # v0.2.25 验收契约外置：verify_cmd = 可直接执行的真实命令 + 期望输出摘要；
+    # 调度台提示词要求回执附实际输出，不再接受“测试通过”这种自报。
+    task["verify_cmd"] = _str(
+        raw.get("verify_cmd", base.get("verify_cmd")), "verify_cmd", MAX_CMD, required=False
+    )
+    # C1 评价体系：人读的标准（acceptance）+ 机跑的证明（checks）+ 跑出来的结论（evaluation）。

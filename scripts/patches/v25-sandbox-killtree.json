@@ -1,0 +1,8 @@
+{
+ "id": "ZZ25-02-SANDBOX-KILLTREE",
+ "order": 140,
+ "description": "sandbox-run：超时用 taskkill /T 回收整棵进程树（不再留下 pytest 孤儿/卡死读管道）",
+ "file": "runtime/crates/host/src/bin/sandbox-run.rs",
+ "anchor_file": "blocks/v25-sandbox-killtree-anchor.txt",
+ "patch_file": "blocks/v25-sandbox-killtree-patch.txt"
+}

@@ -1,0 +1,8 @@
+{
+ "id": "ZZ25-01-BASH-BG",
+ "order": 139,
+ "description": "bash：后台作业 background/job_id/wait_ms/kill + 超时回收进程树并回传输出尾部 + 前台 timeout 上限 240s",
+ "file": "runtime/plugins/tools/tools/bash.py",
+ "anchor_file": "blocks/v25-bash-anchor.txt",
+ "patch_file": "blocks/v25-bash-patch.txt"
+}

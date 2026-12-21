@@ -1,0 +1,8 @@
+{
+ "id": "ZZ24-17-RUN-CMD-TOOLS-DEADLINE",
+ "order": 138,
+ "description": "run.cmd：启动时缺省注入 TOOLS_DEADLINE_SECS=300（工具闸 180→300s，全量 pytest 片不再被砍）",
+ "file": "run.cmd",
+ "anchor_file": "blocks/v24-run-cmd-anchor.txt",
+ "patch_file": "blocks/v24-run-cmd-patch.txt"
+}

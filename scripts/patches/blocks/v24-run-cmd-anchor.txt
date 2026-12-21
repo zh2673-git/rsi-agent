@@ -1,0 +1,1 @@
+if not defined REACT_FRONTEND set "REACT_FRONTEND=web"

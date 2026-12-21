@@ -1,0 +1,8 @@
+        let mut timed_out = false;
+        let wait = WaitForSingleObject(pi.hProcess, timeout_ms);
+        if wait.0 == 0x102 {
+            // WAIT_TIMEOUT
+            timed_out = true;
+            let _ = TerminateProcess(pi.hProcess, 1);
+        }
+        let output = reader.join().unwrap_or_default();

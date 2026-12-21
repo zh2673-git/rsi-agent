@@ -1,0 +1,8 @@
+{
+ "id": "ZZ25-04-DISPATCH-INFLIGHT",
+ "order": 144,
+ "description": "dispatch：在办投递事件账 open/running/close + 主宿主启动恢复（补 K505 中断回执并唤醒调度会话）+ 单测台账隔离",
+ "file": "runtime/crates/host/src/dispatch.rs",
+ "anchor_file": "blocks/v25-dispatch-inflight-a-anchor.txt",
+ "patch_file": "blocks/v25-dispatch-inflight-a-patch.txt"
+}

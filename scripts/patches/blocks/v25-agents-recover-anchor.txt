@@ -1,0 +1,6 @@
+    async fn init(&self, ctx: &PluginContext) -> KernelResult<()> {
+        // 与 agent-loop 同构：拿 HostApi 句柄备用（本插件目前不需要回调内核，
+        // 但保留句柄使「未来加 `agents.list` 广播」不必改结构体）。
+        let _ = self.host.set(ctx.kernel.host.clone());
+        Ok(())
+    }

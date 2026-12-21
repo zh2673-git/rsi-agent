@@ -11,6 +11,8 @@ set "AGENT_KERNEL_REPO=%REPO%\runtime\kernel"
 set "PLUGINS_DIR=%REPO%\runtime\plugins"
 set "CONFIG_FILE=%REPO%\config.json"
 if not defined REACT_FRONTEND set "REACT_FRONTEND=web"
+rem -- tools deadline (agent-loop tools_deadline): default 180s; raise to 300s for full pytest / long commands --
+if not defined TOOLS_DEADLINE_SECS set "TOOLS_DEADLINE_SECS=300"
 rem -- RSI_NO_BROWSER=1: skip auto browser when called by the desktop shell (WebView loads the page itself) --
 
 rem ============================================================

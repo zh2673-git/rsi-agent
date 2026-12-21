@@ -479,6 +479,18 @@ pub(crate) fn begin_with_id(plan: &DispatchPlan, delivery_id: String) -> String 
         "instances_root": crate::instances::instances_root().display().to_string(),
         "text": plan.message,
     }));
+    append_inflight(json!({
+        "event": "open",
+        "delivery_id": delivery_id,
+        "agent": plan.agent.clone(),
+        "session_id": plan.session_id.clone(),
+        "workspace": plan.workspace.clone(),
+        "origin_instance": plan.origin_instance.clone(),
+        "origin_session": plan.origin_session.clone(),
+        "task_id": plan.task_id.clone(),
+        "timeout_ms": plan.timeout_ms,
+        "created_ms": now_ms(),
+    }));
     delivery_id
 }
 
@@ -503,6 +515,11 @@ pub(crate) fn set_status(
     // 只在第一次进入 running 时盖章；后续 done/failed/timeout 不覆盖它。
     if status == Status::Running && d.started_ms == 0 {
         d.started_ms = now_ms();
+        append_inflight(json!({
+            "event": "running",
+            "delivery_id": delivery_id,
+            "started_ms": d.started_ms,
+        }));
     }
     // T-28：只要离开 pending 就是「离队」——排位归 0、不再被谁挡住，
     // 等待时长定格为 started_ms - enqueued_ms（没开始投递过就按现在算）。
@@ -522,6 +539,12 @@ pub(crate) fn set_status(
         d.finished = Some(Instant::now());
         // BUG-3：终态立即落盘，不等进程退出（否则重启后查不到这条派活的结果）。
         persist_delivery(d);
+        append_inflight(json!({
+            "event": "close",
+            "delivery_id": delivery_id,
+            "status": status.as_str(),
+            "finished_ms": now_ms(),
+        }));
     }
     // 淘汰最旧的已结束条目；在办条目一条都不动（否则用户看不到正在跑的活）。
     let mut closed: Vec<(u64, String)> = map
@@ -797,13 +820,43 @@ fn append_lock() -> &'static Mutex<()> {
     LOCK.get_or_init(|| Mutex::new(()))
 }
 
-/// BUG-3：投递终态落盘（`.rsi/dispatch-deliveries.jsonl`，只追加）。
+/// 台账根目录：生产用 WORKSPACE_ROOT；单测隔离到临时目录，避免 cargo test 继承
+/// 宿主 WORKSPACE_ROOT 时把单测夹具（worker-a / t-*）写进真实 `.rsi/` 台账。
+fn ledger_root() -> String {
+    if cfg!(test) {
+        if let Ok(p) = std::env::var("RSI_TEST_LEDGER_DIR") {
+            if !p.trim().is_empty() {
+                return p;
+            }
+        }
+        return std::env::temp_dir()
+            .join("rsi-dispatch-test-ledger")
+            .to_string_lossy()
+            .into_owned();
+    }
+    std::env::var("WORKSPACE_ROOT").unwrap_or_else(|_| ".".into())
+}
 
+/// 投递终态落盘（`.rsi/dispatch-deliveries.jsonl`，只追加）。
+fn append_delivery_line(line: Value) {
+    let path = std::path::Path::new(&ledger_root()).join(".rsi/dispatch-deliveries.jsonl");
+    if let Some(p) = path.parent() {
+        let _ = std::fs::create_dir_all(p);
+    }
+    let _guard = append_lock().lock();
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        let _ = writeln!(f, "{}", line);
+    } else {
+        tracing::warn!(target: "dispatch", "投递终态落盘失败");
+    }
+}
+
+/// BUG-3：投递终态落盘（`.rsi/dispatch-deliveries.jsonl`，只追加）。
+///
 /// 进程内存登记表重启即失；落盘让「这条派活的最终状态/时间」可事后核对，
 /// 也是 board.py stale 标注判定「最近有无回执」的数据源之一。失败只 warn，不影响主流程。
 fn persist_delivery(d: &Delivery) {
-    let root = std::env::var("WORKSPACE_ROOT").unwrap_or_else(|_| ".".into());
-    let path = std::path::Path::new(&root).join(".rsi/dispatch-deliveries.jsonl");
     let line = json!({
         "delivery_id": d.delivery_id,
         "agent": d.agent,
@@ -820,12 +873,22 @@ fn persist_delivery(d: &Delivery) {
         "finished_ms": d.finished.map(|_| now_ms()),
         "error": d.error,
     });
+    append_delivery_line(line);
+}
+
+/// 在办投递事件账（open / running / close，只追加）：主宿主重启后由
+/// recover_inflight 重放，补中断回执并唤醒调度会话（不再静默丢单）。
+fn append_inflight(entry: Value) {
+    let path = std::path::Path::new(&ledger_root()).join(".rsi/dispatch-inflight.jsonl");
+    if let Some(p) = path.parent() {
+        let _ = std::fs::create_dir_all(p);
+    }
     let _guard = append_lock().lock();
     use std::io::Write;
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
-        let _ = writeln!(f, "{}", line);
+        let _ = writeln!(f, "{}", entry);
     } else {
-        tracing::warn!(target: "dispatch", delivery_id = %d.delivery_id, "投递终态落盘失败");
+        tracing::warn!(target: "dispatch", "在办投递账落盘失败");
     }
 }
 
@@ -842,8 +905,7 @@ fn persist_delivery(d: &Delivery) {
 ///
 /// 失败只 warn 不阻断投递：交接账是观测面，不是投递的必要条件。
 fn append_transcript(entry: Value) {
-    let root = std::env::var("WORKSPACE_ROOT").unwrap_or_else(|_| ".".into());
-    let path = std::path::Path::new(&root).join(".rsi/dispatch-transcript.jsonl");
+    let path = std::path::Path::new(&ledger_root()).join(".rsi/dispatch-transcript.jsonl");
     if let Some(p) = path.parent() {
         let _ = std::fs::create_dir_all(p);
     }
@@ -1116,6 +1178,131 @@ fn wake_text(item: &Value) -> String {
          给出最终结果前先与目标 agent 核对用户的初始需求，再统一汇总。",
     );
     text
+}
+
+/// 重放在办投递事件账：open → running → close，返回仍未收尾的条目（按 delivery_id 排序）。
+fn parse_open_inflight(text: &str) -> Vec<Value> {
+    let mut open: HashMap<String, Value> = HashMap::new();
+    for line in text.lines() {
+        let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
+        let Some(id) = v.get("delivery_id").and_then(Value::as_str) else { continue };
+        match v.get("event").and_then(Value::as_str) {
+            Some("open") => {
+                open.insert(id.to_string(), v);
+            }
+            Some("running") => {
+                if let Some(e) = open.get_mut(id) {
+                    if let Some(o) = e.as_object_mut() {
+                        if let Some(s) = v.get("started_ms") {
+                            o.insert("started_ms".to_string(), s.clone());
+                        }
+                    }
+                }
+            }
+            Some("close") => {
+                open.remove(id);
+            }
+            _ => {}
+        }
+    }
+    let mut out: Vec<Value> = open.into_values().collect();
+    out.sort_by(|a, b| {
+        a.get("delivery_id")
+            .and_then(Value::as_str)
+            .cmp(&b.get("delivery_id").and_then(Value::as_str))
+    });
+    out
+}
+
+/// 主宿主重启后恢复在办投递：对仍未收尾的投递补一条 failed 终态 + 交接账 receipt +
+/// 唤醒发起会话（带 agent / session_id / task_id）。
+///
+/// 不自动重派：目标会话可能仍在跑，重派会双跑；发中断回执让调度台先查 activity，
+/// 确认未完成后用同一 session_id 续单（实测 12:27 重启丢掉 dlv-…0269-5 的教训）。
+pub(crate) async fn recover_inflight(host: Option<Arc<dyn HostApi>>) -> usize {
+    let path = std::path::Path::new(&ledger_root()).join(".rsi/dispatch-inflight.jsonl");
+    let Ok(text) = std::fs::read_to_string(&path) else { return 0 };
+    let open = parse_open_inflight(&text);
+    if open.is_empty() {
+        return 0;
+    }
+    let now = now_ms();
+    let mut n = 0usize;
+    for v in open {
+        let Some(id) = v.get("delivery_id").and_then(Value::as_str).map(str::to_string) else {
+            continue;
+        };
+        let created = v.get("created_ms").and_then(Value::as_u64).unwrap_or(now);
+        let started = v.get("started_ms").and_then(Value::as_u64).unwrap_or(created);
+        let error = json!({
+            "code": "K505",
+            "message": "主宿主重启导致投递中断（目标可能仍在跑）：先查 activity/看板，确认未完成后用同一 session_id 续单，不要重复派新单。"
+        });
+        let preview = "主宿主重启，投递被中断。目标会话历史仍在；请先查 activity，确认未完成则用同一 session_id 续单。";
+        let item = json!({
+            "delivery_id": id.clone(),
+            "agent": v.get("agent").cloned().unwrap_or(Value::Null),
+            "session_id": v.get("session_id").cloned().unwrap_or(Value::Null),
+            "status": "failed",
+            "elapsed_ms": now.saturating_sub(started),
+            "error": error.clone(),
+            "task_id": v.get("task_id").cloned().unwrap_or(Value::Null),
+            "answer_preview": preview,
+        });
+        append_delivery_line(json!({
+            "delivery_id": id.clone(),
+            "agent": v.get("agent").cloned().unwrap_or(Value::Null),
+            "session_id": v.get("session_id").cloned().unwrap_or(Value::Null),
+            "workspace": v.get("workspace").cloned().unwrap_or(Value::Null),
+            "origin_session": v.get("origin_session").cloned().unwrap_or(Value::Null),
+            "task_id": v.get("task_id").cloned().unwrap_or(Value::Null),
+            "status": "failed",
+            "created_ms": created,
+            "started_ms": started,
+            "timeout_ms": v.get("timeout_ms").cloned().unwrap_or(Value::Null),
+            "finished_ms": now,
+            "error": error.clone(),
+        }));
+        append_transcript(json!({
+            "ts": now,
+            "kind": "receipt",
+            "task_id": v.get("task_id").cloned().unwrap_or(Value::Null),
+            "delivery_id": id.clone(),
+            "from": v.get("agent").cloned().unwrap_or(json!("-")),
+            "to": "调度台",
+            "session_id": v.get("session_id").cloned().unwrap_or(Value::Null),
+            "status": "failed",
+            "elapsed_ms": now.saturating_sub(started),
+            "error": error.clone(),
+            "text": preview,
+        }));
+        if let Some(h) = host.as_ref() {
+            let origin = v.get("origin_session").and_then(Value::as_str).unwrap_or("");
+            notify_origin(h, origin, &item).await;
+        }
+        append_inflight(json!({
+            "event": "close", "delivery_id": id, "status": "failed", "finished_ms": now
+        }));
+        n += 1;
+    }
+    n
+}
+
+#[cfg(test)]
+mod inflight_tests {
+    use super::*;
+
+    #[test]
+    fn parse_open_inflight_replays_open_running_close() {
+        let text = r#"{"event":"open","delivery_id":"d1","agent":"a","session_id":"s"}
+{"event":"open","delivery_id":"d2","agent":"b","session_id":"s2"}
+{"event":"running","delivery_id":"d2","started_ms":123}
+{"event":"close","delivery_id":"d1","status":"done"}"#;
+        let open = parse_open_inflight(text);
+        assert_eq!(open.len(), 1);
+        assert_eq!(open[0]["delivery_id"], json!("d2"));
+        assert_eq!(open[0]["started_ms"], json!(123));
+    }
 }
 
 #[cfg(test)]

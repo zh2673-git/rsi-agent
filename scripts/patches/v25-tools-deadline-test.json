@@ -1,0 +1,8 @@
+{
+ "id": "ZZ25-03C-DEADLINE-TEST",
+ "order": 143,
+ "description": "agent-loop 测试：tools_deadline 缺省/回退期望 180→300",
+ "file": "runtime/crates/agent-loop/src/lib.rs",
+ "anchor_file": "blocks/v25-tools-deadline-test-anchor.txt",
+ "patch_file": "blocks/v25-tools-deadline-test-patch.txt"
+}

@@ -1,0 +1,11 @@
+// env `TOOLS_DEADLINE_SECS` 覆盖（<30s 视为误配回退 300，语义同 llm_step_deadline）。
+// v0.2.24：缺省 60→180s；v0.2.25：180→300s——bash 前台上限同步到 240s（低于本闸留
+// 60s 余量），全量测试可一次前台跑完；更长命令走 bash background 作业，不再撞 K502。
+fn tools_deadline() -> Duration {
+    std::env::var("TOOLS_DEADLINE_SECS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|s| *s >= 30)
+        .map(Duration::from_secs)
+        .unwrap_or(Duration::from_secs(300))
+}

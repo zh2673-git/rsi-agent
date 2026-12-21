@@ -1,0 +1,8 @@
+{
+ "id": "ZZ25-03A-LOOP-PROMPT",
+ "order": 141,
+ "description": "agent-loop 系统提示：长命令用 background/job_id 等待 + 验证必须引用真实命令输出",
+ "file": "runtime/crates/agent-loop/src/lib.rs",
+ "anchor_file": "blocks/v25-loop-prompt-anchor.txt",
+ "patch_file": "blocks/v25-loop-prompt-patch.txt"
+}

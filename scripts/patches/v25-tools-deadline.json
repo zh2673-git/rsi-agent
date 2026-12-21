@@ -1,0 +1,8 @@
+{
+ "id": "ZZ25-03B-TOOLS-DEADLINE",
+ "order": 142,
+ "description": "agent-loop：TOOLS_DEADLINE_SECS 缺省 180→300s（与 bash 前台上限 240s 配对）",
+ "file": "runtime/crates/agent-loop/src/lib.rs",
+ "anchor_file": "blocks/v25-tools-deadline-anchor.txt",
+ "patch_file": "blocks/v25-tools-deadline-patch.txt"
+}

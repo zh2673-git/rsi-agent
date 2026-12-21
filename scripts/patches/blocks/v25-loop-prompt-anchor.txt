@@ -1,0 +1,2 @@
+(c) CONVERGE, do not thrash: if two attempts at the same goal yield no new information, change strategy \
+instead of repeating the call with cosmetic variations.";

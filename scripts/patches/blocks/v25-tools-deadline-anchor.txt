@@ -1,0 +1,11 @@
+// env `TOOLS_DEADLINE_SECS` 覆盖（<30s 视为误配回退 180，语义同 llm_step_deadline）。
+// v0.2.24：缺省 60→180s——全量 pytest 实测 95–101s，60s 闸把它砍成 K502，任务 agent 只能
+// 后台起进程 + 反复 sleep 轮询（实测一批 5–8 次 K502、8 次 sleep、白烧 4–10 分钟）。
+fn tools_deadline() -> Duration {
+    std::env::var("TOOLS_DEADLINE_SECS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|s| *s >= 30)
+        .map(Duration::from_secs)
+        .unwrap_or(Duration::from_secs(180))
+}

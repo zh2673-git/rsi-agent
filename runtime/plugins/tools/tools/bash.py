@@ -29,6 +29,7 @@ import json
 import locale
 import os
 import subprocess
+import sys
 import time
 import uuid
 from pathlib import Path
@@ -36,7 +37,14 @@ from pathlib import Path
 from . import ToolError, optional_int, require, worker_root, workspace_root
 from .files import _NOISE_DIRS, _UNDO_MAX_BYTES, _snapshot_change
 
-_MAX_TIMEOUT_MS = 60_000
+_MAX_TIMEOUT_MS = 240_000
+# 前台命令上限 240s：低于外层 tools 闸（缺省 300s）留 60s 余量，避免外层 K502 把结果整段吞掉。
+# 更长的命令（全量测试/构建）走 background=true 后台作业，预算独立。
+_BG_TIMEOUT_MS = 1_800_000
+_BG_MAX_TIMEOUT_MS = 3_600_000
+_BG_WAIT_MAX_MS = 120_000
+_BG_DIR = ".scratch/bg"
+_BG_KEEP = 30
 _MAX_OUTPUT = 64 * 1024
 # 快照区 pre-copy 内容缓存上限：总字节 / 文件数双闸（超限仍做 stat 清单比对，
 # 但变更无 before 字节 → 无 undo 引用，diff 降级单侧、回滚跳过）
@@ -271,22 +279,119 @@ def _diff_zone(
     return out, truncated
 
 
-def _run_direct(command: str, timeout_ms: int) -> dict:
+def _kill_tree(pid: int) -> None:
+    """终止整个进程树（Windows taskkill /T；POSIX 进程组），避免孙进程成为孤儿。"""
+    if not pid:
+        return
     try:
-        proc = subprocess.run(  # noqa: S602 - 仅 BASH_SANDBOX=off 显式豁免时可达
-            command,
-            shell=True,
-            capture_output=True,
-            timeout=timeout_ms / 1000,
-            cwd=_shell_cwd(),
-            env=_child_env(),
-        )
-    except subprocess.TimeoutExpired:
-        return _timeout_result(timeout_ms)
-    # N3：不再用 text=True（locale 解码，中文 Windows 下 UTF-8 输出必乱码），
-    # 与沙箱路径同走 _decode_output（UTF-8 优先 + 非法字节转义）。
-    output = _decode_output((proc.stdout or b"") + (proc.stderr or b""))
-    return _result(proc.returncode, False, output)
+        if os.name == "nt":
+            subprocess.run(
+                ["taskkill", "/PID", str(pid), "/T", "/F"],
+                capture_output=True,
+                timeout=15,
+            )
+        else:
+            import signal
+
+            os.killpg(os.getpgid(pid), signal.SIGKILL)
+    except Exception:
+        pass
+
+
+def _pid_alive(pid: int) -> bool:
+    if not pid:
+        return False
+    try:
+        if os.name == "nt":
+            import ctypes
+
+            k32 = ctypes.windll.kernel32
+            h = k32.OpenProcess(0x1000, False, int(pid))
+            if not h:
+                return False
+            try:
+                code = ctypes.c_ulong()
+                if not k32.GetExitCodeProcess(h, ctypes.byref(code)):
+                    return False
+                return code.value == 259  # STILL_ACTIVE
+            finally:
+                k32.CloseHandle(h)
+        os.kill(pid, 0)
+        return True
+    except Exception:
+        return False
+
+
+def _read_all(path: str) -> str:
+    try:
+        with open(path, "rb") as f:
+            return _decode_output(f.read())
+    except OSError:
+        return ""
+
+
+def _read_tail(path: str, limit: int = 4000) -> str:
+    """读日志尾部（按字节回退，UTF-8 非法段由 _decode_output 转义保留）。"""
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            size = f.tell()
+            f.seek(max(0, size - limit * 4))
+            raw = f.read()
+        text = _decode_output(raw)
+        if len(text) > limit:
+            text = text[-limit:]
+        return text
+    except OSError:
+        return ""
+
+
+def _timeout_result(timeout_ms: int, partial: str = "") -> dict:
+    msg = (
+        f"[timeout] 命令超过 {timeout_ms}ms 被终止（进程树已回收）。"
+        f"需要更久请用 background=true 起后台作业，再用 bash(job_id=..., wait_ms=...) 取结果；"
+        f"或调大 timeout_ms（前台上限 {_MAX_TIMEOUT_MS}ms）。"
+    )
+    if partial.strip():
+        msg += "\n--- 超时前输出尾部 ---\n" + partial[-4000:]
+    return {"exit_code": None, "timeout": True, "truncated": False, "output": msg}
+
+
+def _run_direct(command: str, timeout_ms: int) -> dict:
+    import tempfile
+
+    fd, log_path = tempfile.mkstemp(prefix="rsi-bash-", suffix=".log")
+    os.close(fd)
+    proc = None
+    try:
+        with open(log_path, "wb") as out:
+            kw = {}
+            if os.name == "nt":
+                kw["creationflags"] = 0x00000200  # CREATE_NEW_PROCESS_GROUP
+            proc = subprocess.Popen(  # noqa: S602 - 仅 BASH_SANDBOX=off 显式豁免时可达
+                command,
+                shell=True,
+                stdout=out,
+                stderr=subprocess.STDOUT,
+                cwd=_shell_cwd(),
+                env=_child_env(),
+                **kw,
+            )
+            try:
+                rc = proc.wait(timeout=timeout_ms / 1000)
+            except subprocess.TimeoutExpired:
+                _kill_tree(proc.pid)
+                try:
+                    proc.wait(timeout=5)
+                except Exception:
+                    pass
+                return _timeout_result(timeout_ms, _read_tail(log_path))
+        return _result(rc, False, _read_all(log_path))
+    finally:
+        try:
+            os.remove(log_path)
+        except OSError:
+            pass
 
 
 def _run_sandboxed(command: str, timeout_ms: int) -> dict:
@@ -297,58 +402,299 @@ def _run_sandboxed(command: str, timeout_ms: int) -> dict:
             "不回退无沙箱执行；如接受直跑请设 BASH_SANDBOX=off",
             code="SANDBOX_FAILED",
         )
-    # 助手启动期失败（典型 0xC0000142 STATUS_DLL_INIT_FAILED）时 stderr 为空、进程根本
-    # 没进 main；旧写法 `(proc.stderr or "")` 拿到 str 再 .decode → AttributeError，
-    # 把真实失败码吞成 bash 工具自身异常。这里按 bytes 解码，并对空 stderr 的启动失败
-    # 做一次有限重试（瞬时桌面堆/句柄紧张可自恢复；持续失败照实报码，不静默降级）。
-    for attempt in range(2):
-        try:
-            proc = subprocess.run(
-                [helper, "exec", str(timeout_ms), command],
-                capture_output=True,  # 助手结果走 stdout 单行 JSON；错误细节走 stderr
-                timeout=timeout_ms / 1000 + 10.0,  # 助手自身挂死兜底（超时+10s 余量）
-                cwd=_shell_cwd(),
-                env=_child_env(),
-            )
-        except subprocess.TimeoutExpired:
-            # fail-closed：助手超限挂死视为沙箱边界不可信，不回退直跑
-            return _timeout_result(timeout_ms + 10_000)
-        except OSError as exc:
+    import tempfile
+
+    fd, log_path = tempfile.mkstemp(prefix="rsi-bash-", suffix=".log")
+    os.close(fd)
+    # 输出重定向到临时文件：① 孙进程继承写句柄时不会再卡住 helper 的管道读取
+    # （旧实现超时 kill helper 后 communicate() 仍等孙进程关闭管道，整条调用被外层
+    #  deadline 砍成 K502 且丢光输出）；② 超时被杀时还能把已产出的尾部回给模型。
+    wrapped = f'( {command} ) > "{log_path}" 2>&1'
+    try:
+        for attempt in range(2):
+            try:
+                kw = {}
+                if os.name == "nt":
+                    kw["creationflags"] = 0x00000200  # CREATE_NEW_PROCESS_GROUP
+                proc = subprocess.Popen(
+                    [helper, "exec", str(timeout_ms), wrapped],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    cwd=_shell_cwd(),
+                    env=_child_env(),
+                    **kw,
+                )
+                try:
+                    out_b, err_b = proc.communicate(timeout=timeout_ms / 1000 + 10.0)
+                except subprocess.TimeoutExpired:
+                    _kill_tree(proc.pid)
+                    try:
+                        proc.communicate(timeout=5)
+                    except Exception:
+                        pass
+                    return _timeout_result(timeout_ms + 10_000, _read_tail(log_path))
+            except OSError as exc:
+                raise ToolError(
+                    f"沙箱助手不可用: {exc}（fail-closed，不回退无沙箱执行；如接受直跑请设 BASH_SANDBOX=off）",
+                    code="SANDBOX_FAILED",
+                )
+            if proc.returncode == 0:
+                break
+            if attempt == 0 and not err_b:
+                time.sleep(0.15)
+                continue
+            rc = proc.returncode
+            detail = _decode_output(err_b or b"").strip().splitlines()
+            rc_hex = f"0x{rc & 0xffffffff:08X}"
+            hint = ""
+            if (rc & 0xffffffff) == 0xC0000142:
+                hint = "（STATUS_DLL_INIT_FAILED：助手进程初始化失败；若反复出现请检查系统桌面堆/句柄资源）"
             raise ToolError(
-                f"沙箱助手不可用: {exc}（fail-closed，不回退无沙箱执行；如接受直跑请设 BASH_SANDBOX=off）",
+                f"沙箱建立失败（助手 exit={rc} / {rc_hex}）: {detail[-1] if detail else '未知原因（助手无 stderr）'}。"
+                f"{hint}fail-closed，不回退无沙箱执行；如接受直跑请设 BASH_SANDBOX=off。",
                 code="SANDBOX_FAILED",
             )
-        if proc.returncode == 0:
-            break
-        if attempt == 0 and not (proc.stderr or b""):
-            time.sleep(0.15)
-            continue
-        rc = proc.returncode
-        detail = _decode_output(proc.stderr or b"").strip().splitlines()
-        rc_hex = f"0x{rc & 0xffffffff:08X}"
-        hint = ""
-        if (rc & 0xffffffff) == 0xC0000142:
-            hint = "（STATUS_DLL_INIT_FAILED：助手进程初始化失败；若反复出现请检查系统桌面堆/句柄资源）"
-        raise ToolError(
-            f"沙箱建立失败（助手 exit={rc} / {rc_hex}）: {detail[-1] if detail else '未知原因（助手无 stderr）'}。"
-            f"{hint}fail-closed，不回退无沙箱执行；如接受直跑请设 BASH_SANDBOX=off。",
-            code="SANDBOX_FAILED",
-        )
+        try:
+            data = json.loads(out_b.decode(errors="replace"))
+        except (ValueError, UnicodeDecodeError) as exc:
+            raise ToolError(f"沙箱助手返回不可解析: {exc}", code="SANDBOX_FAILED")
+        return _result(data.get("exit_code"), bool(data.get("timeout")), _read_all(log_path))
+    finally:
+        try:
+            os.remove(log_path)
+        except OSError:
+            pass
+
+
+# ── 后台作业（长测试/构建）：起一次、之后用 job_id 等待/取尾部，不再 sleep 轮询 ──────────
+_BG_RUNNER = r"""import json, os, subprocess, sys, time
+result_path, mode, helper, timeout_ms, cwd, log_path, command = sys.argv[1:8]
+timeout_ms = int(timeout_ms)
+env = os.environ.copy()
+t0 = time.time()
+
+def write_result(obj):
+    tmp = result_path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(obj, f, ensure_ascii=False)
+    os.replace(tmp, result_path)
+
+def kill_tree(pid):
     try:
-        data = json.loads(proc.stdout.decode(errors="replace"))
-    except (ValueError, UnicodeDecodeError) as exc:
-        raise ToolError(f"沙箱助手返回不可解析: {exc}", code="SANDBOX_FAILED")
-    output = _decode_output(base64.b64decode(data.get("output_b64", "")))
-    return _result(data.get("exit_code"), bool(data.get("timeout")), output)
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, timeout=15)
+        else:
+            import signal
+            os.killpg(os.getpgid(pid), signal.SIGKILL)
+    except Exception:
+        pass
+
+exit_code = None
+timed_out = False
+try:
+    if mode == "sandbox":
+        wrapped = f'( {command} ) > "{log_path}" 2>&1'
+        p = subprocess.Popen([helper, "exec", str(timeout_ms), wrapped],
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             cwd=cwd, env=env)
+        try:
+            out_b, err_b = p.communicate(timeout=timeout_ms / 1000 + 15.0)
+        except subprocess.TimeoutExpired:
+            kill_tree(p.pid)
+            try:
+                p.communicate(timeout=5)
+            except Exception:
+                pass
+            timed_out = True
+        else:
+            try:
+                data = json.loads(out_b.decode(errors="replace"))
+                exit_code = data.get("exit_code")
+                timed_out = bool(data.get("timeout"))
+            except Exception:
+                exit_code = p.returncode
+    else:
+        with open(log_path, "wb") as out:
+            kw = {"creationflags": 0x00000200} if os.name == "nt" else {}
+            p = subprocess.Popen(command, shell=True, stdout=out, stderr=subprocess.STDOUT,
+                                 cwd=cwd, env=env, **kw)
+            try:
+                exit_code = p.wait(timeout=timeout_ms / 1000)
+            except subprocess.TimeoutExpired:
+                kill_tree(p.pid)
+                timed_out = True
+    write_result({"status": "timeout" if timed_out else "done",
+                  "exit_code": exit_code, "timeout": timed_out,
+                  "elapsed_ms": int((time.time() - t0) * 1000)})
+except Exception as exc:
+    write_result({"status": "failed", "exit_code": None, "timeout": False,
+                  "elapsed_ms": int((time.time() - t0) * 1000),
+                  "error": f"{type(exc).__name__}: {exc}"})
+"""
 
 
-def _timeout_result(timeout_ms: int) -> dict:
-    return {
-        "exit_code": None,
-        "timeout": True,
-        "truncated": False,
-        "output": f"[timeout] 命令超过 {timeout_ms}ms 被终止。如需更长时间请分步执行或调大 timeout_ms（上限 {_MAX_TIMEOUT_MS}ms）",
+def _bg_root() -> Path:
+    d = workspace_root() / _BG_DIR
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _prune_bg(root: Path) -> None:
+    try:
+        stems = []
+        for p in sorted(root.glob("bg-*"), key=lambda p: p.stat().st_mtime, reverse=True):
+            stem = p.name.split(".")[0]
+            if stem not in stems:
+                stems.append(stem)
+        for stem in stems[_BG_KEEP:]:
+            for p in root.glob(stem + "*"):
+                try:
+                    p.unlink()
+                except OSError:
+                    pass
+    except OSError:
+        pass
+
+
+def _start_background(command: str, timeout_ms: int) -> dict:
+    root = _bg_root()
+    job_id = "bg-" + uuid.uuid4().hex[:10]
+    runner_path = root / "_runner.py"
+    if not runner_path.exists():
+        runner_path.write_text(_BG_RUNNER, encoding="utf-8")
+    log_path = root / f"{job_id}.log"
+    result_path = root / f"{job_id}.result.json"
+    meta_path = root / f"{job_id}.json"
+    log_path.touch()
+    mode = "sandbox" if _sandboxed() else "direct"
+    helper = _sandbox_helper() if mode == "sandbox" else ""
+    args = [
+        sys.executable,
+        str(runner_path),
+        str(result_path),
+        mode,
+        helper,
+        str(timeout_ms),
+        _shell_cwd(),
+        str(log_path),
+        command,
+    ]
+    kw = {}
+    if os.name == "nt":
+        kw["creationflags"] = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+    p = subprocess.Popen(
+        args,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        cwd=_shell_cwd(),
+        env=_child_env(),
+        close_fds=True,
+        **kw,
+    )
+    meta = {
+        "job_id": job_id,
+        "command": command,
+        "pid": p.pid,
+        "mode": mode,
+        "timeout_ms": timeout_ms,
+        "started_ms": int(time.time() * 1000),
+        "log": str(log_path),
+        "result": str(result_path),
     }
+    meta_path.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+    _prune_bg(root)
+    return {
+        "job_id": job_id,
+        "status": "running",
+        "pid": p.pid,
+        "log": log_path.relative_to(workspace_root()).as_posix(),
+        "timeout_ms": timeout_ms,
+        "note": "后台作业已启动。用 bash(job_id=..., wait_ms=...) 等待并取输出；不要 sleep 轮询。",
+    }
+
+
+def _job_view(job_id: str, meta: dict, res: dict, log_path: Path) -> dict:
+    try:
+        rel_log = log_path.relative_to(workspace_root()).as_posix()
+    except ValueError:
+        rel_log = str(log_path)
+    out = {
+        "job_id": job_id,
+        "status": res.get("status", "running"),
+        "exit_code": res.get("exit_code"),
+        "timeout": bool(res.get("timeout")),
+        "elapsed_ms": res.get("elapsed_ms"),
+        "log": rel_log,
+        "output_tail": _read_tail(str(log_path), 6000),
+    }
+    if res.get("error"):
+        out["error"] = res["error"]
+    if out["status"] == "running":
+        out["note"] = "作业仍在运行；继续用 bash(job_id=..., wait_ms=...) 等待，不要 sleep 轮询。"
+    return out
+
+
+def _job_payload(job_id: str, wait_ms: int = 0, kill: bool = False) -> dict:
+    if not job_id or any(c not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_" for c in job_id):
+        raise ToolError("job_id 形状不合法（只允许字母/数字/-/_）", code="BAD_JOB_ID", field="job_id")
+    root = _bg_root()
+    meta_path = root / f"{job_id}.json"
+    if not meta_path.exists():
+        raise ToolError(f"未知 job_id: {job_id}（作业记录不存在或已被清理）", code="JOB_NOT_FOUND", field="job_id")
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    result_path = Path(meta["result"])
+    log_path = Path(meta["log"])
+    if kill:
+        _kill_tree(int(meta.get("pid") or 0))
+        res = {
+            "status": "killed",
+            "exit_code": None,
+            "timeout": False,
+            "elapsed_ms": int(time.time() * 1000) - int(meta.get("started_ms") or 0),
+        }
+        try:
+            tmp = str(result_path) + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(res, f, ensure_ascii=False)
+            os.replace(tmp, result_path)
+        except OSError:
+            pass
+        return _job_view(job_id, meta, res, log_path)
+    deadline = time.time() + max(0, min(wait_ms, _BG_WAIT_MAX_MS)) / 1000.0
+    while True:
+        if result_path.exists():
+            try:
+                res = json.loads(result_path.read_text(encoding="utf-8"))
+                return _job_view(job_id, meta, res, log_path)
+            except Exception:
+                pass
+        if not _pid_alive(int(meta.get("pid") or 0)):
+            for _ in range(5):
+                if result_path.exists():
+                    try:
+                        res = json.loads(result_path.read_text(encoding="utf-8"))
+                        return _job_view(job_id, meta, res, log_path)
+                    except Exception:
+                        pass
+                time.sleep(0.1)
+            res = {
+                "status": "failed",
+                "exit_code": None,
+                "timeout": False,
+                "elapsed_ms": int(time.time() * 1000) - int(meta.get("started_ms") or 0),
+                "error": "后台 runner 已退出但没有写出结果文件（可能被外部终止）",
+            }
+            return _job_view(job_id, meta, res, log_path)
+        if time.time() >= deadline:
+            res = {
+                "status": "running",
+                "exit_code": None,
+                "timeout": False,
+                "elapsed_ms": int(time.time() * 1000) - int(meta.get("started_ms") or 0),
+            }
+            return _job_view(job_id, meta, res, log_path)
+        time.sleep(0.25)
 
 
 def _decode_output(raw: bytes) -> str:
@@ -467,6 +813,10 @@ def _result(exit_code, timeout: bool, output: str) -> dict:
 
 
 def _run_bash(args: dict) -> dict:
+    job_id = args.get("job_id")
+    if job_id is not None and str(job_id).strip():
+        wait_ms = optional_int(args, "wait_ms", 0, 0, _BG_WAIT_MAX_MS)
+        return _job_payload(str(job_id).strip(), wait_ms=wait_ms, kill=bool(args.get("kill")))
     command = require(args, "command")
     # cmd.exe /c 只执行首行（换行即命令终止，且不尊重引号）：多行命令的其余行会被
     # **静默丢弃且 exit_code 仍为 0**。静默截断比报错危险得多——模型会基于虚假成功
@@ -495,6 +845,9 @@ def _run_bash(args: dict) -> dict:
     # write_file 挡不住「bash 写文件」。env BASH_COMMAND_ALLOW 与 tools_allow 同三态：
     # 未配/空串=不限制（存量行为不变），"-"=禁一切，逗号列表=命令前缀白名单。
     _guard_command_allow(command)
+    if bool(args.get("background")):
+        timeout_ms = optional_int(args, "timeout_ms", _BG_TIMEOUT_MS, 1_000, _BG_MAX_TIMEOUT_MS)
+        return _start_background(command, timeout_ms)
     timeout_ms = optional_int(args, "timeout_ms", 30_000, 1_000, _MAX_TIMEOUT_MS)
     before = _scan_zone() if _trace_enabled() else None  # 执行前快照（pre-copy 内容缓存）
     result = _run_sandboxed(command, timeout_ms) if _sandboxed() else _run_direct(command, timeout_ms)
@@ -517,7 +870,7 @@ def _description() -> str:
         "(reduced privileges, admin groups deny-only; fail-closed). Large output keeps head 40KB + tail 20KB. "
         "Never kill processes by name (Stop-Process -Name node / taskkill /IM node.exe / killall node): node.exe is also this agent's own memory guest, so a by-name kill takes the host down with it - locate the PID first and kill by PID. "
         "Output over 64KB is spilled to .scratch/tool-output/<stamp>-<rand>.log (latest 50 kept) and the returned text names that file - read it back with read_file when the middle of the output matters. "
-        "Args: command (required), timeout_ms (default 30000, max 60000). "
+        "Args: command (required unless job_id), timeout_ms (foreground default 30000, max 240000; background default 1800000, max 3600000), background (bool: start a detached job and return job_id immediately), job_id (query/wait/kill a background job), wait_ms (with job_id, block up to 120000ms), kill (with job_id). Long commands (full test suites/builds > 4 min) MUST use background=true then bash(job_id=..., wait_ms=...); never launch detached processes and sleep-poll in a loop. On timeout the whole process tree is killed and the output tail is returned. Background logs live in .scratch/bg/<job_id>.log. "
         "IMPORTANT: command must be a SINGLE line - a newline makes cmd.exe /c run only the first line "
         "and silently drop the rest with exit_code=0; chain steps with && or & instead. "
         "This tool is for running/building/testing, git, process and port queries - do NOT use it for "
@@ -535,7 +888,7 @@ def _description() -> str:
             "Large output keeps head 40KB + tail 20KB. "
             "Never kill processes by name (Stop-Process -Name node / taskkill /IM node.exe / killall node): node.exe is also this agent's own memory guest, so a by-name kill takes the host down with it - locate the PID first and kill by PID. "
             "Output over 64KB is spilled to .scratch/tool-output/<stamp>-<rand>.log (latest 50 kept) and the returned text names that file - read it back with read_file when the middle of the output matters. "
-            "Args: command (required), timeout_ms (default 30000, max 60000). "
+            "Args: command (required unless job_id), timeout_ms (foreground default 30000, max 240000; background default 1800000, max 3600000), background (bool: start a detached job and return job_id immediately), job_id (query/wait/kill a background job), wait_ms (with job_id, block up to 120000ms), kill (with job_id). Long commands (full test suites/builds > 4 min) MUST use background=true then bash(job_id=..., wait_ms=...); never launch detached processes and sleep-poll in a loop. On timeout the whole process tree is killed and the output tail is returned. Background logs live in .scratch/bg/<job_id>.log. "
             "IMPORTANT: command must be a SINGLE line - a newline makes cmd.exe /c run only the first line "
             "and silently drop the rest with exit_code=0; chain steps with && or & instead. "
             "Output is decoded as UTF-8 (non-UTF-8 bytes appear as backslash-x escapes) - do NOT prefix "
@@ -557,8 +910,15 @@ TOOLS = {
         "description": _description(),
         "parameters": {
             "type": "object",
-            "properties": {"command": {"type": "string"}, "timeout_ms": {"type": "integer"}},
-            "required": ["command"],
+            "properties": {
+                "command": {"type": "string"},
+                "timeout_ms": {"type": "integer"},
+                "background": {"type": "boolean"},
+                "job_id": {"type": "string"},
+                "wait_ms": {"type": "integer"},
+                "kill": {"type": "boolean"},
+            },
+            "required": [],
         },
         # R16 观测胸牌：输出文本扫描产物 + changes[] 快照区变更展开（W16 追溯半）
         "obs": {"artifacts": "output_text", "changes": {"op": "bash", "from": "change_list"}},

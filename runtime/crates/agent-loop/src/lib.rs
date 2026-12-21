@@ -194,16 +194,16 @@ const VERIFY_REMINDER: &str = "[policy:verify_before_final] 最终答复前请�
 /// 需要护栏时显式给值，且必须 ≥ 本闸，否则长思考 + 工具轮会在轮边界被软收敛掐断。
 const MEM_DEADLINE: Duration = Duration::from_secs(5);
 // O3：tools 闸可配——重构建/重索引/全仓扫描类命令 60s 常不够（活体 trace 实录 K502 ×3），
-// env `TOOLS_DEADLINE_SECS` 覆盖（<30s 视为误配回退 180，语义同 llm_step_deadline）。
-// v0.2.24：缺省 60→180s——全量 pytest 实测 95–101s，60s 闸把它砍成 K502，任务 agent 只能
-// 后台起进程 + 反复 sleep 轮询（实测一批 5–8 次 K502、8 次 sleep、白烧 4–10 分钟）。
+// env `TOOLS_DEADLINE_SECS` 覆盖（<30s 视为误配回退 300，语义同 llm_step_deadline）。
+// v0.2.24：缺省 60→180s；v0.2.25：180→300s——bash 前台上限同步到 240s（低于本闸留
+// 60s 余量），全量测试可一次前台跑完；更长命令走 bash background 作业，不再撞 K502。
 fn tools_deadline() -> Duration {
     std::env::var("TOOLS_DEADLINE_SECS")
         .ok()
         .and_then(|v| v.trim().parse::<u64>().ok())
         .filter(|s| *s >= 30)
         .map(Duration::from_secs)
-        .unwrap_or(Duration::from_secs(180))
+        .unwrap_or(Duration::from_secs(300))
 }
 const LLM_DEADLINE: Duration = Duration::from_secs(600);
 const ASSETS_DEADLINE: Duration = Duration::from_secs(5);
@@ -241,7 +241,13 @@ issue them together instead of spending a round each. \
 (b) PREFER dedicated tools over shell: grep/symbols_search to find content or definitions, read_file to read, \
 list_dir to list; use bash only when a real shell is required (tests, git, build). \
 (c) CONVERGE, do not thrash: if two attempts at the same goal yield no new information, change strategy \
-instead of repeating the call with cosmetic variations.";
+instead of repeating the call with cosmetic variations. \
+(d) LONG-RUNNING COMMANDS: if a command may take more than ~3 minutes (full test suite, build), run it with \
+bash background=true and then wait with bash(job_id=..., wait_ms=120000); never launch detached processes \
+and sleep-poll in a loop. \
+(e) VERIFY WITH REAL EVIDENCE: run the project's real verification command and quote its actual output \
+(command + summary line); never claim tests passed without running them, and never weaken tests or checks \
+just to make them pass.";
 
 /// 子会话镜像表（sub -> parent）里 parent==sid 的全部子会话 id，排序保证确定性。
 fn collect_children(mirrors: &std::collections::HashMap<String, String>, parent: &str) -> Vec<String> {
@@ -678,11 +684,11 @@ mod tests {
     fn tools_deadline_env_semantics() {
         let saved = std::env::var("TOOLS_DEADLINE_SECS").ok();
         std::env::remove_var("TOOLS_DEADLINE_SECS");
-        assert_eq!(tools_deadline(), Duration::from_secs(180)); // 缺省
+        assert_eq!(tools_deadline(), Duration::from_secs(300)); // 缺省
         std::env::set_var("TOOLS_DEADLINE_SECS", "240");
         assert_eq!(tools_deadline(), Duration::from_secs(240)); // 覆盖生效
         std::env::set_var("TOOLS_DEADLINE_SECS", "5");
-        assert_eq!(tools_deadline(), Duration::from_secs(180)); // 低于下限回退
+        assert_eq!(tools_deadline(), Duration::from_secs(300)); // 低于下限回退
         match saved {
             Some(v) => std::env::set_var("TOOLS_DEADLINE_SECS", v),
             None => std::env::remove_var("TOOLS_DEADLINE_SECS"),

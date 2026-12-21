@@ -1,0 +1,3 @@
+if not defined REACT_FRONTEND set "REACT_FRONTEND=web"
+rem -- tools deadline (agent-loop tools_deadline): default 180s; raise to 300s for full pytest / long commands --
+if not defined TOOLS_DEADLINE_SECS set "TOOLS_DEADLINE_SECS=300"

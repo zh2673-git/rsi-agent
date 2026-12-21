@@ -1,0 +1,8 @@
+{
+ "id": "ZZ25-05B-AGENTS-RECOVER",
+ "order": 145,
+ "description": "agents 插件 init：启动后 3s 恢复在办投递（补中断回执并唤醒调度会话）",
+ "file": "runtime/crates/host/src/agents.rs",
+ "anchor_file": "blocks/v25-agents-recover-anchor.txt",
+ "patch_file": "blocks/v25-agents-recover-patch.txt"
+}

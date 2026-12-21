@@ -131,7 +131,9 @@ JSON schema（task-upsert 读 ONE JSON 对象；`--file -` 从 stdin 读）
                 resourcing.effort 取 {"|".join(EFFORTS)}
   checks        数组，元素 {{id, kind, name, target, timeout_secs}}；
                 kind 取 {"|".join(CHECK_KINDS)}；grep 另接受 scope（文件或目录，缺省 "." 会扫整个工作区）
-                与 pattern（默认取 target）。
+                与 pattern（默认取 target）。target 必须是真实存在的绝对路径或仓库根相对路径。
+  verify_cmd    可选字符串：可直接执行的真实验收命令 + 期望输出摘要（如 pytest 尾行含 N passed）；
+                回执必须附它的实际输出；长命令用 bash background=true 后台作业，禁止 sleep 轮询。
   outcomes      {{brief, pro}}，两条短句，移到 done 时写。
   session       旧字段（**兼容别名，仍读写**），等价于 origin_session。
   origin_session   可选，发布该任务的会话 id（≤64 字符）=「用户↔调度台」那一路；缺省取
@@ -613,6 +615,11 @@ def validate_task(raw: dict, existing: dict | None) -> dict:
 
     task["acceptance"] = _str_list(
         raw.get("acceptance", base.get("acceptance")), "acceptance", 300, MAX_ACCEPTANCE
+    )
+    # v0.2.25 验收契约外置：verify_cmd = 可直接执行的真实命令 + 期望输出摘要；
+    # 调度台提示词要求回执附实际输出，不再接受“测试通过”这种自报。
+    task["verify_cmd"] = _str(
+        raw.get("verify_cmd", base.get("verify_cmd")), "verify_cmd", MAX_CMD, required=False
     )
     # C1 评价体系：人读的标准（acceptance）+ 机跑的证明（checks）+ 跑出来的结论（evaluation）。
     if "checks" in raw:

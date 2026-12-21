@@ -1,0 +1,8 @@
+{
+ "id": "ZZ25-09-P1-ESCAPE",
+ "order": 150,
+ "description": "apply-tool-patches：P1 锚点正确转义换行符，保持幂等",
+ "file": "scripts/apply-tool-patches.py",
+ "anchor_file": "blocks/v25-p1b-anchor.txt",
+ "patch_file": "blocks/v25-p1b-patch.txt"
+}

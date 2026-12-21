@@ -148,6 +148,14 @@ fn exec(timeout_ms: u32, command: &str) -> i32 {
         if wait.0 == 0x102 {
             // WAIT_TIMEOUT
             timed_out = true;
+            // v0.2.25：超时回收整棵进程树。只 TerminateProcess 直接子进程会留下孙进程
+            // （pytest/python 等）继续跑并占着管道写端，读线程永远等不到 EOF（旧实现
+            // 让 bash 工具卡到外层 180s K502、输出全丢、孤儿进程残留）。
+            let _ = std::process::Command::new("taskkill")
+                .args(["/PID", &pi.dwProcessId.to_string(), "/T", "/F"])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status();
             let _ = TerminateProcess(pi.hProcess, 1);
         }
         let output = reader.join().unwrap_or_default();

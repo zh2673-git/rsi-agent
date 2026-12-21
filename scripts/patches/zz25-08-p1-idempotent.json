@@ -1,0 +1,8 @@
+{
+ "id": "ZZ25-08-P1-IDEMPOTENT",
+ "order": 149,
+ "description": "apply-tool-patches：P1 锚点同步新 _run_bash 头（后台作业参数）保持幂等",
+ "file": "scripts/apply-tool-patches.py",
+ "anchor_file": "blocks/v25-p1-anchor.txt",
+ "patch_file": "blocks/v25-p1-patch.txt"
+}

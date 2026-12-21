@@ -1,0 +1,8 @@
+{
+ "id": "ZZ25-06-CHIEF-VERIFY",
+ "order": 146,
+ "description": "调度台提示词：任务卡必须写 verify_cmd、回执必须附真实命令与输出、长命令用后台作业、tag 前 verify 全绿",
+ "file": "runtime/plugins/assets/prompts/dispatch-chief.md",
+ "anchor_file": "blocks/v25-chief-verify-anchor.txt",
+ "patch_file": "blocks/v25-chief-verify-patch.txt"
+}

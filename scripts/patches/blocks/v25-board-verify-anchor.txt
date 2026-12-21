@@ -1,0 +1,4 @@
+    task["acceptance"] = _str_list(
+        raw.get("acceptance", base.get("acceptance")), "acceptance", 300, MAX_ACCEPTANCE
+    )
+    # C1 评价体系：人读的标准（acceptance）+ 机跑的证明（checks）+ 跑出来的结论（evaluation）。
