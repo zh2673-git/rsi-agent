@@ -1,0 +1,26 @@
+    /// P1：全量扫描计数——尾读窗口之外的 tool_call / compaction / file_change 也要计入。
+    #[test]
+    fn scan_trace_totals_counts_full_file() {
+        let p = std::env::temp_dir().join(format!("rsi-activity-scan-{}.jsonl", std::process::id()));
+        let body = [
+            r#"{"type":"tool_call","round":1,"name":"read_file"}"#,
+            r#"{"type":"tool_result","round":1,"name":"read_file"}"#,
+            r#"{"type":"compaction","gate":"token"}"#,
+            r#"{"type":"tool_call","round":2,"name":"write_file"}"#,
+            r#"{"type":"file_change","path":"a.py"}"#,
+            r#"{"type":"tool_call","round":3,"name":"grep"}"#,
+        ]
+        .join("\n");
+        std::fs::write(&p, body).unwrap();
+        let (tc, fc, cp) = scan_trace_totals(&p);
+        let _ = std::fs::remove_file(&p);
+        assert_eq!((tc, fc, cp), (3, 1, 1), "应统计全文件而非尾部窗口");
+        assert_eq!(
+            scan_trace_totals(std::path::Path::new("Z:/definitely-missing-trace.jsonl")),
+            (0, 0, 0)
+        );
+    }
+
+    /// 缺 task_id 与 delivery_id → K400；否则按两者过滤交接账条目。
+    #[test]
+    fn transcript_filter_matches_task_or_delivery() {

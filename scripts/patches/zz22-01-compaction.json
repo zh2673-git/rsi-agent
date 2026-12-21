@@ -1,0 +1,8 @@
+{
+ "id": "ZZ22-01-COMPACTION-P1",
+ "order": 111,
+ "description": "compaction.rs P1：摘要硬上限（cap_summary 按小节权重）+ 反雪球 prompt + 有效性闸 + keep 15% + 埋点 summary_tokens + 单测",
+ "file": "runtime/crates/agent-loop/src/compaction.rs",
+ "anchor_file": "blocks/v22-compaction-anchor.txt",
+ "patch_file": "blocks/v22-compaction-patch.txt"
+}

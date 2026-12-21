@@ -1,0 +1,10 @@
+    let mut summary = summarize_activity(&all, now);
+    // P1 观测修复：累计计数（tool_calls / file_changes / compactions）改为全文件扫描，
+    // 最近事件（recent / last_tool）仍取尾读窗口。
+    if let Some(p) = &trace_path {
+        let (tc, fc, cp) = scan_trace_totals(p);
+        summary["tool_calls"] = json!(tc);
+        summary["file_changes"] = json!(fc);
+        summary["compactions"] = json!(cp);
+    }
+    let last_ts = summary

@@ -1,0 +1,11 @@
+                    // R16：胸牌查找（含波次间并入的技能工具）——观测分派元数据化
+                    let obs = tools.iter().find(|t| t.name == tc.name).and_then(|t| t.obs.as_ref());
+                    // P1 只读循环护栏：act_end 返回本次是否产生了 file_change（写/编辑/bash 改文件）。
+                    let wrote = self.act_end(env, &req.session_id, rounds, tc, &result, ms, &cfg, obs).await;
+                    if wrote {
+                        read_only_streak = 0;
+                        read_only_nudge_step = cfg.read_only_nudge_after.max(1);
+                        next_read_only_nudge = read_only_nudge_step;
+                    } else if is_read_only_tool(&tc.name) {
+                        read_only_streak += 1;
+                    }

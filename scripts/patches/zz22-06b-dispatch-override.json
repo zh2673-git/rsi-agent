@@ -1,0 +1,8 @@
+{
+ "id": "ZZ22-06B-DISPATCH-OVERRIDE",
+ "order": 116,
+ "description": "dispatch_view.rs：activity 累计计数用全量扫描覆盖尾读窗口值",
+ "file": "runtime/crates/host/src/web/api/dispatch_view.rs",
+ "anchor_file": "blocks/v22-dispatch-override-anchor.txt",
+ "patch_file": "blocks/v22-dispatch-override-patch.txt"
+}

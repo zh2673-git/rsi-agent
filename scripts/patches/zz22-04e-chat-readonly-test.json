@@ -1,0 +1,8 @@
+{
+ "id": "ZZ22-04E-CHAT-READONLY-TEST",
+ "order": 114,
+ "description": "chat.rs：is_read_only_tool 单测",
+ "file": "runtime/crates/agent-loop/src/chat.rs",
+ "anchor_file": "blocks/v22-chat-test-anchor.txt",
+ "patch_file": "blocks/v22-chat-test-patch.txt"
+}

@@ -1,0 +1,8 @@
+{
+ "id": "ZZ22-07B-WEBCONFIG-KEYS",
+ "order": 117,
+ "description": "web/api/config.rs：AGENT_NUMERIC_KEYS 增加三个新配置键",
+ "file": "runtime/crates/host/src/web/api/config.rs",
+ "anchor": "    \"compact_keep\",\n    \"tool_result_limit\",",
+ "patch": "    \"compact_keep\",\n    \"ctx_budget_tokens\",\n    \"compact_summary_tokens\",\n    \"read_only_nudge_after\",\n    \"tool_result_limit\","
+}

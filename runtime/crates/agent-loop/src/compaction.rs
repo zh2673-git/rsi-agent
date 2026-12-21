@@ -7,48 +7,70 @@
 //! P0 加固（2026-12-20）：
 //! 1. 孤儿 tool 修复：保留窗口切点对齐完整 assistant/tool 组，kept 前缘绝不留孤儿 tool
 //!    （provider 拒收孤儿回喂）；
-//! 2. keep 语义：至少覆盖最近完整工具组，且不超过工作集预算的 25%（按 token 封顶）；
+//! 2. keep 语义：至少覆盖最近完整工具组，且不超过工作集预算的 15%（按 token 封顶）；
 //! 3. 摘要失败兜底：LLM 失败/空摘要/memory 拒绝 → 确定性裁剪（不返回全量历史，避免下一轮爆窗）；
 //! 4. 摘要 prompt 结构化：PENDING / 已验证事实 / 文件与行号 / 已改文件 / 命令与结果 / 已否决路径，
-//!    要求标识符逐字保留、旧摘要中的 PENDING 原样带入；
+//!    要求标识符逐字保留；
 //! 5. 压缩埋点：trace `compaction` 事件补 gate / tokens_before / tokens_after / duration_ms / keep。
+//!
+//! P1 加固（2026-12-21，实测 b8/b9：37 次压缩占 31% 墙钟、摘要均值 6,966 tokens 且逐次雪球）：
+//! 6. 摘要硬上限：`cap_summary` 按小节权重截断（PENDING 40% 优先），代码保证 ≤ COMPACT_SUMMARY_TOKENS；
+//! 7. 反雪球 prompt：旧摘要只是素材，禁止逐字抄；每小节限定条数；目标 ≤1500 tokens；
+//! 8. 摘要有效性闸：空/含替换字符 U+FFFD → 走确定性裁剪；
+//! 9. 埋点补 summary_tokens / summary_raw_tokens（观察截断效果）。
 
 use super::config::AgentLoopConfig;
 use super::*;
 use std::time::Instant;
 
-/// 保留窗口占工作集预算的份额（百分比，P0-2）：尾部保留最多 25% 预算，
+/// 保留窗口占工作集预算的份额（百分比，P0-2/P1）：尾部保留最多 15% 预算，
 /// 防止「保留条数」本身把工作集撑爆（旧实现保留 30 条 ≈ 120K tokens）。
-const KEEP_BUDGET_PCT: usize = 25;
+/// P1 实测：25% 时压缩后仍剩 25K tokens（尾巴 16.4K + 摘要 7K + system 2K），
+/// 每 ~25 次工具调用就再次触发压缩；降到 15% 把余量留给下一轮工作。
+const KEEP_BUDGET_PCT: usize = 15;
 
-/// 摘要 system prompt（P0-4 结构化模板）。
-/// 与旧版的区别：给出固定小节标题，逐项要求「路径/行号/字段名/数字/错误码逐字保留」，
-/// 并明确「旧摘要（[Context compaction] 标记）中的 PENDING 与事实原样带入」，
-/// 目标长度 1500-2500 tokens（历史短时按需缩短）。
+/// 摘要 system prompt（P1 反雪球版）。
+///
+/// 为什么改：P0 版写了「carry forward verbatim / never drop」，模型据此把旧摘要
+/// 逐字抄进新摘要——实测 b8 摘要从 15K 字符涨到 36K 字符、相邻摘要逐行重复率最高 81%、
+/// 单次压缩从 13.8s 涨到 69.2s。新版明确：旧摘要只是素材、重写精简简报、每节限条数、
+/// 目标 ≤1500 tokens；并让「读/定方案」类步骤改写成具体的写/改动作（破解只读循环）。
 const SUMMARY_PROMPT: &str = "Summarize the conversation history for an AI agent. \
-Use EXACTLY these section headings, in this order:\n\
+Rewrite a COMPACT working brief from scratch. The previous '[Context compaction]' summary in the \
+history is RAW MATERIAL ONLY: compress it, never copy it verbatim, and drop anything no longer needed. \
+Output MUST stay under 1500 tokens total.\n\
+Use EXACTLY these section headings, in this order, with at most the stated bullets:\n\
 ## PENDING (must do next)\n\
-- unfinished work; options already rejected (and why); the single next action\n\
+- (<= 12 bullets, one line each) unfinished work, rejected options with the exact reason, and the single next action. \
+If a task step says 'read/plan', restate it as the concrete write/edit action that comes next.\n\
 ## VERIFIED FACTS\n\
-- each verified fact with its exact evidence (file path + line number, field name, number, error code)\n\
+- (<= 15 bullets) only facts needed to act: file path:line, field names, numbers, error codes - keep identifiers VERBATIM.\n\
 ## FILES & LOCATIONS\n\
-- path:line for every file read or edited, and what is there\n\
+- (<= 10 bullets) path:line for files that matter now.\n\
 ## CHANGES MADE\n\
-- files edited/written and what changed\n\
+- (<= 8 bullets) files edited/written and what changed (or 'none yet').\n\
 ## COMMANDS & RESULTS\n\
-- command run and its concrete result (exit code, counts, pass/fail)\n\
+- (<= 6 bullets) commands run with exit code / pass-fail counts.\n\
 ## REJECTED PATHS\n\
-- approaches abandoned and the exact reason\n\
+- (<= 6 bullets) abandoned approaches and the exact reason.\n\
 Rules:\n\
 - Preserve identifiers VERBATIM: file paths, line numbers, field names, numbers, error codes, \
 function names, command lines. Never paraphrase, round, or omit them.\n\
-- If the history starts with a previous '[Context compaction]' summary, carry its PENDING items and \
-verified facts forward verbatim into the new summary - do not re-derive or drop them.\n\
-- Never drop a pending item even if it appeared early in the history, and never drop the reason a \
-path was abandoned (a re-derived wrong turn is worse than a longer summary).\n\
-- Omit pleasantries and restatement. Target 1500-2500 tokens; if the history is short, length \
-follows necessity.\n\
-- Output only the summary.";
+- Prefer recent decisions and the current step over old exploration; do not re-list facts already \
+visible in the retained recent messages.\n\
+- If the history starts with a previous '[Context compaction]' summary, keep only its still-unfinished \
+PENDING items (compressed, not copied) and drop resolved ones; never drop the reason a path was abandoned.\n\
+- Omit pleasantries and restatement. Hard cap 1500 tokens. Output only the summary.";
+
+/// 摘要各小节的 token 预算权重（百分比，P1 硬上限用）：PENDING 优先，其余按比例。
+const SUMMARY_SECTION_WEIGHTS: &[(&str, usize)] = &[
+    ("PENDING", 40),
+    ("VERIFIED FACTS", 25),
+    ("FILES & LOCATIONS", 12),
+    ("CHANGES MADE", 8),
+    ("COMMANDS & RESULTS", 8),
+    ("REJECTED PATHS", 7),
+];
 
 /// 双闸命中名（P0-5 埋点口径）：count / token / both / None。
 pub(super) fn gate_name(count_gate: bool, token_gate: bool) -> Option<&'static str> {
@@ -86,9 +108,9 @@ pub(super) fn min_keep_messages(history: &[MemoryMsg]) -> usize {
     }
 }
 
-/// 保留窗口条数（P0-2）：
+/// 保留窗口条数（P0-2/P1）：
 /// - 目标 = `COMPACT_KEEP`（至少覆盖最近完整工具组）；
-/// - 预算封顶 = 工作集预算的 25%（按尾部累计 token 估算），但不少于最小完整组；
+/// - 预算封顶 = 工作集预算的 15%（按尾部累计 token 估算），但不少于最小完整组；
 /// - budget=0（未启用工作集预算）时只按条数。
 pub(super) fn choose_keep(history: &[MemoryMsg], keep_cfg: usize, budget: usize) -> usize {
     let len = history.len();
@@ -139,6 +161,113 @@ pub(super) fn align_split_to_group(history: &[MemoryMsg], split: usize) -> usize
         return raw - 1;
     }
     len
+}
+
+/// 按 token 估算截断字符串（P1）：保留前缀直到估算将超 max_tokens，尾部加 `…`。
+/// 预留 2 token 给省略号，保证返回值估算 ≤ max_tokens（max_tokens 极小时只返回 `…`）。
+pub(super) fn truncate_to_tokens(s: &str, max_tokens: usize) -> String {
+    if max_tokens == 0 {
+        return String::new();
+    }
+    if context::estimate_tokens(s) <= max_tokens {
+        return s.to_string();
+    }
+    if max_tokens <= 4 {
+        return "…".to_string();
+    }
+    let budget = max_tokens - 2;
+    let (mut wide, mut narrow) = (0usize, 0usize);
+    let mut cut = s.len();
+    for (idx, ch) in s.char_indices() {
+        if context::is_wide(ch) {
+            wide += 1;
+        } else {
+            narrow += 1;
+        }
+        if wide + (narrow + 3) / 4 > budget {
+            cut = idx;
+            break;
+        }
+    }
+    let mut out: String = s[..cut].trim_end().to_string();
+    out.push('…');
+    out
+}
+
+fn section_weight(head: &str) -> usize {
+    let up = head.to_ascii_uppercase();
+    for (name, w) in SUMMARY_SECTION_WEIGHTS {
+        if up.contains(name) {
+            return *w;
+        }
+    }
+    5
+}
+
+/// 摘要硬上限（P1）：按小节权重截断，保证总估算 ≤ max_tokens（0=不截断）。
+///
+/// 为什么不能只靠 prompt：实测 P0 版 prompt 写了「Target 1500-2500 tokens」，
+/// 模型仍产出均值 6,966 / 最长 10,550 tokens——必须在代码里兜底。
+/// 权重让 PENDING（下一步动作）拿 40%，即使截断也不会先丢它。
+pub(super) fn cap_summary(summary: &str, max_tokens: usize) -> String {
+    if max_tokens == 0 || context::estimate_tokens(summary) <= max_tokens {
+        return summary.to_string();
+    }
+    let mut sections: Vec<(String, String)> = Vec::new();
+    let mut cur_head: Option<String> = None;
+    let mut cur_body = String::new();
+    let mut preamble = String::new();
+    for line in summary.lines() {
+        if let Some(h) = line.strip_prefix("## ") {
+            if let Some(head) = cur_head.take() {
+                sections.push((head, std::mem::take(&mut cur_body)));
+            }
+            cur_head = Some(format!("## {}", h.trim()));
+        } else if cur_head.is_some() {
+            cur_body.push_str(line);
+            cur_body.push('\n');
+        } else {
+            preamble.push_str(line);
+            preamble.push('\n');
+        }
+    }
+    if let Some(head) = cur_head.take() {
+        sections.push((head, cur_body));
+    }
+    if sections.is_empty() {
+        return truncate_to_tokens(summary, max_tokens);
+    }
+    let mut out = String::new();
+    if !preamble.trim().is_empty() {
+        let pre_budget = (max_tokens * 5 / 100).max(16);
+        out.push_str(&truncate_to_tokens(preamble.trim(), pre_budget));
+        out.push('\n');
+    }
+    let used_pre = if out.is_empty() { 0 } else { context::estimate_tokens(&out) };
+    let remaining = max_tokens.saturating_sub(used_pre);
+    let total_weight: usize = sections.iter().map(|(h, _)| section_weight(h)).sum::<usize>().max(1);
+    for (head, body) in &sections {
+        let w = section_weight(head);
+        let budget = (remaining * w / total_weight).max(16);
+        let head_tokens = context::estimate_tokens(head) + 1;
+        let body_budget = budget.saturating_sub(head_tokens).max(6);
+        let trimmed = truncate_to_tokens(body.trim(), body_budget);
+        out.push_str(head);
+        out.push('\n');
+        out.push_str(&trimmed);
+        out.push('\n');
+    }
+    // 权重取整/多小节可能略微超限 → 再按总上限头截断（PENDING 在最前，优先保留）。
+    if context::estimate_tokens(&out) > max_tokens {
+        return truncate_to_tokens(&out, max_tokens);
+    }
+    out.trim_end().to_string()
+}
+
+/// 摘要有效性闸（P1）：空串或含替换字符 U+FFFD（模型退化乱码）→ 不可信，
+/// 宁可走确定性裁剪，不把坏摘要注入后续上下文。
+pub(super) fn valid_summary(s: &str) -> bool {
+    !s.trim().is_empty() && !s.contains('\u{FFFD}')
 }
 
 /// 摘要失败兜底标记（P0-3）：与 `compaction_marker` 同前缀（`[Context compaction]`），
@@ -199,9 +328,10 @@ impl AgentLoopPlugin {
     /// 上下文压缩（Phase 2-2，dsh：压缩是独立可选能力，不焊进 Loop 状态机）：
     /// 历史超过 COMPACT_TRIGGER（默认 40；0=禁用）**或**估算 token 超工作集预算
     /// （workset_budget）时，把保留窗口之外的旧史交 LLM 摘要，经 memory `summarize`
-    /// 持久化，并就地替换本轮工作集。保留窗口按「至少一个完整工具组 + 最多占预算 25%」
-    /// 选择（P0-2）。摘要失败（llm 失败/空摘要/memory 拒绝）→ 降级确定性裁剪（P0-3），
-    /// 主流程不受影响。trace 记录 gate / tokens / duration（P0-5）。
+    /// 持久化，并就地替换本轮工作集。保留窗口按「至少一个完整工具组 + 最多占预算 15%」
+    /// 选择（P0-2/P1）。摘要输出经 `cap_summary` 硬截断（P1），失败（llm 失败/空摘要/
+    /// 无效摘要/memory 拒绝）→ 降级确定性裁剪（P0-3），主流程不受影响。
+    /// trace 记录 gate / tokens / duration / summary_tokens（P0-5/P1）。
     pub(super) async fn maybe_compact(
         &self,
         src: &Envelope,
@@ -289,12 +419,17 @@ impl AgentLoopPlugin {
                     .await;
             }
         };
-        if summary.trim().is_empty() {
-            tracing::warn!(target: ID, "compaction produced empty summary, falling back to deterministic trim");
+        // P1 有效性闸：空/乱码摘要不可信 → 确定性裁剪（不把坏摘要写进上下文）。
+        if !valid_summary(&summary) {
+            tracing::warn!(target: ID, "compaction produced empty/invalid summary, falling back to deterministic trim");
             return self
-                .compaction_fallback(src, session_id, history, split, budget, gate, tokens_before, started, "empty summary")
+                .compaction_fallback(src, session_id, history, split, budget, gate, tokens_before, started, "invalid summary")
                 .await;
         }
+        // P1 硬上限：模型常无视 prompt 的 token 目标（实测均值 6,966 tokens）→ 代码截断。
+        let raw_summary_tokens = context::estimate_tokens(&summary);
+        let summary = cap_summary(&summary, cfg.compact_summary_tokens);
+        let summary_tokens = context::estimate_tokens(&summary);
 
         // 持久化压缩（memory 侧同构：标记消息 + 最近 keep 条）
         match self
@@ -313,7 +448,7 @@ impl AgentLoopPlugin {
             .await
         {
             Ok(v) if v.get("ok") == Some(&json!(true)) => {
-                tracing::info!(target: ID, "context compacted (gate={gate}): {split} older messages summarized, kept {kept_non_sys}");
+                tracing::info!(target: ID, "context compacted (gate={gate}): {split} older messages summarized, kept {kept_non_sys}, summary_tokens {raw_summary_tokens}->{summary_tokens}");
                 // P2：规范化 system（不假定在首位、只留一个、取最后一条非空）后置于压缩标记之前。
                 // 与 memory 插件 summarize 的合成消息同构（sys 前置 + 标记 + recent）；recent 里的
                 // 任何 system 一律剔除（只保留选定的唯一 sys）。空内容 system 视为无 system。
@@ -346,6 +481,8 @@ impl AgentLoopPlugin {
                         "keep_target": keep_want,
                         "tokens_before": tokens_before,
                         "tokens_after": tokens_after,
+                        "summary_tokens": summary_tokens,
+                        "summary_raw_tokens": raw_summary_tokens,
                         "duration_ms": started.elapsed().as_millis() as u64,
                         "summary": summary,
                     }),
@@ -476,7 +613,7 @@ mod tests {
         assert_eq!(align_split_to_group(&h2, 1), 3, "无宿主孤儿链 → 裁光");
     }
 
-    /// P0-2：保留窗口至少覆盖最近完整工具组，且受预算 25% 封顶。
+    /// P0-2/P1：保留窗口至少覆盖最近完整工具组，且受预算 15% 封顶。
     #[test]
     fn choose_keep_covers_last_tool_group_and_caps_by_budget() {
         // 尾部是 assistant + 2 tool：keep_cfg=1 也要保留整组（3 条）
@@ -485,11 +622,11 @@ mod tests {
         assert_eq!(choose_keep(&h, 1, 0), 3, "keep_cfg 小于完整组 → 扩到完整组");
         assert_eq!(choose_keep(&h, 10, 0), 4, "无预算上限时按 keep_cfg（封顶到 len）");
 
-        // 预算封顶：每条 400 ASCII ≈ 104 tokens；budget=400 → 25% = 100 tokens → 只放得下最后 1 条
+        // 预算封顶：每条 400 ASCII ≈ 104 tokens；budget=400 → 15% = 60 tokens → 只放得下最后 1 条
         let big = "x".repeat(400);
         let h2 = vec![m("user", &big), m("assistant", &big), m("user", &big), m("assistant", &big)];
         let k = choose_keep(&h2, 10, 400);
-        assert_eq!(k, 1, "预算份额 25% 封顶到 1 条: {k}");
+        assert_eq!(k, 1, "预算份额 15% 封顶到 1 条: {k}");
 
         // 最小完整组优先于预算封顶：尾是 tool 链时即便超份额也至少保留宿主 + tool
         let h3 = vec![
@@ -530,7 +667,7 @@ mod tests {
         assert!(out.len() < 6, "旧史必须被裁掉: {}", out.len());
     }
 
-    /// P0-4：摘要 prompt 必须包含结构化小节与「逐字保留 / 旧摘要带入」纪律。
+    /// P1：摘要 prompt 必须包含结构化小节、反雪球纪律与长度目标。
     #[test]
     fn summary_prompt_is_structured() {
         for key in [
@@ -541,11 +678,53 @@ mod tests {
             "## COMMANDS & RESULTS",
             "## REJECTED PATHS",
             "VERBATIM",
+            "RAW MATERIAL ONLY",
+            "never copy it verbatim",
             "[Context compaction]",
-            "1500-2500 tokens",
+            "1500 tokens",
+            "concrete write/edit action",
         ] {
             assert!(SUMMARY_PROMPT.contains(key), "摘要 prompt 缺少 {key}");
         }
         assert!(SUMMARY_PROMPT.starts_with("Summarize the conversation history"), "保持既有前缀（既有用例断言）");
+    }
+
+    /// P1：摘要硬上限——超限时按小节截断，总估算 ≤ max_tokens，PENDING 优先保留。
+    #[test]
+    fn cap_summary_truncates_to_budget_and_keeps_pending() {
+        let mut s = String::from("## PENDING (must do next)\n");
+        for i in 0..80 {
+            s.push_str(&format!("- pending item {i}: edit src/foo.rs line {i} to add sentences\n"));
+        }
+        s.push_str("## VERIFIED FACTS\n");
+        for i in 0..200 {
+            s.push_str(&format!("- fact {i}: src/bar.rs:{i} field Foo = {i}, error code K500\n"));
+        }
+        s.push_str("## REJECTED PATHS\n- do not pop stash (handoff red line)\n");
+        let before = context::estimate_tokens(&s);
+        assert!(before > 800, "样本应远超上限: {before}");
+        let out = cap_summary(&s, 400);
+        let after = context::estimate_tokens(&out);
+        assert!(after <= 400, "截断后必须 ≤ 400 tokens，实际 {after}");
+        assert!(out.starts_with("## PENDING"), "PENDING 必须排在最前: {}", &out[..out.len().min(40)]);
+        assert!(out.contains("pending item 0"), "PENDING 开头内容保留");
+        assert!(out.contains("## VERIFIED FACTS"), "后续小节标题保留");
+        assert!(out.contains('…'), "截断处应有省略号");
+        // 未超限时原样返回
+        assert_eq!(cap_summary("## PENDING\n- short", 400), "## PENDING\n- short");
+        // 0 = 不截断
+        assert_eq!(cap_summary(&s, 0), s);
+        // 无小节标题 → 头截断
+        let plain = "x".repeat(4000);
+        assert!(context::estimate_tokens(&cap_summary(&plain, 200)) <= 200);
+    }
+
+    /// P1：有效性闸——空串/乱码（U+FFFD）判无效。
+    #[test]
+    fn valid_summary_rejects_empty_and_garbled() {
+        assert!(valid_summary("## PENDING\n- do X"));
+        assert!(!valid_summary(""));
+        assert!(!valid_summary("   \n "));
+        assert!(!valid_summary("## PENDING\n- 乱码\u{FFFD}here"));
     }
 }

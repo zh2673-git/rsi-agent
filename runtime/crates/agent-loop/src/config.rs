@@ -83,8 +83,16 @@ pub(crate) struct AgentLoopConfig {
     pub compact_trigger: usize,
     /// 压缩保留最近条数目标（COMPACT_KEEP，缺省 10）。
     /// 实际保留窗口由 compaction.rs::choose_keep 决定：至少覆盖最近一个完整工具组，
-    /// 且按尾部 token 估算不超过工作集预算的 25%（budget=0 时只按条数）。
+    /// 且按尾部 token 估算不超过工作集预算的 15%（budget=0 时只按条数）。
     pub compact_keep: usize,
+    /// 压缩摘要硬上限 token（COMPACT_SUMMARY_TOKENS，缺省 2000，0=不截断）。
+    /// 实测 P0 版 prompt 的「1500-2500 tokens」约束不住模型（均值 6,966 / 最长 10,550），
+    /// 必须由代码截断（compaction.rs::cap_summary 按小节权重保留 PENDING 优先）。
+    pub compact_summary_tokens: usize,
+    /// 连续只读工具调用达到此次数 → 注入一次「停止勘察、立即写入」提醒（READ_ONLY_NUDGE_AFTER，
+    /// 缺省 30，0=禁用）。实测 b8：664 次 read_file / 72 分钟 0 写入，每 ~25 次调用被压缩重置；
+    /// 软提醒不中止回合，之后按 2 倍退避再提醒（30/90/210/...）。
+    pub read_only_nudge_after: usize,
     /// 工具结果回喂上限字符（TOOL_RESULT_LIMIT，0=禁用）。
     pub tool_result_limit: usize,
     /// 文本附件内嵌上限字符（TEXT_ATTACH_LIMIT，0=禁用）。
@@ -109,9 +117,10 @@ pub(crate) struct AgentLoopConfig {
     /// （且只在 chat 开头判一次），条数与 token 量不同步——一条 8K 字符的工具结果
     /// 顶得上一百条短消息。
     ///
-    /// 缺省 64K：旧实现压缩后持久层留 30 条 ≈ 120–150K tokens，每轮原样发给模型；
-    /// 64K 意味着「尾巴被裁到还能看清最近在干什么，但不至于吃掉预算」。
-    /// P0-2 起压缩保留窗口额外按本预算的 25% 封顶（compaction.rs::KEEP_BUDGET_PCT）。
+    /// 缺省 96K（P1）：旧实现压缩后留 30 条 ≈ 120–150K tokens，64K 闸下实测每 ~25 次
+    /// 工具调用就压缩一次（b8：37 次 / 占 31% 墙钟 / 摘要雪球到 36K 字符）。模型窗口 1M，
+    /// 96K 把周期拉长约 2 倍，同时仍给每轮输入一个成本上界。
+    /// 压缩保留窗口按本预算的 15% 封顶（compaction.rs::KEEP_BUDGET_PCT）。
     pub ctx_budget_tokens: usize,
     /// 流式旁路目录（AGENT_STREAM_DIR；None=无流式）。
     pub stream_dir: Option<std::path::PathBuf>,
@@ -264,6 +273,8 @@ impl AgentLoopConfig {
             history_limit: env_num("HISTORY_LIMIT", 0usize, "单次发送条数上限"),
             compact_trigger: env_num("COMPACT_TRIGGER", 40usize, "压缩触发条数"),
             compact_keep: env_num("COMPACT_KEEP", 10usize, "压缩保留条数"),
+            compact_summary_tokens: env_num("COMPACT_SUMMARY_TOKENS", 2000usize, "压缩摘要硬上限 token"),
+            read_only_nudge_after: env_num("READ_ONLY_NUDGE_AFTER", 30usize, "连续只读工具调用提醒阈值"),
             tool_result_limit: env_num("TOOL_RESULT_LIMIT", crate::DEFAULT_TOOL_RESULT_CHARS, "工具结果回喂上限"),
             text_attach_limit: env_num("TEXT_ATTACH_LIMIT", crate::DEFAULT_TEXT_ATTACH_CHARS, "文本附件内嵌上限"),
             // 缺省 0 = 不设墙钟上限：agent 该不该停由「任务是否做完」决定，不由秒表决定。
@@ -275,7 +286,7 @@ impl AgentLoopConfig {
             retry_attempts: env_num("LLM_RETRY_ATTEMPTS", 1u32, "瞬态重试次数").min(6),
             retry_base_ms: env_num("LLM_RETRY_BASE_MS", 500u64, "重试退避基数毫秒"),
             context_window,
-            ctx_budget_tokens: env_num("CTX_BUDGET_TOKENS", 65536usize, "工作集 token 闸"),
+            ctx_budget_tokens: env_num("CTX_BUDGET_TOKENS", 98304usize, "工作集 token 闸"),
             stream_dir: std::env::var_os("AGENT_STREAM_DIR")
                 .map(std::path::PathBuf::from)
                 .filter(|p| !p.as_os_str().is_empty()),
@@ -325,7 +336,7 @@ impl AgentLoopConfig {
     }
 
     /// **工作集 token 闸**（压缩用）：本地窗口型 provider 用「窗口 × 0.7」；
-    /// 云端 provider 用 `CTX_BUDGET_TOKENS`（缺省 64K，0=禁用）。
+    /// 云端 provider 用 `CTX_BUDGET_TOKENS`（缺省 96K，0=禁用）。
     ///
     /// 与 `ctx_budget()` 分开是刻意的：后者驱动 `tighten_for_context`——超了就
     /// **减半窗口并可能直接报错中止**（发送前的硬收紧），对云端放开风险太大。

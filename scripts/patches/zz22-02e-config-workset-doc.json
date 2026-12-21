@@ -1,0 +1,8 @@
+{
+ "id": "ZZ22-02E-CONFIG-WORKSET-DOC",
+ "order": 112,
+ "description": "config.rs workset_budget 文档：缺省 96K",
+ "file": "runtime/crates/agent-loop/src/config.rs",
+ "anchor": "    /// 云端 provider 用 `CTX_BUDGET_TOKENS`（缺省 64K，0=禁用）。",
+ "patch": "    /// 云端 provider 用 `CTX_BUDGET_TOKENS`（缺省 96K，0=禁用）。"
+}

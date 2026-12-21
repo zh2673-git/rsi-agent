@@ -280,6 +280,29 @@ fn tool_brief(name: &str, args: Option<&Value>) -> String {
     raw.replace(['\r', '\n'], " ").chars().take(160).collect()
 }
 
+/// 全量累计计数（P1 观测修复）：`summarize_activity` 只看尾部窗口（ACTIVITY_SCAN=400），
+/// 长会话会把工具调用/压缩/文件改动次数严重低估（实测 b8：916→196、37→7~9）。
+/// 这里流式扫一遍整文件，只做子串匹配（不反序列化），返回
+/// `(tool_calls, file_changes, compactions)`。文件不存在/读失败 → 全 0（调用方保留尾读值）。
+fn scan_trace_totals(path: &std::path::Path) -> (u64, u64, u64) {
+    use std::io::{BufRead, BufReader};
+    let Ok(f) = std::fs::File::open(path) else {
+        return (0, 0, 0);
+    };
+    let (mut tc, mut fc, mut cp) = (0u64, 0u64, 0u64);
+    for line in BufReader::new(f).lines().map_while(Result::ok) {
+        // trace 行由 serde_json::to_string / JSON.stringify 写出（紧凑无空格）；兼容带空格形态。
+        if line.contains("\"type\":\"tool_call\"") || line.contains("\"type\": \"tool_call\"") {
+            tc += 1;
+        } else if line.contains("\"type\":\"file_change\"") || line.contains("\"type\": \"file_change\"") {
+            fc += 1;
+        } else if line.contains("\"type\":\"compaction\"") || line.contains("\"type\": \"compaction\"") {
+            cp += 1;
+        }
+    }
+    (tc, fc, cp)
+}
+
 /// 把一段 trace 尾部事件压成「在干嘛」摘要（纯函数，便于单测）。
 fn summarize_activity(items: &[Value], now: u64) -> Value {
     let mut round = 0u64;
@@ -442,7 +465,15 @@ pub(crate) async fn get_dispatch_activity(
         Some(p) => read_tail_items(p, scan_limit),
         None => Vec::new(),
     };
-    let summary = summarize_activity(&all, now);
+    let mut summary = summarize_activity(&all, now);
+    // P1 观测修复：累计计数（tool_calls / file_changes / compactions）改为全文件扫描，
+    // 最近事件（recent / last_tool）仍取尾读窗口。
+    if let Some(p) = &trace_path {
+        let (tc, fc, cp) = scan_trace_totals(p);
+        summary["tool_calls"] = json!(tc);
+        summary["file_changes"] = json!(fc);
+        summary["compactions"] = json!(cp);
+    }
     let last_ts = summary
         .get("last_event_ts")
         .and_then(Value::as_u64)
@@ -511,6 +542,29 @@ mod tests {
         assert_eq!(s["last_tool"]["brief"], "cargo test");
         assert_eq!(s["recent"].as_array().unwrap().len(), 5);
         assert!(summarize_activity(&[], 5000)["last_tool"].is_null());
+    }
+
+    /// P1：全量扫描计数——尾读窗口之外的 tool_call / compaction / file_change 也要计入。
+    #[test]
+    fn scan_trace_totals_counts_full_file() {
+        let p = std::env::temp_dir().join(format!("rsi-activity-scan-{}.jsonl", std::process::id()));
+        let body = [
+            r#"{"type":"tool_call","round":1,"name":"read_file"}"#,
+            r#"{"type":"tool_result","round":1,"name":"read_file"}"#,
+            r#"{"type":"compaction","gate":"token"}"#,
+            r#"{"type":"tool_call","round":2,"name":"write_file"}"#,
+            r#"{"type":"file_change","path":"a.py"}"#,
+            r#"{"type":"tool_call","round":3,"name":"grep"}"#,
+        ]
+        .join("\n");
+        std::fs::write(&p, body).unwrap();
+        let (tc, fc, cp) = scan_trace_totals(&p);
+        let _ = std::fs::remove_file(&p);
+        assert_eq!((tc, fc, cp), (3, 1, 1), "应统计全文件而非尾部窗口");
+        assert_eq!(
+            scan_trace_totals(std::path::Path::new("Z:/definitely-missing-trace.jsonl")),
+            (0, 0, 0)
+        );
     }
 
     /// 缺 task_id 与 delivery_id → K400；否则按两者过滤交接账条目。

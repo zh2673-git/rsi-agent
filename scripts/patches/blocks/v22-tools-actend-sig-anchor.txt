@@ -1,0 +1,3 @@
+        obs: Option<&ToolObs>,
+    ) {
+        let plan = ObsPlan::resolve(&tc.name, obs);

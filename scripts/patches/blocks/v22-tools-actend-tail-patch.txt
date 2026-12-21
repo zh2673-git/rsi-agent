@@ -1,0 +1,3 @@
+        // P1 只读循环护栏：返回本次是否登记了 file_change（写/编辑/bash 改文件）。
+        self.detect_file_changes(src, session_id, round, result, &plan).await
+    }

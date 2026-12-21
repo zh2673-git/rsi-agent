@@ -1,0 +1,8 @@
+        let mut last_tool_sig: Option<(String, Value)> = None;
+        let mut repeat_streak: usize = 0;
+        // P1 只读循环护栏：连续只读工具调用计数 + 下次提醒阈值 + 退避步长（写入成功即清零）。
+        // 实测 b8：664 次 read_file / 72 分钟 0 写入；b9 交接单加了「前 5 次调用必须写入」
+        // 后 3 秒即写。提醒按 30 / 90 / 210 / 450… 退避，避免每轮刷屏。
+        let mut read_only_streak: usize = 0;
+        let mut read_only_nudge_step: usize = cfg.read_only_nudge_after.max(1);
+        let mut next_read_only_nudge: usize = read_only_nudge_step;

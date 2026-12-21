@@ -1,0 +1,8 @@
+{
+ "id": "ZZ22-07A-HOSTCONFIG-MAP",
+ "order": 117,
+ "description": "host/config.rs：AGENT_ENV_MAP 增加 ctx_budget_tokens / compact_summary_tokens / read_only_nudge_after",
+ "file": "runtime/crates/host/src/config.rs",
+ "anchor": "    (\"compact_keep\", \"COMPACT_KEEP\"),\n    (\"tool_result_limit\", \"TOOL_RESULT_LIMIT\"),",
+ "patch": "    (\"compact_keep\", \"COMPACT_KEEP\"),\n    (\"ctx_budget_tokens\", \"CTX_BUDGET_TOKENS\"),\n    (\"compact_summary_tokens\", \"COMPACT_SUMMARY_TOKENS\"),\n    (\"read_only_nudge_after\", \"READ_ONLY_NUDGE_AFTER\"),\n    (\"tool_result_limit\", \"TOOL_RESULT_LIMIT\"),"
+}

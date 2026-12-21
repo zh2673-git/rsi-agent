@@ -1,0 +1,11 @@
+/// 只读工具白名单（P1 只读循环护栏）：连续只读调用达到阈值即注入一次提醒。
+/// 不含 bash（可能写文件；写没写由 file_change 事件判定）、不含 todo/run_tests（中性动作）。
+pub(super) fn is_read_only_tool(name: &str) -> bool {
+    matches!(
+        name,
+        "read_file" | "grep" | "list_dir" | "glob" | "list_files" | "web_search" | "web_read"
+    )
+}
+
+/// 把工作集里的 system 统一规范化（P2）：**只保留一个**、取最后一条、空内容视为无，
+/// 且置顶。返回规范的 system（`None` = 无 system）与非 system 的消息（保持相对顺序）。

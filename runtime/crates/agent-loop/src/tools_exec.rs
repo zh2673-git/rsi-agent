@@ -309,7 +309,7 @@ impl AgentLoopPlugin {
         ms: u64,
         cfg: &AgentLoopConfig,
         obs: Option<&ToolObs>,
-    ) {
+    ) -> bool {
         let plan = ObsPlan::resolve(&tc.name, obs);
         tracing::info!(target: "react_progress", round, tool = %tc.name, ms, "✓ round {round}: {} ({}ms)", tc.name, ms);
         // 事件日志：结果截断（防大输出撑爆审计文件），memory 侧另有按工具分化的预算
@@ -344,7 +344,8 @@ impl AgentLoopPlugin {
         self.detect_sources(src, session_id, tc, result, &plan).await;
         // 变更登记（V2 执行可见性）：写/编辑成功 → file_change 事件结构化落账，
         // 前端聚合为头部「📝 文件变更」chip + 抽屉（随时可答「agent 动了哪些文件」）
-        self.detect_file_changes(src, session_id, round, result, &plan).await;
+        // P1 只读循环护栏：返回本次是否登记了 file_change（写/编辑/bash 改文件）。
+        self.detect_file_changes(src, session_id, round, result, &plan).await
     }
 
     /// 产物检测（R16 元数据驱动）：按胸牌 `artifacts` 分派——structured 直接取
@@ -412,11 +413,15 @@ impl AgentLoopPlugin {
         round: u32,
         result: &Value,
         plan: &ObsPlan,
-    ) {
+    ) -> bool {
+        // P1：返回本次是否产生了文件变更（chat.rs 只读循环护栏据此清零连续只读计数）。
+        let mut wrote = false;
         for mut ev in Self::file_change_events_for(result, plan) {
+            wrote = true;
             ev["round"] = json!(round);
             self.trace(src, session_id, ev).await;
         }
+        wrote
     }
 
     /// 多事件版（W16 + R16）：single_path 单事件（path 归一正斜杠，undo 原样透传——

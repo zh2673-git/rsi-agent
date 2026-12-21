@@ -1,0 +1,8 @@
+{
+ "id": "ZZ22-04B-CHAT-READONLY-STATE",
+ "order": 114,
+ "description": "chat.rs：初始化只读连续计数 / 提醒阈值 / 退避步长",
+ "file": "runtime/crates/agent-loop/src/chat.rs",
+ "anchor_file": "blocks/v22-chat-init-anchor.txt",
+ "patch_file": "blocks/v22-chat-init-patch.txt"
+}

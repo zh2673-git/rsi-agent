@@ -1,0 +1,8 @@
+{
+ "id": "ZZ22-05B-TOOLS-ACTEND-TAIL",
+ "order": 115,
+ "description": "tools_exec.rs：act_end 末尾返回 detect_file_changes 的 bool",
+ "file": "runtime/crates/agent-loop/src/tools_exec.rs",
+ "anchor_file": "blocks/v22-tools-actend-tail-anchor.txt",
+ "patch_file": "blocks/v22-tools-actend-tail-patch.txt"
+}

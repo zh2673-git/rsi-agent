@@ -1,0 +1,8 @@
+{
+ "id": "ZZ22-04A-CHAT-READONLY-FN",
+ "order": 114,
+ "description": "chat.rs：新增 is_read_only_tool 只读工具白名单（P1 只读循环护栏）",
+ "file": "runtime/crates/agent-loop/src/chat.rs",
+ "anchor_file": "blocks/v22-chat-isreadonly-anchor.txt",
+ "patch_file": "blocks/v22-chat-isreadonly-patch.txt"
+}

@@ -1,0 +1,2 @@
+    let summary = summarize_activity(&all, now);
+    let last_ts = summary

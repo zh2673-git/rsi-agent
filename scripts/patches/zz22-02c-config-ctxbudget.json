@@ -1,0 +1,8 @@
+{
+ "id": "ZZ22-02C-CONFIG-CTXBUDGET",
+ "order": 112,
+ "description": "config.rs：CTX_BUDGET_TOKENS 缺省 64K→96K（模型窗口 1M；64K 下每 ~25 次调用压缩一次）",
+ "file": "runtime/crates/agent-loop/src/config.rs",
+ "anchor": "            ctx_budget_tokens: env_num(\"CTX_BUDGET_TOKENS\", 65536usize, \"工作集 token 闸\"),",
+ "patch": "            ctx_budget_tokens: env_num(\"CTX_BUDGET_TOKENS\", 98304usize, \"工作集 token 闸\"),"
+}

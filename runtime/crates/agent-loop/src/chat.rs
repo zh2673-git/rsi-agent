@@ -81,6 +81,15 @@ pub(super) fn apply_history_limit(history_limit: usize, mut msgs: Vec<MemoryMsg>
 }
 
 
+/// 只读工具白名单（P1 只读循环护栏）：连续只读调用达到阈值即注入一次提醒。
+/// 不含 bash（可能写文件；写没写由 file_change 事件判定）、不含 todo/run_tests（中性动作）。
+pub(super) fn is_read_only_tool(name: &str) -> bool {
+    matches!(
+        name,
+        "read_file" | "grep" | "list_dir" | "glob" | "list_files" | "web_search" | "web_read"
+    )
+}
+
 /// 把工作集里的 system 统一规范化（P2）：**只保留一个**、取最后一条、空内容视为无，
 /// 且置顶。返回规范的 system（`None` = 无 system）与非 system 的消息（保持相对顺序）。
 ///
@@ -1024,6 +1033,12 @@ whole context), so a batch of 4 independent calls is ~4x cheaper than 4 sequenti
         // 因此「换着参数重试」不会被误判。阈值 cfg.no_progress_repeat_limit（缺省 0=禁用）。
         let mut last_tool_sig: Option<(String, Value)> = None;
         let mut repeat_streak: usize = 0;
+        // P1 只读循环护栏：连续只读工具调用计数 + 下次提醒阈值 + 退避步长（写入成功即清零）。
+        // 实测 b8：664 次 read_file / 72 分钟 0 写入；b9 交接单加了「前 5 次调用必须写入」
+        // 后 3 秒即写。提醒按 30 / 90 / 210 / 450… 退避，避免每轮刷屏。
+        let mut read_only_streak: usize = 0;
+        let mut read_only_nudge_step: usize = cfg.read_only_nudge_after.max(1);
+        let mut next_read_only_nudge: usize = read_only_nudge_step;
         // 总预算（T4）：顶层取配置缺省；子代理继承父链衰减后的剩余（req.*_left）。
         // P4b：budget_root = 整条委派链共享的累计花费账键。顶层缺省取自身 session_id，
         // 子代理沿用父链透传的同一根；所有链按 (root, 自身 session) 写进同一本账。
@@ -1439,7 +1454,15 @@ whole context), so a batch of 4 independent calls is ~4x cheaper than 4 sequenti
                     }
                     // R16：胸牌查找（含波次间并入的技能工具）——观测分派元数据化
                     let obs = tools.iter().find(|t| t.name == tc.name).and_then(|t| t.obs.as_ref());
-                    self.act_end(env, &req.session_id, rounds, tc, &result, ms, &cfg, obs).await;
+                    // P1 只读循环护栏：act_end 返回本次是否产生了 file_change（写/编辑/bash 改文件）。
+                    let wrote = self.act_end(env, &req.session_id, rounds, tc, &result, ms, &cfg, obs).await;
+                    if wrote {
+                        read_only_streak = 0;
+                        read_only_nudge_step = cfg.read_only_nudge_after.max(1);
+                        next_read_only_nudge = read_only_nudge_step;
+                    } else if is_read_only_tool(&tc.name) {
+                        read_only_streak += 1;
+                    }
                     round_msgs.push(MemoryMsg {
                         role: "tool".into(),
                         // 回喂预算按工具分化（PLAN tools §十一）：信息密集型工具放宽
@@ -1548,6 +1571,43 @@ whole context), so a batch of 4 independent calls is ~4x cheaper than 4 sequenti
                     let tail = std::mem::take(&mut messages);
                     messages = trim_workset_by_tokens(tail, workset_budget);
                 }
+            }
+            // P1 只读循环护栏：连续只读调用达到阈值 → 注入一次「停止勘察、立即写入」提醒。
+            // 放在轮末压缩/裁剪之后：确保提醒不被刚发生的压缩立刻摘要掉，下一轮 LLM 一定看见。
+            // 软提醒不中止回合（只读分析类任务可忽略并直接给结论），写入成功即清零重计。
+            if wrap_up.is_none()
+                && cfg.read_only_nudge_after > 0
+                && read_only_streak >= next_read_only_nudge
+            {
+                next_read_only_nudge = read_only_streak + read_only_nudge_step;
+                read_only_nudge_step = read_only_nudge_step
+                    .saturating_mul(2)
+                    .min(cfg.read_only_nudge_after.saturating_mul(8).max(1));
+                self.trace(
+                    env,
+                    &req.session_id,
+                    json!({
+                        "type": "policy",
+                        "where": "read_only_nudge",
+                        "streak": read_only_streak,
+                        "round": rounds,
+                        "message": "连续只读调用达到阈值，已提醒立即写入或说明卡点",
+                    }),
+                )
+                .await;
+                let reminder = MemoryMsg {
+                    role: "user".into(),
+                    content: Some(format!(
+                        "[系统] 已连续 {read_only_streak} 次只读工具调用（read_file / grep / list_dir 等）且没有任何文件改动。\n\
+停止继续勘察，立即落一次实际写入（edit_file / write_file 或执行修改命令），或者直接回答「卡在哪个判断、需要什么」。\n\
+如果本任务本来就是只读分析，请直接给出结论；不要重复读同一文件——读文件不是进度，写文件才是。"
+                    )),
+                    tool_calls: None,
+                    tool_call_id: None,
+                    attachments: None,
+                };
+                self.observe(env, &req.session_id, &[reminder.clone()]).await;
+                messages.push(reminder);
             }
             // 停车检查点②：工具波次完成后（不必等下一轮 LLM 调用才知道要停）
             if let Some(reason) = self.check_budget(&budget, &usage) {
@@ -2030,5 +2090,16 @@ mod p2_system_tests {
         append_to_system(&mut no_sys, "-X");
         assert_eq!(no_sys.len(), 1);
         assert_eq!(no_sys[0].content.as_deref(), Some("u"), "无 system 时静默不追加");
+    }
+
+    /// P1 只读循环护栏：只读工具白名单不含 bash（bash 可能写文件，由 file_change 判定）。
+    #[test]
+    fn read_only_tool_classification() {
+        for t in ["read_file", "grep", "list_dir", "glob", "web_search", "web_read"] {
+            assert!(is_read_only_tool(t), "{t} 应算只读");
+        }
+        for t in ["bash", "write_file", "edit_file", "todo", "run_tests", "load_skill"] {
+            assert!(!is_read_only_tool(t), "{t} 不应算只读");
+        }
     }
 }

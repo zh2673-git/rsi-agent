@@ -1,0 +1,8 @@
+{
+ "id": "ZZ22-03-CONTEXT-ISWIDE",
+ "order": 113,
+ "description": "context.rs：is_wide 提升 pub(crate)，供 compaction 截断按 token 估算",
+ "file": "runtime/crates/agent-loop/src/context.rs",
+ "anchor": "fn is_wide(ch: char) -> bool {",
+ "patch": "pub(crate) fn is_wide(ch: char) -> bool {"
+}

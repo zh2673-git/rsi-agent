@@ -1,0 +1,8 @@
+{
+ "id": "ZZ22-04C-CHAT-READONLY-ACTEND",
+ "order": 114,
+ "description": "chat.rs：act_end 返回 wrote，写入清零只读计数，只读工具累加",
+ "file": "runtime/crates/agent-loop/src/chat.rs",
+ "anchor_file": "blocks/v22-chat-actend-anchor.txt",
+ "patch_file": "blocks/v22-chat-actend-patch.txt"
+}

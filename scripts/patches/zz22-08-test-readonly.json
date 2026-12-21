@@ -1,0 +1,8 @@
+{
+ "id": "ZZ22-08-TEST-READONLY",
+ "order": 118,
+ "description": "react_mocks.rs：只读连续提醒端到端用例（streak=2 注入、写入清零、落 memory）",
+ "file": "runtime/crates/agent-loop/tests/react_mocks.rs",
+ "anchor_file": "blocks/v22-test-readonly-anchor.txt",
+ "patch_file": "blocks/v22-test-readonly-patch.txt"
+}

@@ -1,0 +1,8 @@
+{
+ "id": "ZZ22-02B-CONFIG-ENV",
+ "order": 112,
+ "description": "config.rs from_env：解析 COMPACT_SUMMARY_TOKENS 与 READ_ONLY_NUDGE_AFTER",
+ "file": "runtime/crates/agent-loop/src/config.rs",
+ "anchor": "            compact_keep: env_num(\"COMPACT_KEEP\", 10usize, \"压缩保留条数\"),\n            tool_result_limit:",
+ "patch": "            compact_keep: env_num(\"COMPACT_KEEP\", 10usize, \"压缩保留条数\"),\n            compact_summary_tokens: env_num(\"COMPACT_SUMMARY_TOKENS\", 2000usize, \"压缩摘要硬上限 token\"),\n            read_only_nudge_after: env_num(\"READ_ONLY_NUDGE_AFTER\", 30usize, \"连续只读工具调用提醒阈值\"),\n            tool_result_limit:"
+}

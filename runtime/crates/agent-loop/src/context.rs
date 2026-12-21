@@ -26,7 +26,7 @@ use serde_json::{json, Value};
 
 /// 宽字符判定（保守口径：宽字符按 1 token/字计，宁高估）。
 /// 覆盖 CJK 统一表意/扩展、兼容表意、全角形式、Hangul、Emoji。
-fn is_wide(ch: char) -> bool {
+pub(crate) fn is_wide(ch: char) -> bool {
     let c = ch as u32;
     matches!(c,
         0x1100..=0x115F       // Hangul Jamo

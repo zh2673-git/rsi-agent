@@ -1,0 +1,39 @@
+            // P1 只读循环护栏：连续只读调用达到阈值 → 注入一次「停止勘察、立即写入」提醒。
+            // 放在轮末压缩/裁剪之后：确保提醒不被刚发生的压缩立刻摘要掉，下一轮 LLM 一定看见。
+            // 软提醒不中止回合（只读分析类任务可忽略并直接给结论），写入成功即清零重计。
+            if wrap_up.is_none()
+                && cfg.read_only_nudge_after > 0
+                && read_only_streak >= next_read_only_nudge
+            {
+                next_read_only_nudge = read_only_streak + read_only_nudge_step;
+                read_only_nudge_step = read_only_nudge_step
+                    .saturating_mul(2)
+                    .min(cfg.read_only_nudge_after.saturating_mul(8).max(1));
+                self.trace(
+                    env,
+                    &req.session_id,
+                    json!({
+                        "type": "policy",
+                        "where": "read_only_nudge",
+                        "streak": read_only_streak,
+                        "round": rounds,
+                        "message": "连续只读调用达到阈值，已提醒立即写入或说明卡点",
+                    }),
+                )
+                .await;
+                let reminder = MemoryMsg {
+                    role: "user".into(),
+                    content: Some(format!(
+                        "[系统] 已连续 {read_only_streak} 次只读工具调用（read_file / grep / list_dir 等）且没有任何文件改动。\n\
+停止继续勘察，立即落一次实际写入（edit_file / write_file 或执行修改命令），或者直接回答「卡在哪个判断、需要什么」。\n\
+如果本任务本来就是只读分析，请直接给出结论；不要重复读同一文件——读文件不是进度，写文件才是。"
+                    )),
+                    tool_calls: None,
+                    tool_call_id: None,
+                    attachments: None,
+                };
+                self.observe(env, &req.session_id, &[reminder.clone()]).await;
+                messages.push(reminder);
+            }
+            // 停车检查点②：工具波次完成后（不必等下一轮 LLM 调用才知道要停）
+            if let Some(reason) = self.check_budget(&budget, &usage) {

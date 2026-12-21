@@ -1,0 +1,8 @@
+{
+ "id": "ZZ22-05C-TOOLS-DETECT-BOOL",
+ "order": 115,
+ "description": "tools_exec.rs：detect_file_changes 返回是否产生文件变更",
+ "file": "runtime/crates/agent-loop/src/tools_exec.rs",
+ "anchor_file": "blocks/v22-tools-detect-anchor.txt",
+ "patch_file": "blocks/v22-tools-detect-patch.txt"
+}

@@ -1,0 +1,3 @@
+    /// 缺 task_id 与 delivery_id → K400；否则按两者过滤交接账条目。
+    #[test]
+    fn transcript_filter_matches_task_or_delivery() {

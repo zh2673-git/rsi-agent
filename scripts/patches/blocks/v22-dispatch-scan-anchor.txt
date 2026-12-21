@@ -1,0 +1,2 @@
+/// 把一段 trace 尾部事件压成「在干嘛」摘要（纯函数，便于单测）。
+fn summarize_activity(items: &[Value], now: u64) -> Value {

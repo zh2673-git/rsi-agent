@@ -1,0 +1,8 @@
+{
+ "id": "ZZ22-05A-TOOLS-ACTEND-SIG",
+ "order": 115,
+ "description": "tools_exec.rs：act_end 返回 bool（是否有 file_change）",
+ "file": "runtime/crates/agent-loop/src/tools_exec.rs",
+ "anchor_file": "blocks/v22-tools-actend-sig-anchor.txt",
+ "patch_file": "blocks/v22-tools-actend-sig-patch.txt"
+}

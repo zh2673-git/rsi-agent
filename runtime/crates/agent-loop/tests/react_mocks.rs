@@ -3088,3 +3088,74 @@ async fn override_persona_keeps_skills_appendix() {
         "钉了人格之后技能附录仍须在（P0 解耦失败）: {system}"
     );
 }
+
+/// P1 只读循环护栏（端到端）：连续只读调用达到阈值 → 注入提醒（进 messages + memory +
+/// trace policy）；写入成功（file_change）后计数清零，不会在下一轮重复提醒。
+#[tokio::test]
+async fn read_only_streak_injects_nudge_and_write_resets_it() {
+    let _env_guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _restore = EnvGuard(vec![
+        ("READ_ONLY_NUDGE_AFTER", std::env::var("READ_ONLY_NUDGE_AFTER").ok()),
+        ("AGENT_TOOLS_ALLOW", std::env::var("AGENT_TOOLS_ALLOW").ok()),
+    ]);
+    std::env::set_var("READ_ONLY_NUDGE_AFTER", "2");
+    std::env::remove_var("AGENT_TOOLS_ALLOW");
+
+    let mem_state = Arc::new(Mutex::new(Vec::<MemoryMsg>::new()));
+    let captured = Arc::new(Mutex::new(Vec::<Vec<Value>>::new()));
+    let read_call = || {
+        tool_call_resp(json!([{"id": "r", "name": "read_file", "arguments": {"path": "a.rs"}}]))
+    };
+    let llm_script = vec![
+        read_call(),
+        read_call(),
+        read_call(),
+        tool_call_resp(json!([{"id": "w", "name": "write_file", "arguments": {"path": "src/a.rs", "content": "x"}}])),
+        json!({"ok": true, "content": "done", "tool_calls": [], "model": "mock", "finish_reason": "stop"}),
+    ];
+    let tools = MockPlugin::simple("tools", &["tools.exec"], |env| match env.payload.get("op").and_then(|v| v.as_str()) {
+        Some("list") => json!({"ok": true, "tools": [
+            {"name": "read_file", "description": "read", "parameters": {}},
+            {"name": "write_file", "description": "write", "parameters": {}}
+        ]}),
+        Some("call") => {
+            let name = env.payload.get("name").and_then(|v| v.as_str()).unwrap_or("");
+            if name == "write_file" {
+                json!({"ok": true, "result": {"path": "src/a.rs", "bytes": 1}})
+            } else {
+                json!({"ok": true, "result": {"content": "hello"}})
+            }
+        }
+        _ => json!({"ok": false}),
+    });
+    let kernel = boot(vec![
+        mock_memory(mem_state.clone()),
+        mock_llm_capturing(llm_script, captured.clone()),
+        tools,
+        mock_assets("BODY"),
+        agent_loop(8),
+    ])
+    .await;
+    let r = chat(&kernel, "do it").await;
+    assert_eq!(r["ok"], json!(true), "提醒是软动作，回合应正常完成: {r}");
+
+    let cap = captured.lock().unwrap();
+    let has_nudge = |msgs: &Vec<Value>| {
+        msgs.iter().any(|m| {
+            m.get("content").and_then(Value::as_str).map(|c| c.contains("次只读工具调用")).unwrap_or(false)
+        })
+    };
+    assert!(!has_nudge(&cap[1]), "第 1 次只读（streak=1 < 2）不应提醒");
+    assert!(has_nudge(&cap[2]), "第 2 次只读后（streak=2）应注入提醒: {:?}", cap[2].last());
+    let nudge_count = cap[4]
+        .iter()
+        .filter(|m| m.get("content").and_then(Value::as_str).map(|c| c.contains("次只读工具调用")).unwrap_or(false))
+        .count();
+    assert_eq!(nudge_count, 1, "写入后计数清零，不应重复提醒（累计仅 1 条）");
+
+    let mem = mem_state.lock().unwrap();
+    assert!(
+        mem.iter().any(|m| m.content.as_deref().map(|c| c.contains("次只读工具调用")).unwrap_or(false)),
+        "提醒须落 memory（下一轮/压缩后仍可见）"
+    );
+}

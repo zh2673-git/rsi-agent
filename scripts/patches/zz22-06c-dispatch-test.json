@@ -1,0 +1,8 @@
+{
+ "id": "ZZ22-06C-DISPATCH-TEST",
+ "order": 116,
+ "description": "dispatch_view.rs：scan_trace_totals 单测",
+ "file": "runtime/crates/host/src/web/api/dispatch_view.rs",
+ "anchor_file": "blocks/v22-dispatch-test-anchor.txt",
+ "patch_file": "blocks/v22-dispatch-test-patch.txt"
+}

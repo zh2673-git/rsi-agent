@@ -1,0 +1,8 @@
+{
+ "id": "ZZ22-02D-CONFIG-DOC",
+ "order": 112,
+ "description": "config.rs：ctx_budget_tokens 文档更新为 96K 与 15% 封顶",
+ "file": "runtime/crates/agent-loop/src/config.rs",
+ "anchor": "    /// 缺省 64K：旧实现压缩后持久层留 30 条 ≈ 120–150K tokens，每轮原样发给模型；\n    /// 64K 意味着「尾巴被裁到还能看清最近在干什么，但不至于吃掉预算」。\n    /// P0-2 起压缩保留窗口额外按本预算的 25% 封顶（compaction.rs::KEEP_BUDGET_PCT）。",
+ "patch": "    /// 缺省 96K（P1）：旧实现压缩后留 30 条 ≈ 120–150K tokens，64K 闸下实测每 ~25 次\n    /// 工具调用就压缩一次（b8：37 次 / 占 31% 墙钟 / 摘要雪球到 36K 字符）。模型窗口 1M，\n    /// 96K 把周期拉长约 2 倍，同时仍给每轮输入一个成本上界。\n    /// 压缩保留窗口按本预算的 15% 封顶（compaction.rs::KEEP_BUDGET_PCT）。"
+}

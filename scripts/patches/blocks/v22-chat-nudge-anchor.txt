@@ -1,0 +1,2 @@
+            // 停车检查点②：工具波次完成后（不必等下一轮 LLM 调用才知道要停）
+            if let Some(reason) = self.check_budget(&budget, &usage) {

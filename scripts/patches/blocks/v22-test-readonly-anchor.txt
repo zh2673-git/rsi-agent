@@ -1,0 +1,5 @@
+    assert!(
+        system.contains("- demo: A demo skill."),
+        "钉了人格之后技能附录仍须在（P0 解耦失败）: {system}"
+    );
+}

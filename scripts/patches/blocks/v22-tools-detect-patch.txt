@@ -1,0 +1,17 @@
+    pub(super) async fn detect_file_changes(
+        &self,
+        src: &Envelope,
+        session_id: &str,
+        round: u32,
+        result: &Value,
+        plan: &ObsPlan,
+    ) -> bool {
+        // P1：返回本次是否产生了文件变更（chat.rs 只读循环护栏据此清零连续只读计数）。
+        let mut wrote = false;
+        for mut ev in Self::file_change_events_for(result, plan) {
+            wrote = true;
+            ev["round"] = json!(round);
+            self.trace(src, session_id, ev).await;
+        }
+        wrote
+    }

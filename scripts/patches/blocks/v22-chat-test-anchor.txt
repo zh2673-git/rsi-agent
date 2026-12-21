@@ -1,0 +1,12 @@
+    /// append_to_system：不假定首位——对唯一 system 追加；无 system 时不 panic 不新增。
+    #[test]
+    fn append_to_system_targets_unique_system_anywhere() {
+        let mut msgs = vec![m("user", "u"), m("system", "SYS")];
+        append_to_system(&mut msgs, "-TAIL");
+        assert_eq!(msgs[1].content.as_deref(), Some("SYS-TAIL"));
+        let mut no_sys = vec![m("user", "u")];
+        append_to_system(&mut no_sys, "-X");
+        assert_eq!(no_sys.len(), 1);
+        assert_eq!(no_sys[0].content.as_deref(), Some("u"), "无 system 时静默不追加");
+    }
+}

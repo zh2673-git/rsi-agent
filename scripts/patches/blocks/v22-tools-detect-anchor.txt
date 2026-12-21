@@ -1,0 +1,13 @@
+    pub(super) async fn detect_file_changes(
+        &self,
+        src: &Envelope,
+        session_id: &str,
+        round: u32,
+        result: &Value,
+        plan: &ObsPlan,
+    ) {
+        for mut ev in Self::file_change_events_for(result, plan) {
+            ev["round"] = json!(round);
+            self.trace(src, session_id, ev).await;
+        }
+    }

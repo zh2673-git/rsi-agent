@@ -1,0 +1,8 @@
+{
+ "id": "ZZ22-07C-WEBCONFIG-VIEW",
+ "order": 117,
+ "description": "web/api/config.rs：agent_config_view 暴露新键默认值",
+ "file": "runtime/crates/host/src/web/api/config.rs",
+ "anchor": "        \"compact_keep\": env_num(\"COMPACT_KEEP\", 10),\n        \"tool_result_limit\": env_num(\"TOOL_RESULT_LIMIT\", 8000),",
+ "patch": "        \"compact_keep\": env_num(\"COMPACT_KEEP\", 10),\n        \"ctx_budget_tokens\": env_num(\"CTX_BUDGET_TOKENS\", 98304),\n        \"compact_summary_tokens\": env_num(\"COMPACT_SUMMARY_TOKENS\", 2000),\n        \"read_only_nudge_after\": env_num(\"READ_ONLY_NUDGE_AFTER\", 30),\n        \"tool_result_limit\": env_num(\"TOOL_RESULT_LIMIT\", 8000),"
+}
