@@ -1,0 +1,8 @@
+{
+ "id": "ZZ23-07-CHAT-TESTS",
+ "order": 119,
+ "description": "chat.rs：替换只读白名单单测为行动宣告识别单测",
+ "file": "runtime/crates/agent-loop/src/chat.rs",
+ "anchor_file": "blocks/v23-chat-tests-anchor.txt",
+ "patch_file": "blocks/v23-chat-tests-patch.txt"
+}

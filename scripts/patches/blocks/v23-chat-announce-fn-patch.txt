@@ -1,0 +1,38 @@
+/// P1 行为护栏：识别「只宣布接下来要做什么、却没有调用任何工具」的收尾。
+/// 实测 lane-5010-0：66 轮 / 90 次工具调用 / 17 分钟后，最后一条正文只有
+/// 「现在开始撰写方案稿。」（reasoning 28K 字符里已把六节方案想完），回合结束、文件没落盘。
+/// 命中则注入一次提醒续跑，而不是把它当最终答复收尾。
+pub(super) fn looks_like_action_announcement(answer: &str) -> bool {
+    let t = answer.trim();
+    if t.is_empty() || t.chars().count() > 200 {
+        return false;
+    }
+    let lower = t.to_ascii_lowercase();
+    const PATTERNS: &[&str] = &[
+        "现在开始",
+        "开始撰写",
+        "开始编写",
+        "开始修改",
+        "开始实现",
+        "接下来我",
+        "接下来将",
+        "我将开始",
+        "我将撰写",
+        "我来撰写",
+        "我来写",
+        "我来改",
+        "马上开始",
+        "即将开始",
+        "准备开始",
+        "i will now",
+        "now i'll",
+        "now i will",
+        "let me start",
+        "let me write",
+        "let me now",
+        "i'll now",
+        "i'm going to",
+        "i am going to",
+    ];
+    PATTERNS.iter().any(|p| t.contains(p) || lower.contains(p))
+}

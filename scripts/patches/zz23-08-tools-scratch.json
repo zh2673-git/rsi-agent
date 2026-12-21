@@ -1,0 +1,8 @@
+{
+ "id": "ZZ23-08-TOOLS-SCRATCH",
+ "order": 120,
+ "description": "tools_exec.rs：.scratch 临时脚本写入不算产出改动（不重置连续无改动计数）",
+ "file": "runtime/crates/agent-loop/src/tools_exec.rs",
+ "anchor_file": "blocks/v23-tools-scratch-anchor.txt",
+ "patch_file": "blocks/v23-tools-scratch-patch.txt"
+}

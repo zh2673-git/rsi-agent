@@ -1,0 +1,11 @@
+    /// P1 行为护栏：宣布式收尾识别（实测 lane-5010-0：「现在开始撰写方案稿。」）。
+    #[test]
+    fn action_announcement_detection() {
+        assert!(looks_like_action_announcement("现在开始撰写方案稿。"));
+        assert!(looks_like_action_announcement("Now I'll write the file."));
+        assert!(looks_like_action_announcement("接下来我将修改 summary_builder.py"));
+        assert!(!looks_like_action_announcement("已完成，产物在 outputs/report.md。"));
+        assert!(!looks_like_action_announcement(""));
+        let long = format!("现在开始撰写方案稿。{}", "正文".repeat(120));
+        assert!(!looks_like_action_announcement(&long), "过长正文不算行动宣告");
+    }

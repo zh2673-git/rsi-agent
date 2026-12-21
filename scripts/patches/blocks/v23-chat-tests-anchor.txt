@@ -1,0 +1,10 @@
+    /// P1 只读循环护栏：只读工具白名单不含 bash（bash 可能写文件，由 file_change 判定）。
+    #[test]
+    fn read_only_tool_classification() {
+        for t in ["read_file", "grep", "list_dir", "glob", "web_search", "web_read"] {
+            assert!(is_read_only_tool(t), "{t} 应算只读");
+        }
+        for t in ["bash", "write_file", "edit_file", "todo", "run_tests", "load_skill"] {
+            assert!(!is_read_only_tool(t), "{t} 不应算只读");
+        }
+    }

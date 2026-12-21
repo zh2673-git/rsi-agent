@@ -1,0 +1,8 @@
+{
+ "id": "ZZ23-02-CHAT-ANNOUNCE-FN",
+ "order": 119,
+ "description": "chat.rs：is_read_only_tool 替换为 looks_like_action_announcement（宣布式收尾识别）",
+ "file": "runtime/crates/agent-loop/src/chat.rs",
+ "anchor_file": "blocks/v23-chat-announce-fn-anchor.txt",
+ "patch_file": "blocks/v23-chat-announce-fn-patch.txt"
+}

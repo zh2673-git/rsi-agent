@@ -1,0 +1,14 @@
+                        "where": "read_only_nudge",
+                        "streak": read_only_streak,
+                        "round": rounds,
+                        "message": "连续无产出改动达到阈值，已提醒立即写入或说明卡点",
+                    }),
+                )
+                .await;
+                let reminder = MemoryMsg {
+                    role: "user".into(),
+                    content: Some(format!(
+                        "[系统] 已连续 {read_only_streak} 次工具调用（只读/扫描/查询等）没有产生实际产出文件的改动（.scratch 临时脚本不算）。\n\
+停止继续勘察，立即落一次实际写入（edit_file / write_file 或执行修改命令），或者直接回答「卡在哪个判断、需要什么」。\n\
+如果本任务本来就是只读分析，请直接给出结论；不要重复读同一文件——读文件不是进度，写文件才是。"
+                    )),

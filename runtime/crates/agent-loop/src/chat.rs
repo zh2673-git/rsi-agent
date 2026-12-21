@@ -81,13 +81,43 @@ pub(super) fn apply_history_limit(history_limit: usize, mut msgs: Vec<MemoryMsg>
 }
 
 
-/// 只读工具白名单（P1 只读循环护栏）：连续只读调用达到阈值即注入一次提醒。
-/// 不含 bash（可能写文件；写没写由 file_change 事件判定）、不含 todo/run_tests（中性动作）。
-pub(super) fn is_read_only_tool(name: &str) -> bool {
-    matches!(
-        name,
-        "read_file" | "grep" | "list_dir" | "glob" | "list_files" | "web_search" | "web_read"
-    )
+/// P1 行为护栏：识别「只宣布接下来要做什么、却没有调用任何工具」的收尾。
+/// 实测 lane-5010-0：66 轮 / 90 次工具调用 / 17 分钟后，最后一条正文只有
+/// 「现在开始撰写方案稿。」（reasoning 28K 字符里已把六节方案想完），回合结束、文件没落盘。
+/// 命中则注入一次提醒续跑，而不是把它当最终答复收尾。
+pub(super) fn looks_like_action_announcement(answer: &str) -> bool {
+    let t = answer.trim();
+    if t.is_empty() || t.chars().count() > 200 {
+        return false;
+    }
+    let lower = t.to_ascii_lowercase();
+    const PATTERNS: &[&str] = &[
+        "现在开始",
+        "开始撰写",
+        "开始编写",
+        "开始修改",
+        "开始实现",
+        "接下来我",
+        "接下来将",
+        "我将开始",
+        "我将撰写",
+        "我来撰写",
+        "我来写",
+        "我来改",
+        "马上开始",
+        "即将开始",
+        "准备开始",
+        "i will now",
+        "now i'll",
+        "now i will",
+        "let me start",
+        "let me write",
+        "let me now",
+        "i'll now",
+        "i'm going to",
+        "i am going to",
+    ];
+    PATTERNS.iter().any(|p| t.contains(p) || lower.contains(p))
 }
 
 /// 把工作集里的 system 统一规范化（P2）：**只保留一个**、取最后一条、空内容视为无，
@@ -197,8 +227,9 @@ pub(super) fn trim_workset_by_tokens(msgs: Vec<MemoryMsg>, budget: usize) -> Vec
 /// 的唯一前提是同时改变两件事：① 腾出输出余量（缩短 prompt）；② 明令禁止继续思考。
 /// 二者缺一，续写就只是多烧一次钱。
 const LENGTH_RESUME_NUDGE: &str = "[系统] 上一轮输出预算在思考阶段就耗尽了（finish_reason=length），没有留下任何正文。\
-这通常意味着上下文太长、留给回答的余量太小。请**跳过所有思考**，直接给出最终答复：\
-不要再分析，不要再调用工具，只输出结论本身。";
+这通常意味着上下文太长、留给回答的余量太小。请**跳过所有思考**，直接行动：\
+任务还没完成就立刻调用工具继续（例如 write_file 落盘、edit_file 修改、bash 执行），不要先写计划或宣布将要做什么；\
+如果确实已经完成，就直接给出最终结论。不要重复已做过的只读勘察。";
 
 /// 续写后仍截断：此时才真的收敛，并把可行动的旋钮一并告诉用户。
 ///
@@ -1002,6 +1033,8 @@ whole context), so a batch of 4 independent calls is ~4x cheaper than 4 sequenti
         let mut acceptance_seen = false;
         let mut contract_reminded = false;
         let mut verify_reminded = false;
+        // P1 行为护栏：宣布式收尾（只说「现在开始…」不调工具）只提醒一次，防死循环。
+        let mut act_nudged = false;
         // W9.4：逐轮思考留痕——流式旁路每轮覆写只留末轮，刷新重放看不到中间轮思考。
         // 各轮 reasoning 收集于此，随最终 assistant 事件持久化（轮次 + 文本）。
         let mut round_reasonings: Vec<(u32, String)> = Vec::new();
@@ -1294,6 +1327,44 @@ whole context), so a batch of 4 independent calls is ~4x cheaper than 4 sequenti
                     messages.push(nudge);
                     continue;
                 }
+                // P1 行为护栏：宣布式收尾（「现在开始撰写…」却不调工具）→ 注入一次提醒续跑，
+                // 不当成最终答复。实测 lane-5010-0 因此在 90 次调用后零产出收尾。
+                if wrap_up.is_none()
+                    && !act_nudged
+                    && resp
+                        .content
+                        .as_deref()
+                        .map(looks_like_action_announcement)
+                        .unwrap_or(false)
+                {
+                    act_nudged = true;
+                    self.trace(
+                        env,
+                        &req.session_id,
+                        json!({
+                            "type": "policy",
+                            "where": "act_nudge",
+                            "round": rounds,
+                            "message": "最终答复只是行动宣告、未调用工具，已要求立刻执行",
+                        }),
+                    )
+                    .await;
+                    let reminder = MemoryMsg {
+                        role: "user".into(),
+                        content: Some(
+                            "[系统] 你上一轮只宣布了接下来要做什么，但没有调用任何工具，任务并没有推进。\
+请立刻实际执行：直接调用工具完成你刚才宣布的动作（如 write_file / edit_file / bash），\
+不要再重复宣布或只输出计划；如果确实已经完成，请直接给出最终结论。"
+                                .into(),
+                        ),
+                        tool_calls: None,
+                        tool_call_id: None,
+                        attachments: None,
+                    };
+                    self.observe(env, &req.session_id, &[reminder.clone()]).await;
+                    messages.push(reminder);
+                    continue;
+                }
                 return self
                     .finish(
                         env, &req.session_id, resp, rounds, steps, sid, usage, llm_ms,
@@ -1456,11 +1527,15 @@ whole context), so a batch of 4 independent calls is ~4x cheaper than 4 sequenti
                     let obs = tools.iter().find(|t| t.name == tc.name).and_then(|t| t.obs.as_ref());
                     // P1 只读循环护栏：act_end 返回本次是否产生了 file_change（写/编辑/bash 改文件）。
                     let wrote = self.act_end(env, &req.session_id, rounds, tc, &result, ms, &cfg, obs).await;
+                    // P1 修订：按「有没有产出文件改动」计数，而不是只数 read_file/grep 白名单——
+                    // 实测 lane-5010-0 的 70 次 bash 只读扫描（python -c 翻源码）没被计入，
+                    // 且 .scratch 临时脚本的写入被当成进度清零，导致 17 分钟零产出也没提醒。
+                    // 现在：act_end 只在「非 .scratch 的文件改动」时返回 true。
                     if wrote {
                         read_only_streak = 0;
                         read_only_nudge_step = cfg.read_only_nudge_after.max(1);
                         next_read_only_nudge = read_only_nudge_step;
-                    } else if is_read_only_tool(&tc.name) {
+                    } else {
                         read_only_streak += 1;
                     }
                     round_msgs.push(MemoryMsg {
@@ -1591,14 +1666,14 @@ whole context), so a batch of 4 independent calls is ~4x cheaper than 4 sequenti
                         "where": "read_only_nudge",
                         "streak": read_only_streak,
                         "round": rounds,
-                        "message": "连续只读调用达到阈值，已提醒立即写入或说明卡点",
+                        "message": "连续无产出改动达到阈值，已提醒立即写入或说明卡点",
                     }),
                 )
                 .await;
                 let reminder = MemoryMsg {
                     role: "user".into(),
                     content: Some(format!(
-                        "[系统] 已连续 {read_only_streak} 次只读工具调用（read_file / grep / list_dir 等）且没有任何文件改动。\n\
+                        "[系统] 已连续 {read_only_streak} 次工具调用（只读/扫描/查询等）没有产生实际产出文件的改动（.scratch 临时脚本不算）。\n\
 停止继续勘察，立即落一次实际写入（edit_file / write_file 或执行修改命令），或者直接回答「卡在哪个判断、需要什么」。\n\
 如果本任务本来就是只读分析，请直接给出结论；不要重复读同一文件——读文件不是进度，写文件才是。"
                     )),
@@ -2092,14 +2167,15 @@ mod p2_system_tests {
         assert_eq!(no_sys[0].content.as_deref(), Some("u"), "无 system 时静默不追加");
     }
 
-    /// P1 只读循环护栏：只读工具白名单不含 bash（bash 可能写文件，由 file_change 判定）。
+    /// P1 行为护栏：宣布式收尾识别（实测 lane-5010-0：「现在开始撰写方案稿。」）。
     #[test]
-    fn read_only_tool_classification() {
-        for t in ["read_file", "grep", "list_dir", "glob", "web_search", "web_read"] {
-            assert!(is_read_only_tool(t), "{t} 应算只读");
-        }
-        for t in ["bash", "write_file", "edit_file", "todo", "run_tests", "load_skill"] {
-            assert!(!is_read_only_tool(t), "{t} 不应算只读");
-        }
+    fn action_announcement_detection() {
+        assert!(looks_like_action_announcement("现在开始撰写方案稿。"));
+        assert!(looks_like_action_announcement("Now I'll write the file."));
+        assert!(looks_like_action_announcement("接下来我将修改 summary_builder.py"));
+        assert!(!looks_like_action_announcement("已完成，产物在 outputs/report.md。"));
+        assert!(!looks_like_action_announcement(""));
+        let long = format!("现在开始撰写方案稿。{}", "正文".repeat(120));
+        assert!(!looks_like_action_announcement(&long), "过长正文不算行动宣告");
     }
 }

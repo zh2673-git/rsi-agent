@@ -1,0 +1,8 @@
+{
+ "id": "ZZ23-06-CHAT-NUDGE-TEXT",
+ "order": 119,
+ "description": "chat.rs：只读提醒文案改为「连续 N 次工具调用无实际产出改动」",
+ "file": "runtime/crates/agent-loop/src/chat.rs",
+ "anchor_file": "blocks/v23-chat-nudgetext-anchor.txt",
+ "patch_file": "blocks/v23-chat-nudgetext-patch.txt"
+}

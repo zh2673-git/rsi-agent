@@ -1,0 +1,8 @@
+{
+ "id": "ZZ23-03-CHAT-ANNOUNCE-STATE",
+ "order": 119,
+ "description": "chat.rs：新增 act_nudged 状态",
+ "file": "runtime/crates/agent-loop/src/chat.rs",
+ "anchor_file": "blocks/v23-chat-announce-state-anchor.txt",
+ "patch_file": "blocks/v23-chat-announce-state-patch.txt"
+}

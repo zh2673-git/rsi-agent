@@ -1,0 +1,8 @@
+{
+ "id": "ZZ23-01-CHAT-LENGTH-RESUME",
+ "order": 119,
+ "description": "chat.rs：LENGTH_RESUME_NUDGE 改为「跳过思考直接行动/调用工具」，不再禁止调工具",
+ "file": "runtime/crates/agent-loop/src/chat.rs",
+ "anchor_file": "blocks/v23-chat-length-anchor.txt",
+ "patch_file": "blocks/v23-chat-length-patch.txt"
+}

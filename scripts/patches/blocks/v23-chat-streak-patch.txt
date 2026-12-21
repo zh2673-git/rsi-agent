@@ -1,0 +1,12 @@
+                    let wrote = self.act_end(env, &req.session_id, rounds, tc, &result, ms, &cfg, obs).await;
+                    // P1 修订：按「有没有产出文件改动」计数，而不是只数 read_file/grep 白名单——
+                    // 实测 lane-5010-0 的 70 次 bash 只读扫描（python -c 翻源码）没被计入，
+                    // 且 .scratch 临时脚本的写入被当成进度清零，导致 17 分钟零产出也没提醒。
+                    // 现在：act_end 只在「非 .scratch 的文件改动」时返回 true。
+                    if wrote {
+                        read_only_streak = 0;
+                        read_only_nudge_step = cfg.read_only_nudge_after.max(1);
+                        next_read_only_nudge = read_only_nudge_step;
+                    } else {
+                        read_only_streak += 1;
+                    }

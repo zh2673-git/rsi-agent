@@ -1,0 +1,8 @@
+{
+ "id": "ZZ23-09-TEST-READONLY",
+ "order": 121,
+ "description": "react_mocks.rs：只读提醒测试文案更新 + 新增宣布式收尾 act_nudge 端到端用例",
+ "file": "runtime/crates/agent-loop/tests/react_mocks.rs",
+ "anchor_file": "blocks/v23-test-readonly-anchor.txt",
+ "patch_file": "blocks/v23-test-readonly-patch.txt"
+}

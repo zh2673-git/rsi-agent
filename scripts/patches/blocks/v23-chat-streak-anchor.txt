@@ -1,0 +1,8 @@
+                    let wrote = self.act_end(env, &req.session_id, rounds, tc, &result, ms, &cfg, obs).await;
+                    if wrote {
+                        read_only_streak = 0;
+                        read_only_nudge_step = cfg.read_only_nudge_after.max(1);
+                        next_read_only_nudge = read_only_nudge_step;
+                    } else if is_read_only_tool(&tc.name) {
+                        read_only_streak += 1;
+                    }

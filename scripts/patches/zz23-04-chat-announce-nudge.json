@@ -1,0 +1,8 @@
+{
+ "id": "ZZ23-04-CHAT-ANNOUNCE-NUDGE",
+ "order": 119,
+ "description": "chat.rs：宣布式收尾注入 act_nudge 续跑（不当最终答复）",
+ "file": "runtime/crates/agent-loop/src/chat.rs",
+ "anchor_file": "blocks/v23-chat-announce-nudge-anchor.txt",
+ "patch_file": "blocks/v23-chat-announce-nudge-patch.txt"
+}

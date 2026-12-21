@@ -1,0 +1,50 @@
+                    self.observe(env, &req.session_id, &[nudge.clone()]).await;
+                    messages.push(nudge);
+                    continue;
+                }
+                // P1 行为护栏：宣布式收尾（「现在开始撰写…」却不调工具）→ 注入一次提醒续跑，
+                // 不当成最终答复。实测 lane-5010-0 因此在 90 次调用后零产出收尾。
+                if wrap_up.is_none()
+                    && !act_nudged
+                    && resp
+                        .content
+                        .as_deref()
+                        .map(looks_like_action_announcement)
+                        .unwrap_or(false)
+                {
+                    act_nudged = true;
+                    self.trace(
+                        env,
+                        &req.session_id,
+                        json!({
+                            "type": "policy",
+                            "where": "act_nudge",
+                            "round": rounds,
+                            "message": "最终答复只是行动宣告、未调用工具，已要求立刻执行",
+                        }),
+                    )
+                    .await;
+                    let reminder = MemoryMsg {
+                        role: "user".into(),
+                        content: Some(
+                            "[系统] 你上一轮只宣布了接下来要做什么，但没有调用任何工具，任务并没有推进。\
+请立刻实际执行：直接调用工具完成你刚才宣布的动作（如 write_file / edit_file / bash），\
+不要再重复宣布或只输出计划；如果确实已经完成，请直接给出最终结论。"
+                                .into(),
+                        ),
+                        tool_calls: None,
+                        tool_call_id: None,
+                        attachments: None,
+                    };
+                    self.observe(env, &req.session_id, &[reminder.clone()]).await;
+                    messages.push(reminder);
+                    continue;
+                }
+                return self
+                    .finish(
+                        env, &req.session_id, resp, rounds, steps, sid, usage, llm_ms,
+                        std::mem::take(&mut round_reasonings), &cfg, llm_calls, retries, tool_failures,
+                        wrap_up,
+                        None,
+                    )
+                    .await;

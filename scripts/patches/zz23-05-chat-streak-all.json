@@ -1,0 +1,8 @@
+{
+ "id": "ZZ23-05-CHAT-STREAK-ALL",
+ "order": 119,
+ "description": "chat.rs：连续无产出改动计数改为按 wrote 判定（bash 只读扫描也计入）",
+ "file": "runtime/crates/agent-loop/src/chat.rs",
+ "anchor_file": "blocks/v23-chat-streak-anchor.txt",
+ "patch_file": "blocks/v23-chat-streak-patch.txt"
+}

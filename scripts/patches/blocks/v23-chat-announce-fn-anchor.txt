@@ -1,0 +1,8 @@
+/// 只读工具白名单（P1 只读循环护栏）：连续只读调用达到阈值即注入一次提醒。
+/// 不含 bash（可能写文件；写没写由 file_change 事件判定）、不含 todo/run_tests（中性动作）。
+pub(super) fn is_read_only_tool(name: &str) -> bool {
+    matches!(
+        name,
+        "read_file" | "grep" | "list_dir" | "glob" | "list_files" | "web_search" | "web_read"
+    )
+}

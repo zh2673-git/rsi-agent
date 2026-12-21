@@ -3142,20 +3142,52 @@ async fn read_only_streak_injects_nudge_and_write_resets_it() {
     let cap = captured.lock().unwrap();
     let has_nudge = |msgs: &Vec<Value>| {
         msgs.iter().any(|m| {
-            m.get("content").and_then(Value::as_str).map(|c| c.contains("次只读工具调用")).unwrap_or(false)
+            m.get("content").and_then(Value::as_str).map(|c| c.contains("次工具调用")).unwrap_or(false)
         })
     };
     assert!(!has_nudge(&cap[1]), "第 1 次只读（streak=1 < 2）不应提醒");
     assert!(has_nudge(&cap[2]), "第 2 次只读后（streak=2）应注入提醒: {:?}", cap[2].last());
     let nudge_count = cap[4]
         .iter()
-        .filter(|m| m.get("content").and_then(Value::as_str).map(|c| c.contains("次只读工具调用")).unwrap_or(false))
+        .filter(|m| m.get("content").and_then(Value::as_str).map(|c| c.contains("次工具调用")).unwrap_or(false))
         .count();
     assert_eq!(nudge_count, 1, "写入后计数清零，不应重复提醒（累计仅 1 条）");
 
     let mem = mem_state.lock().unwrap();
     assert!(
-        mem.iter().any(|m| m.content.as_deref().map(|c| c.contains("次只读工具调用")).unwrap_or(false)),
+        mem.iter().any(|m| m.content.as_deref().map(|c| c.contains("次工具调用")).unwrap_or(false)),
         "提醒须落 memory（下一轮/压缩后仍可见）"
+    );
+}
+
+
+/// P1 行为护栏（端到端）：模型只回一句「现在开始撰写方案稿。」且不调用工具 →
+/// 注入 act_nudge 续跑，第二次正常作答才算最终答复（实测 lane-5010-0 零产出收尾）。
+#[tokio::test]
+async fn announcement_without_tool_call_gets_act_nudge() {
+    let _env_guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mem_state = Arc::new(Mutex::new(Vec::<MemoryMsg>::new()));
+    let captured = Arc::new(Mutex::new(Vec::<Vec<Value>>::new()));
+    let llm_script = vec![
+        json!({"ok": true, "content": "现在开始撰写方案稿。", "tool_calls": [], "model": "mock", "finish_reason": "stop"}),
+        json!({"ok": true, "content": "已完成，产物在 outputs/report.md。", "tool_calls": [], "model": "mock", "finish_reason": "stop"}),
+    ];
+    let kernel = boot(vec![
+        mock_memory(mem_state.clone()),
+        mock_llm_capturing(llm_script, captured.clone()),
+        mock_tools(json!({"ok": true})),
+        mock_assets("BODY"),
+        agent_loop(8),
+    ])
+    .await;
+    let r = chat(&kernel, "写方案").await;
+    assert_eq!(r["ok"], json!(true), "提醒续跑后应正常完成: {r}");
+    assert_eq!(r["answer"], json!("已完成，产物在 outputs/report.md。"), "最终答复应是第二次的真实答复");
+    let cap = captured.lock().unwrap();
+    assert_eq!(cap.len(), 2, "宣告式收尾应触发一次续跑: {}", cap.len());
+    assert!(
+        cap[1].iter().any(|m| m.get("content").and_then(Value::as_str).map(|c| c.contains("只宣布了接下来要做什么")).unwrap_or(false)),
+        "第二次请求应包含 act_nudge 提醒: {:?}",
+        cap[1].last()
     );
 }
