@@ -1,0 +1,3 @@
+back a `delivery_id` now, and a receipt is written into this conversation when the remote turn finishes \
+(the receipt also wakes you for a follow-up turn). Do NOT wait for the answer here and do NOT dispatch \
+the same task twice. If the workspace has no online instance the host now opens one itself and \

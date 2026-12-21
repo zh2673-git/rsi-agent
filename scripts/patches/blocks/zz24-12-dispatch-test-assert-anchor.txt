@@ -1,0 +1,1 @@
+        assert_eq!(it2["timeout_ms"], json!(1_800_000), "缺省预算 = 30 分钟铁闸");

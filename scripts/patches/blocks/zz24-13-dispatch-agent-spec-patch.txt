@@ -1,0 +1,4 @@
+back a `delivery_id` now, and a receipt is written into this conversation when the remote turn finishes \
+(the receipt also wakes you for a follow-up turn). Do NOT wait for the answer here and do NOT dispatch \
+the same task twice. For a follow-up batch of the SAME task, pass the session_id from the previous \
+receipt so the target keeps its context instead of re-reading the repo. If the workspace has no online instance the host now opens one itself and \

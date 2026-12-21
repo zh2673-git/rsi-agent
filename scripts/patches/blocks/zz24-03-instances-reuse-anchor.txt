@@ -1,0 +1,33 @@
+        None => {
+            let base = derive_name(workspace);
+            let dir = instance_dir(&base);
+            if !dir.exists() {
+                base
+            } else if let Some(meta) = read_instance_meta(&dir) {
+                let prev = meta.get("workspace").and_then(Value::as_str).unwrap_or("");
+                if same_workspace(prev, workspace) {
+                    let port = meta.get("port").and_then(Value::as_u64).unwrap_or(0) as u16;
+                    if identity_alive(port, &base) {
+                        // 同工作区已在线：直接复用（前窗重开同一项目不重复起进程）
+                        return Ok(json!({
+                            "ok": true, "reused": true, "name": base, "port": port,
+                            "url": format!("http://127.0.0.1:{port}"),
+                            "pid": meta.get("pid").and_then(Value::as_u64).unwrap_or(0),
+                        }));
+                    }
+                    base // 同工作区离线 → 复活
+                } else {
+                    // 同名不同工作区：加后缀找空位
+                    (2..100)
+                        .find(|i| !instance_dir(&format!("{base}-{i}")).exists())
+                        .map(|i| format!("{base}-{i}"))
+                        .ok_or("实例目录命名冲突（2-99 后缀均被占用）")?
+                }
+            } else {
+                // 目录存在但无 instance.json（脏目录）：视为被占，加后缀
+                (2..100)
+                    .find(|i| !instance_dir(&format!("{base}-{i}")).exists())
+                    .map(|i| format!("{base}-{i}"))
+                    .ok_or("实例目录命名冲突（2-99 后缀均被占用）")?
+            }
+        }

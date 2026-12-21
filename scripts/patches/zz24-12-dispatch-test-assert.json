@@ -1,0 +1,8 @@
+{
+ "id": "ZZ24-12-DISPATCH-TEST-ASSERT",
+ "order": 133,
+ "description": "dispatch.rs：缺省 timeout_ms 断言 1800000 → 3600000",
+ "file": "runtime/crates/host/src/dispatch.rs",
+ "anchor_file": "blocks/zz24-12-dispatch-test-assert-anchor.txt",
+ "patch_file": "blocks/zz24-12-dispatch-test-assert-patch.txt"
+}

@@ -1,0 +1,65 @@
+    hits.sort_by(|a, b| a.0.cmp(&b.0));
+    // v0.2.24：探活并行（与 list_instances 同一手法）。此前逐个串行探测，每个失联/占坑
+    // 实例最多等 1.5s 读超时——同工作区历史实例一多，一次 dispatch 白等 16–43s。
+    let probed: Vec<bool> = std::thread::scope(|s| {
+        let handles: Vec<_> = hits
+            .iter()
+            .map(|(name, port)| {
+                let name = name.clone();
+                let port = *port;
+                s.spawn(move || identity_alive(port, &name))
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().unwrap_or(false)).collect()
+    });
+    let idx = probed.iter().position(|ok| *ok)?;
+    hits.into_iter().nth(idx)
+}
+
+/// v0.2.24：在 `.instances/` 里找同工作区的已有实例，按 `created_at` 新→旧并行探活。
+/// 返回 `(name, meta, online)`：有在线则返回最新的在线实例（复用）；全离线则返回最新的离线实例
+/// （复活它，保留 memory 与历史会话，而不是无限新建 `-2/-3…` 后缀把旧记忆丢成孤儿）。
+fn find_same_workspace_instance(workspace: &str) -> Option<(String, Value, bool)> {
+    let rd = std::fs::read_dir(instances_root()).ok()?;
+    let mut cands: Vec<(u64, String, Value)> = Vec::new();
+    for entry in rd.flatten() {
+        if !entry.path().is_dir() {
+            continue;
+        }
+        let Some(meta) = read_instance_meta(&entry.path()) else {
+            continue;
+        };
+        let name = meta.get("name").and_then(Value::as_str).unwrap_or("");
+        if !name_is_valid(name) || entry.file_name().to_str() != Some(name) {
+            continue;
+        }
+        let ws = meta.get("workspace").and_then(Value::as_str).unwrap_or("");
+        if !same_workspace(ws, workspace) {
+            continue;
+        }
+        let created = meta.get("created_at").and_then(Value::as_u64).unwrap_or(0);
+        cands.push((created, name.to_string(), meta.clone()));
+    }
+    cands.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    let probed: Vec<bool> = std::thread::scope(|s| {
+        let handles: Vec<_> = cands
+            .iter()
+            .map(|(_, name, meta)| {
+                let name = name.clone();
+                let port = meta.get("port").and_then(Value::as_u64).unwrap_or(0) as u16;
+                s.spawn(move || identity_alive(port, &name))
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().unwrap_or(false)).collect()
+    });
+    let mut offline: Option<(String, Value, bool)> = None;
+    for ((_, name, meta), online) in cands.into_iter().zip(probed) {
+        if online {
+            return Some((name, meta, true));
+        }
+        if offline.is_none() {
+            offline = Some((name, meta, false));
+        }
+    }
+    offline
+}

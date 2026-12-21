@@ -1,0 +1,8 @@
+{
+ "id": "ZZ24-01-INSTANCES-WS-NORM",
+ "order": 122,
+ "description": "instances.rs：same_workspace 统一 / 与 \\ 分隔符（同一工作区两种写法不再被判成两个）",
+ "file": "runtime/crates/host/src/instances.rs",
+ "anchor_file": "blocks/zz24-01-instances-ws-norm-anchor.txt",
+ "patch_file": "blocks/zz24-01-instances-ws-norm-patch.txt"
+}

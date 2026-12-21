@@ -1,0 +1,28 @@
+        None => {
+            // v0.2.24：先找同工作区的已有实例——在线复用、离线复活（保留 memory 与历史会话），
+            // 而不是因为基础名被别的工作区占了就一路新建 `-N` 后缀（旧实例会话记忆变孤儿，
+            // 注册表越堆越大，后续按工作区探活越来越慢）。
+            if let Some((name, meta, online)) = find_same_workspace_instance(workspace) {
+                if online {
+                    let port = meta.get("port").and_then(Value::as_u64).unwrap_or(0);
+                    return Ok(json!({
+                        "ok": true, "reused": true, "name": name, "port": port,
+                        "url": format!("http://127.0.0.1:{port}"),
+                        "pid": meta.get("pid").and_then(Value::as_u64).unwrap_or(0),
+                    }));
+                }
+                name
+            } else {
+                let base = derive_name(workspace);
+                let dir = instance_dir(&base);
+                if !dir.exists() {
+                    base
+                } else {
+                    // 同名不同工作区 / 脏目录：加后缀找空位
+                    (2..100)
+                        .find(|i| !instance_dir(&format!("{base}-{i}")).exists())
+                        .map(|i| format!("{base}-{i}"))
+                        .ok_or("实例目录命名冲突（2-99 后缀均被占用）")?
+                }
+            }
+        }

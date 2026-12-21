@@ -1,0 +1,2 @@
+                "session_id": {"type": "string", "description": "Optional conversation key on the target side; reuse it to continue the same thread (default: derived from your instance and the target)"},
+                "timeout_ms": {"type": "integer", "description": "Optional budget for the remote turn (default 1800000 = 30min). A timeout is a STATUS, not a failure: the target may still be running"},

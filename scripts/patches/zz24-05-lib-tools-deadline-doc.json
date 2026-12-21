@@ -1,0 +1,8 @@
+{
+ "id": "ZZ24-05-LIB-TOOLS-DEADLINE-DOC",
+ "order": 126,
+ "description": "lib.rs：tools 闸注释缺省 60s → 180s",
+ "file": "runtime/crates/agent-loop/src/lib.rs",
+ "anchor_file": "blocks/zz24-05-lib-tools-deadline-doc-anchor.txt",
+ "patch_file": "blocks/zz24-05-lib-tools-deadline-doc-patch.txt"
+}

@@ -1,0 +1,11 @@
+fn same_workspace(a: &str, b: &str) -> bool {
+    // v0.2.24：分隔符方向也归一（`D:/x` 与 `D:\\x` 是同一个工作区）。此前只做小写 + 去尾斜杠，
+    // 同一工作区两种写法被判成两个 → 每次派活都新建实例后缀、旧实例 memory 成孤儿。
+    let norm = |s: &str| {
+        s.trim()
+            .replace('\\', "/")
+            .trim_end_matches('/')
+            .to_lowercase()
+    };
+    norm(a) == norm(b)
+}

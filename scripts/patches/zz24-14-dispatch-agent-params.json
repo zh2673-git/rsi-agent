@@ -1,0 +1,8 @@
+{
+ "id": "ZZ24-14-DISPATCH-AGENT-PARAMS",
+ "order": 135,
+ "description": "dispatch_agent.rs：session_id/timeout_ms 参数说明更新（续会话、60 分钟、超时先查看板）",
+ "file": "runtime/crates/agent-loop/src/dispatch_agent.rs",
+ "anchor_file": "blocks/zz24-14-dispatch-agent-params-anchor.txt",
+ "patch_file": "blocks/zz24-14-dispatch-agent-params-patch.txt"
+}

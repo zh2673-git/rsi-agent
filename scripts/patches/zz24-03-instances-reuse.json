@@ -1,0 +1,8 @@
+{
+ "id": "ZZ24-03-INSTANCES-REUSE",
+ "order": 124,
+ "description": "instances.rs：create_instance 先找同工作区已有实例——在线复用、离线复活（保留 memory），不再无限新建后缀",
+ "file": "runtime/crates/host/src/instances.rs",
+ "anchor_file": "blocks/zz24-03-instances-reuse-anchor.txt",
+ "patch_file": "blocks/zz24-03-instances-reuse-patch.txt"
+}

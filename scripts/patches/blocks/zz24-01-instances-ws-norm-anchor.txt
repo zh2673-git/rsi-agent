@@ -1,0 +1,4 @@
+fn same_workspace(a: &str, b: &str) -> bool {
+    let norm = |s: &str| s.trim_end_matches(['/', '\\']).to_lowercase();
+    norm(a) == norm(b)
+}

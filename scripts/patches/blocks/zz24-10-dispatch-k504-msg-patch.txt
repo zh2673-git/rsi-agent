@@ -1,0 +1,6 @@
+                Some(json!({
+                    "code": "K504",
+                    "message": format!(
+                        "目标 {agent} 在 {timeout_ms}ms 内无任何响应；对面可能仍在运行（先查 activity/看板确认是否已完成，再决定下一步；不重试、不重派、不回落本机）"
+                    ),
+                })),

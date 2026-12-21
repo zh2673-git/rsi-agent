@@ -1,0 +1,1 @@
+    /// `DEFAULT_DISPATCH_TIMEOUT_MS` = 1800000）。读侧据此判「是否已超预算」。

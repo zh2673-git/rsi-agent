@@ -1,0 +1,8 @@
+{
+ "id": "ZZ24-10-DISPATCH-K504-MSG",
+ "order": 131,
+ "description": "dispatch.rs：K504 文案补「先查 activity/看板确认是否已完成再决定下一步」",
+ "file": "runtime/crates/host/src/dispatch.rs",
+ "anchor_file": "blocks/zz24-10-dispatch-k504-msg-anchor.txt",
+ "patch_file": "blocks/zz24-10-dispatch-k504-msg-patch.txt"
+}

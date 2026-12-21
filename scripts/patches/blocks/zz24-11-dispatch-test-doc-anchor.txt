@@ -1,0 +1,1 @@
+    /// `timeout_ms` 等于传入值，缺省时落 `DEFAULT_DISPATCH_TIMEOUT_MS`（1800000 = 30 分钟铁闸）。

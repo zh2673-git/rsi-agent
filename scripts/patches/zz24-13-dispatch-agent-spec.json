@@ -1,0 +1,8 @@
+{
+ "id": "ZZ24-13-DISPATCH-AGENT-SPEC",
+ "order": 134,
+ "description": "dispatch_agent.rs：工具描述补「同任务后续批次传上次回执 session_id 续上下文」+ 超时缺省 60 分钟",
+ "file": "runtime/crates/agent-loop/src/dispatch_agent.rs",
+ "anchor_file": "blocks/zz24-13-dispatch-agent-spec-anchor.txt",
+ "patch_file": "blocks/zz24-13-dispatch-agent-spec-patch.txt"
+}

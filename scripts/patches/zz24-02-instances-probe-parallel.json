@@ -1,0 +1,8 @@
+{
+ "id": "ZZ24-02-INSTANCES-PROBE-PARALLEL",
+ "order": 123,
+ "description": "instances.rs：find_online_by_workspace 探活并行（消除 16–43s 线性探活等待）+ 新增 find_same_workspace_instance",
+ "file": "runtime/crates/host/src/instances.rs",
+ "anchor_file": "blocks/zz24-02-instances-probe-parallel-anchor.txt",
+ "patch_file": "blocks/zz24-02-instances-probe-parallel-patch.txt"
+}

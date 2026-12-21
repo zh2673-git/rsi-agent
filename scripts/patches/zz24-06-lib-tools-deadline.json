@@ -1,0 +1,8 @@
+{
+ "id": "ZZ24-06-LIB-TOOLS-DEADLINE",
+ "order": 127,
+ "description": "lib.rs：tools_deadline 缺省 60s → 180s（全量 pytest 95–101s 不再被 60s 闸砍成 K502 + sleep 轮询）",
+ "file": "runtime/crates/agent-loop/src/lib.rs",
+ "anchor_file": "blocks/zz24-06-lib-tools-deadline-anchor.txt",
+ "patch_file": "blocks/zz24-06-lib-tools-deadline-patch.txt"
+}

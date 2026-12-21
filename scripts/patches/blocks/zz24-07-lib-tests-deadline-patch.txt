@@ -1,0 +1,6 @@
+        std::env::remove_var("TOOLS_DEADLINE_SECS");
+        assert_eq!(tools_deadline(), Duration::from_secs(180)); // 缺省
+        std::env::set_var("TOOLS_DEADLINE_SECS", "240");
+        assert_eq!(tools_deadline(), Duration::from_secs(240)); // 覆盖生效
+        std::env::set_var("TOOLS_DEADLINE_SECS", "5");
+        assert_eq!(tools_deadline(), Duration::from_secs(180)); // 低于下限回退

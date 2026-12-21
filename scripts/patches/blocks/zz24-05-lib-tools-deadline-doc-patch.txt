@@ -1,0 +1,2 @@
+/// 各转发步的相对截止（A2：Envelope.deadline 为相对时长）。tools 闸可配（O3）：
+/// env `TOOLS_DEADLINE_SECS` 覆盖缺省 180s（<30s 回退），重构建/全仓扫描/全量测试类命令按需放宽。

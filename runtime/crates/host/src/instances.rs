@@ -307,16 +307,81 @@ pub fn find_online_by_workspace(workspace: &str) -> Option<(String, u16)> {
         hits.push((name.to_string(), raw as u16));
     }
     hits.sort_by(|a, b| a.0.cmp(&b.0));
-    // 探活放在排序之后：只为**最终会返回**的候选付 1.5s 读超时的代价。
-    // 同名多实例的常见情形是「基名在线、后缀是历史残留」，先试基名即命中，
-    // 不会因为一个离线残留多等一轮。
-    hits.into_iter()
-        .find(|(name, port)| identity_alive(*port, name))
+    // v0.2.24：探活并行（与 list_instances 同一手法）。此前逐个串行探测，每个失联/占坑
+    // 实例最多等 1.5s 读超时——同工作区历史实例一多，一次 dispatch 白等 16–43s。
+    let probed: Vec<bool> = std::thread::scope(|s| {
+        let handles: Vec<_> = hits
+            .iter()
+            .map(|(name, port)| {
+                let name = name.clone();
+                let port = *port;
+                s.spawn(move || identity_alive(port, &name))
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().unwrap_or(false)).collect()
+    });
+    let idx = probed.iter().position(|ok| *ok)?;
+    hits.into_iter().nth(idx)
+}
+
+/// v0.2.24：在 `.instances/` 里找同工作区的已有实例，按 `created_at` 新→旧并行探活。
+/// 返回 `(name, meta, online)`：有在线则返回最新的在线实例（复用）；全离线则返回最新的离线实例
+/// （复活它，保留 memory 与历史会话，而不是无限新建 `-2/-3…` 后缀把旧记忆丢成孤儿）。
+fn find_same_workspace_instance(workspace: &str) -> Option<(String, Value, bool)> {
+    let rd = std::fs::read_dir(instances_root()).ok()?;
+    let mut cands: Vec<(u64, String, Value)> = Vec::new();
+    for entry in rd.flatten() {
+        if !entry.path().is_dir() {
+            continue;
+        }
+        let Some(meta) = read_instance_meta(&entry.path()) else {
+            continue;
+        };
+        let name = meta.get("name").and_then(Value::as_str).unwrap_or("");
+        if !name_is_valid(name) || entry.file_name().to_str() != Some(name) {
+            continue;
+        }
+        let ws = meta.get("workspace").and_then(Value::as_str).unwrap_or("");
+        if !same_workspace(ws, workspace) {
+            continue;
+        }
+        let created = meta.get("created_at").and_then(Value::as_u64).unwrap_or(0);
+        cands.push((created, name.to_string(), meta.clone()));
+    }
+    cands.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    let probed: Vec<bool> = std::thread::scope(|s| {
+        let handles: Vec<_> = cands
+            .iter()
+            .map(|(_, name, meta)| {
+                let name = name.clone();
+                let port = meta.get("port").and_then(Value::as_u64).unwrap_or(0) as u16;
+                s.spawn(move || identity_alive(port, &name))
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().unwrap_or(false)).collect()
+    });
+    let mut offline: Option<(String, Value, bool)> = None;
+    for ((_, name, meta), online) in cands.into_iter().zip(probed) {
+        if online {
+            return Some((name, meta, true));
+        }
+        if offline.is_none() {
+            offline = Some((name, meta, false));
+        }
+    }
+    offline
 }
 
 /// 工作区路径规范化比较（casefold + 尾部斜杠归一；仅用于同名冲突判定，不做文件操作）。
 fn same_workspace(a: &str, b: &str) -> bool {
-    let norm = |s: &str| s.trim_end_matches(['/', '\\']).to_lowercase();
+    // v0.2.24：分隔符方向也归一（`D:/x` 与 `D:\\x` 是同一个工作区）。此前只做小写 + 去尾斜杠，
+    // 同一工作区两种写法被判成两个 → 每次派活都新建实例后缀、旧实例 memory 成孤儿。
+    let norm = |s: &str| {
+        s.trim()
+            .replace('\\', "/")
+            .trim_end_matches('/')
+            .to_lowercase()
+    };
     norm(a) == norm(b)
 }
 
@@ -478,36 +543,31 @@ pub fn create_instance_with_agent(
             n.to_string()
         }
         None => {
-            let base = derive_name(workspace);
-            let dir = instance_dir(&base);
-            if !dir.exists() {
-                base
-            } else if let Some(meta) = read_instance_meta(&dir) {
-                let prev = meta.get("workspace").and_then(Value::as_str).unwrap_or("");
-                if same_workspace(prev, workspace) {
-                    let port = meta.get("port").and_then(Value::as_u64).unwrap_or(0) as u16;
-                    if identity_alive(port, &base) {
-                        // 同工作区已在线：直接复用（前窗重开同一项目不重复起进程）
-                        return Ok(json!({
-                            "ok": true, "reused": true, "name": base, "port": port,
-                            "url": format!("http://127.0.0.1:{port}"),
-                            "pid": meta.get("pid").and_then(Value::as_u64).unwrap_or(0),
-                        }));
-                    }
-                    base // 同工作区离线 → 复活
+            // v0.2.24：先找同工作区的已有实例——在线复用、离线复活（保留 memory 与历史会话），
+            // 而不是因为基础名被别的工作区占了就一路新建 `-N` 后缀（旧实例会话记忆变孤儿，
+            // 注册表越堆越大，后续按工作区探活越来越慢）。
+            if let Some((name, meta, online)) = find_same_workspace_instance(workspace) {
+                if online {
+                    let port = meta.get("port").and_then(Value::as_u64).unwrap_or(0);
+                    return Ok(json!({
+                        "ok": true, "reused": true, "name": name, "port": port,
+                        "url": format!("http://127.0.0.1:{port}"),
+                        "pid": meta.get("pid").and_then(Value::as_u64).unwrap_or(0),
+                    }));
+                }
+                name
+            } else {
+                let base = derive_name(workspace);
+                let dir = instance_dir(&base);
+                if !dir.exists() {
+                    base
                 } else {
-                    // 同名不同工作区：加后缀找空位
+                    // 同名不同工作区 / 脏目录：加后缀找空位
                     (2..100)
                         .find(|i| !instance_dir(&format!("{base}-{i}")).exists())
                         .map(|i| format!("{base}-{i}"))
                         .ok_or("实例目录命名冲突（2-99 后缀均被占用）")?
                 }
-            } else {
-                // 目录存在但无 instance.json（脏目录）：视为被占，加后缀
-                (2..100)
-                    .find(|i| !instance_dir(&format!("{base}-{i}")).exists())
-                    .map(|i| format!("{base}-{i}"))
-                    .ok_or("实例目录命名冲突（2-99 后缀均被占用）")?
             }
         }
     };
@@ -872,6 +932,7 @@ mod tests {
     #[test]
     fn 工作区相同判定_大小写与尾斜杠() {
         assert!(same_workspace("C:\\A\\b", "c:\\a\\b\\"));
+        assert!(same_workspace("D:/software/rsi-agent", "D:\\software\\rsi-agent\\"));
         assert!(!same_workspace("C:\\A\\b", "C:\\A\\b2"));
     }
 

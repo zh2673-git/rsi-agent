@@ -32,11 +32,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-/// 缺省投递预算：30 分钟。
+/// 缺省投递预算：60 分钟。
 ///
 /// 与 `call_agent` 的 120s 不同：那条路是**同步**的，调用方这一轮被挂住，短预算才是
 /// 保护；投递是异步的，没有人等它，短预算只会把「对面还在干活」误报成失败（需求 5）。
-pub(crate) const DEFAULT_DISPATCH_TIMEOUT_MS: u64 = 1_800_000;
+/// v0.2.24：30 分钟实测会误杀正常长任务（lane-5191-3 在 30 分 07 秒完成，7 秒之差被判
+/// K504 超时、回执丢失），放宽到 60 分钟。
+pub(crate) const DEFAULT_DISPATCH_TIMEOUT_MS: u64 = 3_600_000;
 
 /// 投递预算上限：6 小时。仍需上限——每次投递占一条 TCP 与对面一个在途许可，
 /// 无上限 = 一个写错的调用可以永久占位（与 `agents::MAX_TIMEOUT_MS` 同一理由，只是更宽）。
@@ -125,7 +127,7 @@ struct Delivery {
     /// 分开：排队等待的时间不算「跑了多久」，耗时只能从 started_ms 起算。
     started_ms: u64,
     /// P1-B②：这一单的**墙钟预算**（`dispatch_agent` 传入的 timeout_ms；缺省
-    /// `DEFAULT_DISPATCH_TIMEOUT_MS` = 1800000）。读侧据此判「是否已超预算」。
+    /// `DEFAULT_DISPATCH_TIMEOUT_MS` = 3600000）。读侧据此判「是否已超预算」。
     timeout_ms: u64,
     started: Instant,
     finished: Option<Instant>,
@@ -925,7 +927,7 @@ pub(crate) fn start(host: Option<Arc<dyn HostApi>>, delivery_id: String, plan: D
                 Some(json!({
                     "code": "K504",
                     "message": format!(
-                        "目标 {agent} 在 {timeout_ms}ms 内无任何响应；对面可能仍在运行（不重试、不重派、不回落本机）"
+                        "目标 {agent} 在 {timeout_ms}ms 内无任何响应；对面可能仍在运行（先查 activity/看板确认是否已完成，再决定下一步；不重试、不重派、不回落本机）"
                     ),
                 })),
                 None,
@@ -1308,7 +1310,7 @@ mod tests {
     }
 
     /// P1-B②：派发条目必须带 `started_ms` / `timeout_ms` 两个键（稳定出现，不是可选）；
-    /// `timeout_ms` 等于传入值，缺省时落 `DEFAULT_DISPATCH_TIMEOUT_MS`（1800000 = 30 分钟铁闸）。
+    /// `timeout_ms` 等于传入值，缺省时落 `DEFAULT_DISPATCH_TIMEOUT_MS`（3600000 = 60 分钟铁闸）。
     #[test]
     fn dispatch_item_carries_started_and_timeout_ms() {
         let sid = "t-b2-timeout";
@@ -1330,7 +1332,7 @@ mod tests {
             .iter()
             .find(|v| v["delivery_id"] == json!(id2))
             .expect("第二条也必须可见");
-        assert_eq!(it2["timeout_ms"], json!(1_800_000), "缺省预算 = 30 分钟铁闸");
+        assert_eq!(it2["timeout_ms"], json!(3_600_000), "缺省预算 = 60 分钟铁闸");
 
         set_status(&id, Status::Done, None, None);
         set_status(&id2, Status::Done, None, None);

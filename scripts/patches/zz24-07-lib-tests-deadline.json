@@ -1,0 +1,8 @@
+{
+ "id": "ZZ24-07-LIB-TESTS-DEADLINE",
+ "order": 128,
+ "description": "lib.rs：tools_deadline 单测缺省/回退期望 60 → 180",
+ "file": "runtime/crates/agent-loop/src/lib.rs",
+ "anchor_file": "blocks/zz24-07-lib-tests-deadline-anchor.txt",
+ "patch_file": "blocks/zz24-07-lib-tests-deadline-patch.txt"
+}

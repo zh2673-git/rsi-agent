@@ -1,0 +1,8 @@
+{
+ "id": "ZZ24-09-DISPATCH-TIMEOUT-DOC",
+ "order": 130,
+ "description": "dispatch.rs：timeout_ms 注释 1800000 → 3600000",
+ "file": "runtime/crates/host/src/dispatch.rs",
+ "anchor_file": "blocks/zz24-09-dispatch-timeout-doc-anchor.txt",
+ "patch_file": "blocks/zz24-09-dispatch-timeout-doc-patch.txt"
+}

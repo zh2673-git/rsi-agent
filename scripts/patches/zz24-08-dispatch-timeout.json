@@ -1,0 +1,8 @@
+{
+ "id": "ZZ24-08-DISPATCH-TIMEOUT",
+ "order": 129,
+ "description": "dispatch.rs：DEFAULT_DISPATCH_TIMEOUT_MS 30 → 60 分钟（30 分钟误杀 30 分 07 秒完成的正常长任务）",
+ "file": "runtime/crates/host/src/dispatch.rs",
+ "anchor_file": "blocks/zz24-08-dispatch-timeout-anchor.txt",
+ "patch_file": "blocks/zz24-08-dispatch-timeout-patch.txt"
+}

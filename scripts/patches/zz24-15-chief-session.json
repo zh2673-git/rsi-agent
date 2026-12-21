@@ -1,0 +1,8 @@
+{
+ "id": "ZZ24-15-CHIEF-SESSION",
+ "order": 136,
+ "description": "dispatch-chief.md：派活硬规矩新增「同一任务后续批次传上次回执 session_id 续会话」",
+ "file": "runtime/plugins/assets/prompts/dispatch-chief.md",
+ "anchor_file": "blocks/zz24-15-chief-session-anchor.txt",
+ "patch_file": "blocks/zz24-15-chief-session-patch.txt"
+}

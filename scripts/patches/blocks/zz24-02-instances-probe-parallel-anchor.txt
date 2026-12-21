@@ -1,0 +1,7 @@
+    hits.sort_by(|a, b| a.0.cmp(&b.0));
+    // 探活放在排序之后：只为**最终会返回**的候选付 1.5s 读超时的代价。
+    // 同名多实例的常见情形是「基名在线、后缀是历史残留」，先试基名即命中，
+    // 不会因为一个离线残留多等一轮。
+    hits.into_iter()
+        .find(|(name, port)| identity_alive(*port, name))
+}

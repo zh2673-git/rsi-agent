@@ -185,7 +185,8 @@ Use this instead of `call_agent` whenever you must keep working after delegating
 tasks, then report). The target agent runs in its own window with its own persona/model/skills; you get \
 back a `delivery_id` now, and a receipt is written into this conversation when the remote turn finishes \
 (the receipt also wakes you for a follow-up turn). Do NOT wait for the answer here and do NOT dispatch \
-the same task twice. If the workspace has no online instance the host now opens one itself and \
+the same task twice. For a follow-up batch of the SAME task, pass the session_id from the previous \
+receipt so the target keeps its context instead of re-reading the repo. If the workspace has no online instance the host now opens one itself and \
 retries once (the result then carries `auto_ensured: true`), so you never need to create a window \
 yourself and must never fall back to doing the work locally."
             .into(),
@@ -195,8 +196,8 @@ yourself and must never fall back to doing the work locally."
                 "workspace": {"type": "string", "description": "Absolute path of the target workspace. The agent instance that owns this workspace receives the task"},
                 "message": {"type": "string", "description": "Self-contained task description with all needed context; the target agent cannot see this conversation"},
                 "name": {"type": "string", "description": "Optional instance name; omit to use whichever instance owns the workspace"},
-                "session_id": {"type": "string", "description": "Optional conversation key on the target side; reuse it to continue the same thread (default: derived from your instance and the target)"},
-                "timeout_ms": {"type": "integer", "description": "Optional budget for the remote turn (default 1800000 = 30min). A timeout is a STATUS, not a failure: the target may still be running"},
+                "session_id": {"type": "string", "description": "Optional conversation key on the target side. For a follow-up batch/rework of the SAME task, pass the session_id from the previous receipt (e.g. lane-xxxx) so the target keeps its context; omit only for a brand-new task (default: a fresh per-delivery session)"},
+                "timeout_ms": {"type": "integer", "description": "Optional budget for the remote turn (default 3600000 = 60min). A timeout is a STATUS, not a failure: the target may still be running; check board/activity before deciding to re-dispatch"},
                 "task_id": {"type": "string", "description": "Optional task id this dispatch belongs to (e.g. T-20261219-27); carried into the receipt so the dispatch row can link to the task card"}
             },
             "required": ["workspace", "message"]

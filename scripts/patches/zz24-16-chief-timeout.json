@@ -1,0 +1,8 @@
+{
+ "id": "ZZ24-16-CHIEF-TIMEOUT",
+ "order": 137,
+ "description": "dispatch-chief.md：超时硬规矩补「先查 activity/看板确认是否已完成再决定」",
+ "file": "runtime/plugins/assets/prompts/dispatch-chief.md",
+ "anchor_file": "blocks/zz24-16-chief-timeout-anchor.txt",
+ "patch_file": "blocks/zz24-16-chief-timeout-patch.txt"
+}

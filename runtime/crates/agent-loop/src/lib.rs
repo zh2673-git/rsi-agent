@@ -186,7 +186,7 @@ const CONTRACT_REMINDER: &str = "[policy:contract_first] 先写验收清单再�
 const VERIFY_REMINDER: &str = "[policy:verify_before_final] 最终答复前请逐条核对验收清单，并在答复中给出每条标准的满足情况（满足/不满足/原因）。";
 
 /// 各转发步的相对截止（A2：Envelope.deadline 为相对时长）。tools 闸可配（O3）：
-/// env `TOOLS_DEADLINE_SECS` 覆盖缺省 60s（<30s 回退），重构建/全仓扫描类命令按需放宽。
+/// env `TOOLS_DEADLINE_SECS` 覆盖缺省 180s（<30s 回退），重构建/全仓扫描/全量测试类命令按需放宽。
 /// LLM_DEADLINE=600s：深度思考模型长推理是常态（110s 时代被误伤）——单步上限放宽到
 /// 10 分钟覆盖全部商用推理模型流式思考；必须与 llm_adapter PROVIDER_DEADLINE=590s
 /// 配对（provider 先收敛 10s 报可重试 timeout，避免 gRPC abort 不中断 guest 线程导致
@@ -194,14 +194,16 @@ const VERIFY_REMINDER: &str = "[policy:verify_before_final] 最终答复前请�
 /// 需要护栏时显式给值，且必须 ≥ 本闸，否则长思考 + 工具轮会在轮边界被软收敛掐断。
 const MEM_DEADLINE: Duration = Duration::from_secs(5);
 // O3：tools 闸可配——重构建/重索引/全仓扫描类命令 60s 常不够（活体 trace 实录 K502 ×3），
-// env `TOOLS_DEADLINE_SECS` 覆盖（<30s 视为误配回退 60，语义同 llm_step_deadline）。
+// env `TOOLS_DEADLINE_SECS` 覆盖（<30s 视为误配回退 180，语义同 llm_step_deadline）。
+// v0.2.24：缺省 60→180s——全量 pytest 实测 95–101s，60s 闸把它砍成 K502，任务 agent 只能
+// 后台起进程 + 反复 sleep 轮询（实测一批 5–8 次 K502、8 次 sleep、白烧 4–10 分钟）。
 fn tools_deadline() -> Duration {
     std::env::var("TOOLS_DEADLINE_SECS")
         .ok()
         .and_then(|v| v.trim().parse::<u64>().ok())
         .filter(|s| *s >= 30)
         .map(Duration::from_secs)
-        .unwrap_or(Duration::from_secs(60))
+        .unwrap_or(Duration::from_secs(180))
 }
 const LLM_DEADLINE: Duration = Duration::from_secs(600);
 const ASSETS_DEADLINE: Duration = Duration::from_secs(5);
@@ -676,11 +678,11 @@ mod tests {
     fn tools_deadline_env_semantics() {
         let saved = std::env::var("TOOLS_DEADLINE_SECS").ok();
         std::env::remove_var("TOOLS_DEADLINE_SECS");
-        assert_eq!(tools_deadline(), Duration::from_secs(60)); // 缺省
-        std::env::set_var("TOOLS_DEADLINE_SECS", "120");
-        assert_eq!(tools_deadline(), Duration::from_secs(120)); // 覆盖生效
+        assert_eq!(tools_deadline(), Duration::from_secs(180)); // 缺省
+        std::env::set_var("TOOLS_DEADLINE_SECS", "240");
+        assert_eq!(tools_deadline(), Duration::from_secs(240)); // 覆盖生效
         std::env::set_var("TOOLS_DEADLINE_SECS", "5");
-        assert_eq!(tools_deadline(), Duration::from_secs(60)); // 低于下限回退
+        assert_eq!(tools_deadline(), Duration::from_secs(180)); // 低于下限回退
         match saved {
             Some(v) => std::env::set_var("TOOLS_DEADLINE_SECS", v),
             None => std::env::remove_var("TOOLS_DEADLINE_SECS"),

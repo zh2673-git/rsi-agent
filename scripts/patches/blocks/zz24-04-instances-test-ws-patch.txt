@@ -1,0 +1,6 @@
+    #[test]
+    fn 工作区相同判定_大小写与尾斜杠() {
+        assert!(same_workspace("C:\\A\\b", "c:\\a\\b\\"));
+        assert!(same_workspace("D:/software/rsi-agent", "D:\\software\\rsi-agent\\"));
+        assert!(!same_workspace("C:\\A\\b", "C:\\A\\b2"));
+    }
