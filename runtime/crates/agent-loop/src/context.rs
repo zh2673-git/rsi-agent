@@ -69,6 +69,56 @@ pub fn estimate_messages(msgs: &[MemoryMsg]) -> usize {
     msgs.iter().map(estimate_msg).sum()
 }
 
+/// 旧工具结果折叠：最近 `TOOL_FOLD_KEEP_RECENT` 条工具结果保留全文；更早的若使工具结果
+/// 总量超过 `TOOL_RESULT_TOKEN_BUDGET`，就折叠成开头摘要 + 提示。
+///
+/// 为什么需要它：长回合里 web_read / bash 的输出会在工作集堆到十几万 token，随后每一轮
+/// 都整段重发（cache_read/input 都涨），压缩摘要调用还会把这堆原始输出当新 prompt 全价
+/// 吞一遍（实测一次压缩调用 17 万 token input）。折叠是纯本地动作（不调 LLM、不动对话
+/// 正文、不触发压缩），只是把旧工具输出压成摘要；需要原文时仍可从 trace / 文件重读。
+/// 这比「调低 compact_trigger 频繁摘要」温和：不会让 agent 丢掉决策上下文后反复重读。
+pub const TOOL_FOLD_KEEP_RECENT: usize = 4;
+pub const TOOL_RESULT_TOKEN_BUDGET: usize = 24_000;
+pub const TOOL_FOLD_DIGEST_CHARS: usize = 400;
+const TOOL_FOLD_MARKER: &str = "…[旧工具结果已折叠：原 ";
+
+/// 就地折叠旧工具结果，返回被折叠的条数（幂等：已折叠的不会再次折叠）。
+pub fn fold_old_tool_results(msgs: &mut [MemoryMsg]) -> usize {
+    let tool_idx: Vec<usize> = msgs
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| m.role == "tool")
+        .map(|(i, _)| i)
+        .collect();
+    if tool_idx.len() <= TOOL_FOLD_KEEP_RECENT {
+        return 0;
+    }
+    let mut used = 0usize;
+    let mut fold: Vec<usize> = Vec::new();
+    for (n, &i) in tool_idx.iter().rev().enumerate() {
+        let c = msgs[i].content.as_deref().unwrap_or("");
+        let est = estimate_tokens(c);
+        let already = c.contains(TOOL_FOLD_MARKER);
+        if n < TOOL_FOLD_KEEP_RECENT || already || used + est <= TOOL_RESULT_TOKEN_BUDGET {
+            used += est;
+        } else {
+            fold.push(i);
+        }
+    }
+    let mut n_folded = 0;
+    for i in fold {
+        let c = msgs[i].content.clone().unwrap_or_default();
+        if estimate_tokens(&c) <= 120 {
+            continue; // 本来就短，不值得折叠
+        }
+        let head: String = c.chars().take(TOOL_FOLD_DIGEST_CHARS).collect();
+        let total = c.chars().count();
+        msgs[i].content = Some(format!("{head}{TOOL_FOLD_MARKER}{total} 字符，完整内容在 trace 或文件中可重读]"));
+        n_folded += 1;
+    }
+    n_folded
+}
+
 /// 窗口条数减半：保留 system 头 + 尾半；丢弃新窗口前缘的孤儿 tool 消息
 /// （其配对的 assistant.tool_calls 已被裁掉，孤儿回喂会被 provider 拒收）。
 /// P2：不假定 `msgs[0]` 为 system——先规范化出唯一 system（取最后一条非空、置顶），
@@ -205,6 +255,40 @@ mod tests {
         // system: 1 + 4 = 5；assistant: 0 + 4 + 3 + 5+... 实参 JSON 串含结构字符
         let est = estimate_messages(&msgs);
         assert!(est >= 15, "应含 content + tool_calls + 结构余量: {est}");
+    }
+
+    /// 旧工具结果折叠：最近 K 条保留全文，更早的超预算折叠成摘要；正文不动；幂等。
+    #[test]
+    fn fold_old_tool_results_keeps_recent_and_digests_old() {
+        let m = |role: &str, c: Option<String>| MemoryMsg {
+            role: role.into(),
+            content: c,
+            tool_calls: None,
+            tool_call_id: None,
+            attachments: None,
+        };
+        let big = "结果".repeat(3000); // 6000 字 ≈ 6000 token（CJK 1/字）
+        let mut msgs = vec![m("user", Some("做任务".into()))];
+        for i in 0..12 {
+            msgs.push(m("tool", Some(format!("{big} #{i}"))));
+        }
+        let folded = fold_old_tool_results(&mut msgs);
+        assert!(folded >= 1, "超预算必须折叠旧工具结果: folded={folded}");
+        let tools: Vec<&MemoryMsg> = msgs.iter().filter(|x| x.role == "tool").collect();
+        // 最近 4 条完整保留
+        for t in &tools[tools.len() - TOOL_FOLD_KEEP_RECENT..] {
+            let c = t.content.as_deref().unwrap();
+            assert!(!c.contains(TOOL_FOLD_MARKER), "最近结果不得折叠");
+            assert!(c.starts_with(&big), "最近结果应保留全文");
+        }
+        // 更早的被折叠且明显变短
+        let first = tools[0].content.as_deref().unwrap();
+        assert!(first.contains(TOOL_FOLD_MARKER), "最旧结果应被折叠: {first}");
+        assert!(first.chars().count() < 600, "折叠后应很短: {}", first.chars().count());
+        // 对话正文不受影响
+        assert_eq!(msgs[0].content.as_deref(), Some("做任务"));
+        // 幂等：再折一次没有新变化
+        assert_eq!(fold_old_tool_results(&mut msgs), 0);
     }
 
     #[test]

@@ -1649,6 +1649,9 @@ whole context), so a batch of 4 independent calls is ~4x cheaper than 4 sequenti
             // P3 降开销：估算一次、复用。workset_budget 只算一次；压缩后（可能已缩短）
             // 只需再判一次决定是否裁剪尾部——trim_workset_by_tokens 内部本就会再估一次
             // （幂等：未超预算直接返回），故这里省掉一遍冗余估算。
+            // 旧工具结果折叠（纯本地、不调 LLM）：长回合里工具输出堆到十几万 token 时，
+            // 保留最近 K 条全文、更早的折成摘要，避免每轮整段重发、也避免压缩摘要调用被撑爆。
+            context::fold_old_tool_results(&mut messages);
             let workset_budget = cfg.workset_budget();
             if workset_budget > 0 && context::estimate_messages(&messages) > workset_budget {
                 // P3 降开销：把工作集整体 move 进压缩（std::mem::take），省掉进入前的

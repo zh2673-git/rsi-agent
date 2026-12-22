@@ -336,9 +336,12 @@ impl AgentLoopPlugin {
         &self,
         src: &Envelope,
         session_id: &str,
-        history: Vec<MemoryMsg>,
+        mut history: Vec<MemoryMsg>,
         cfg: &AgentLoopConfig,
     ) -> Vec<MemoryMsg> {
+        // 先折叠旧工具结果（本地动作，不调 LLM）：① 摘要调用不再把十几万 token 原始
+        // 工具输出整段当新 prompt 全价吞；② 折叠后若已回到预算内且条数未超，就不必摘要。
+        context::fold_old_tool_results(&mut history);
         let trigger = cfg.compact_trigger;
         // 双闸（PLAN P7/R6）：条数闸 **或** token 闸任一命中即压缩——
         // 单条大结果在条数闸（40 条）之前就能撑爆 LLM 窗口。
