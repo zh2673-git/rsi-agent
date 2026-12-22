@@ -1095,33 +1095,58 @@ fn handoff_state_line(
 
 /// 交接状态账超过该大小触发压缩（每单只留最新一行）。
 const HANDOFF_COMPACT_BYTES: u64 = 256 * 1024;
+/// 终态（delivered/interrupted/unroutable/dead）保留窗口：过期即从状态账清掉，
+/// 未终结态（queued/running/reported）永远保留。没有这个过期，上界仍随 delivery 数增长。
+const HANDOFF_TERMINAL_RETAIN_MS: u64 = 30 * 24 * 60 * 60 * 1000;
+
+fn handoff_state_is_terminal(state: &str) -> bool {
+    matches!(state, "delivered" | "interrupted" | "unroutable" | "dead")
+}
 
 /// 压缩 `.rsi/handoff-state.jsonl`：每个 delivery 只保留最后一条状态行（读侧只关心最新状态），
-/// 整份重写（tmp + rename 原子替换）。调用方不持 `append_lock`，本函数内部自己取锁。
-fn compact_handoff_state_at(path: &std::path::Path, threshold: u64) -> bool {
+/// 终态超过 `HANDOFF_TERMINAL_RETAIN_MS` 后丢弃；只有确实丢了行（历史/坏行/过期终态）才重写，
+/// 避免文件压不下来后每次 persist 都整份重写（压缩抖动）。tmp + rename 原子替换。
+fn compact_handoff_state_at(path: &std::path::Path, now: u64, threshold: u64) -> bool {
     let Ok(meta) = std::fs::metadata(path) else { return false };
     if meta.len() < threshold { return false; }
     let _guard = append_lock().lock();
     let Ok(text) = std::fs::read_to_string(path) else { return false };
-    let mut latest: HashMap<String, String> = HashMap::new();
+    let mut latest: HashMap<String, (String, String, u64)> = HashMap::new(); // id -> (state, line, ts)
     let mut order: Vec<String> = Vec::new();
+    let mut dropped = false;
     for line in text.lines() {
         if line.trim().is_empty() {
             continue;
         }
-        let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
-        let Some(id) = v.get("delivery_id").and_then(Value::as_str) else { continue };
-        if !latest.contains_key(id) {
+        let Ok(v) = serde_json::from_str::<Value>(line) else {
+            dropped = true;
+            continue;
+        };
+        let Some(id) = v.get("delivery_id").and_then(Value::as_str) else {
+            dropped = true;
+            continue;
+        };
+        let state = v.get("state").and_then(Value::as_str).unwrap_or("").to_string();
+        let ts = v.get("ts").and_then(Value::as_u64).unwrap_or(0);
+        if latest.contains_key(id) {
+            dropped = true; // 历史状态行被最新行取代
+        } else {
             order.push(id.to_string());
         }
-        latest.insert(id.to_string(), line.to_string());
+        latest.insert(id.to_string(), (state, line.to_string(), ts));
     }
     let mut out = String::new();
     for id in &order {
-        if let Some(l) = latest.get(id) {
-            out.push_str(l);
-            out.push('\n');
+        let Some((state, line, ts)) = latest.get(id) else { continue };
+        if handoff_state_is_terminal(state) && now.saturating_sub(*ts) > HANDOFF_TERMINAL_RETAIN_MS {
+            dropped = true;
+            continue;
         }
+        out.push_str(line);
+        out.push('\n');
+    }
+    if !dropped {
+        return false; // 没有可丢的行：不重写，避免阈值附近每次 persist 都整份重写
     }
     let tmp = path.with_extension("jsonl.tmp");
     if std::fs::write(&tmp, out).is_ok() && std::fs::rename(&tmp, path).is_ok() {
@@ -1148,7 +1173,7 @@ fn persist_handoff_state(ev: &Value) {
             tracing::warn!(target: "dispatch", "交接状态落盘失败");
         }
     }
-    compact_handoff_state_at(&path, HANDOFF_COMPACT_BYTES);
+    compact_handoff_state_at(&path, now_ms(), HANDOFF_COMPACT_BYTES);
 }
 
 /// ② 交接状态落盘（按登记表补全 agent/session/task/lane；登记表无此单时字段留空）。
@@ -2556,7 +2581,7 @@ mod tests {
         let text: String = lines.iter().map(|v| format!("{v}\n")).collect();
         std::fs::write(&path, format!("{text}garbage\n")).unwrap();
         let threshold = std::fs::metadata(&path).unwrap().len();
-        assert!(compact_handoff_state_at(&path, threshold), "超阈值 → 压缩");
+        assert!(compact_handoff_state_at(&path, 100, threshold), "超阈值 → 压缩");
         let after = std::fs::read_to_string(&path).unwrap();
         let got: Vec<Value> = after.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
         assert_eq!(got.len(), 2, "每单只留最新一行: {after}");
@@ -2564,6 +2589,36 @@ mod tests {
         assert_eq!(got[0]["state"], json!("reported"));
         assert_eq!(got[1]["delivery_id"], json!("d2"));
         assert_eq!(got[1]["state"], json!("delivered"));
+        // 再压一次：无可丢行 → 不重写（避免阈值附近每次 persist 整份重写）。
+        assert!(!compact_handoff_state_at(&path, 100, threshold), "无可丢行不得重写");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// ② 交接状态账过期策略：终态超窗口丢弃，未终结态永远保留；只留最新行。
+    #[test]
+    fn handoff_state_expires_terminal_but_keeps_open_states() {
+        let path = std::env::temp_dir().join(format!("rsi-handoff-expire-{}.jsonl", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let now = 100 * 24 * 60 * 60 * 1000u64;
+        let old = now - HANDOFF_TERMINAL_RETAIN_MS - 1;
+        let lines = [
+            json!({"ts":old,"delivery_id":"d-done","state":"delivered"}),
+            json!({"ts":old,"delivery_id":"d-open","state":"running"}),
+            json!({"ts":old,"delivery_id":"d-open","state":"reported"}),
+            json!({"ts":now,"delivery_id":"d-fresh","state":"delivered"}),
+        ];
+        let text: String = lines.iter().map(|v| format!("{v}\n")).collect();
+        std::fs::write(&path, &text).unwrap();
+        let threshold = std::fs::metadata(&path).unwrap().len() - 1;
+        assert!(compact_handoff_state_at(&path, now, threshold), "有过期终态 → 压缩");
+        let after = std::fs::read_to_string(&path).unwrap();
+        let got: Vec<Value> = after.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        assert_eq!(got.len(), 2, "过期终态被丢、未终结态留最新、窗口内终态保留: {after}");
+        assert_eq!(got[0]["delivery_id"], json!("d-open"));
+        assert_eq!(got[0]["state"], json!("reported"));
+        assert_eq!(got[1]["delivery_id"], json!("d-fresh"));
+        assert_eq!(got[1]["state"], json!("delivered"));
+        assert!(!compact_handoff_state_at(&path, now, threshold), "再压无变化 → 不重写");
         let _ = std::fs::remove_file(&path);
     }
 }
