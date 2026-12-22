@@ -1296,9 +1296,12 @@ pub(crate) fn start(host: Option<Arc<dyn HostApi>>, delivery_id: String, plan: D
 
         let agent_for_io = agent.clone();
         let sid_for_io = session_id.clone();
+        // 0.3.1：给任务 agent 的正文追加回执格式要求（结构化回执第一步）——让「对照最初需求
+        // 逐条做到/没做到」由任务 agent 自检写进回执，主窗直接汇总，不再额外派一轮确认。
+        let deliver_message = format!("{message}{RECEIPT_FORMAT_HINT}");
         // 复用 agents.rs 的 post_chat：同一份 TCP/解析/错误形状，不抄第二份。
         let joined = tokio::task::spawn_blocking(move || {
-            crate::agents::post_chat(port, &agent_for_io, &sid_for_io, &message, timeout_ms)
+            crate::agents::post_chat(port, &agent_for_io, &sid_for_io, &deliver_message, timeout_ms)
         })
         .await;
         // 三种结局的判据全部来自 post_chat 的既有字段，不新增协议：
@@ -1471,16 +1474,26 @@ pub(crate) async fn notify_origin(host: &Arc<dyn HostApi>, origin_session: &str,
     crate::outbox::flush_due(host).await;
 }
 
+/// 0.3.1：投递给任务 agent 的正文尾部追加的回执格式要求。
+/// 目的：把「对照最初需求逐条自检」前移到任务 agent 的回执里，替代主窗强制确认轮。
+pub(crate) const RECEIPT_FORMAT_HINT: &str = "\n\n---\n\
+【回执要求（必须写进最终答复）】\n\
+1) 结论：成了 / 没成 / 卡在哪；\n\
+2) 证据：实际执行的验证命令 + 输出尾行/关键数字（没有就写「未验证」）；\n\
+3) 产物：改动或生成的文件路径；\n\
+4) 对照最初需求逐条：做到什么 / 没做到什么；\n\
+5) 建议下一步：需要返工/续做时给出可续的说明。";
+
 /// ② 交接状态机 → 下一步建议动作（规则数据化第一步）。
 ///
 /// 由 `status` 推导：落进 handoff-state 的 `reported` detail，随 outbox 的 wake payload
 /// 以结构化字段下发，`wake_text` 只负责把它念出来——以后调规则改这里，不用改提示词。
 fn next_action(status: &str) -> &'static str {
     match status {
-        "done" => "先与目标 agent 核对用户的初始需求，能自行拍板就继续推进（不中途问用户），再统一汇总",
-        "failed" => "看错误明细决定是否用同一 session_id 续单；能自行拍板就继续推进（不中途问用户），给出最终结果前先核对初始需求",
-        "timeout" => "先查 activity/看板确认对面是否仍在跑，不重试、不重派、不回落本机；能自行拍板就继续推进（不中途问用户），给出最终结果前先核对初始需求",
-        _ => "核对用户的初始需求后再推进；能自行拍板就继续推进（不中途问用户）",
+        "done" => "核对回执里的「对照最初需求」自检与证据，齐全就直接汇总（不再额外派确认轮）；能自行拍板就继续推进（不中途问用户）",
+        "failed" => "看错误明细决定是否用同一 session_id 续单；能自行拍板就继续推进（不中途问用户），回执缺需求自检时再追一轮",
+        "timeout" => "界面已有实时进度；用户问起或需判断是否仍在跑时查一次 activity/看板，不重试、不重派、不回落本机；能自行拍板就继续推进",
+        _ => "核对回执里的需求自检后再推进；能自行拍板就继续推进（不中途问用户）",
     }
 }
 
@@ -1906,7 +1919,7 @@ mod tests {
         assert!(t.contains("2 分 5 秒"), "用时必须是人能读的分钟秒: {t}");
         assert!(t.contains("K504"));
         assert!(t.contains("拍板"), "必须带上「能自行拍板就继续」的指令");
-        assert!(t.contains("核对"), "必须带上「先核对初始需求」的指令");
+        assert!(t.contains("界面已有实时进度"), "timeout 先提示界面可见，不必立刻查账");
     }
 
     #[test]
@@ -2515,9 +2528,9 @@ mod tests {
     /// ② 规则数据化：next_action 由 status 推导，wake_text 使用 item.next_action 优先。
     #[test]
     fn next_action_is_derived_from_status_and_wake_text_prefers_it() {
-        assert!(next_action("timeout").contains("拍板") && next_action("timeout").contains("核对"));
-        assert!(next_action("done").contains("核对"));
-        assert!(next_action("failed").contains("核对"));
+        assert!(next_action("timeout").contains("拍板") && next_action("timeout").contains("进度"));
+        assert!(next_action("done").contains("自检"));
+        assert!(next_action("failed").contains("自检"));
         let item = json!({
             "delivery_id": "dlv-na", "agent": "worker-a", "session_id": "s1",
             "status": "done", "elapsed_ms": 1_000,

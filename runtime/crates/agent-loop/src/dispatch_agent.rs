@@ -116,7 +116,25 @@ impl AgentLoopPlugin {
         // 60s 足够覆盖 1.5s 身份探活与磁盘读；再多就是本调用自己出问题了。
         let dispatched = self.call(src, CAP_AGENTS, payload, Duration::from_secs(60)).await;
         match dispatched {
-            Ok(v) if v.get("ok") == Some(&json!(true)) => dispatch_success_result(&v),
+            Ok(v) if v.get("ok") == Some(&json!(true)) => {
+                // 0.3.1：派活成功后往主会话 trace 补一条 `dispatch_live`——前端据此在时间线上
+                // 渲染「任务进行中」折叠卡，直接轮询 /api/dispatch/activity 展示对面进度，
+                // 不再靠主窗 LLM 查账（可见性归 UI，不花 token）。
+                self.trace(
+                    src,
+                    session_id,
+                    json!({
+                        "type": "dispatch_live",
+                        "delivery_id": v.get("delivery_id").cloned().unwrap_or(Value::Null),
+                        "task_id": v.get("task_id").cloned().unwrap_or(Value::Null),
+                        "session_id": v.get("session_id").cloned().unwrap_or(Value::Null),
+                        "agent": v.get("dispatched_to").cloned().unwrap_or(Value::Null),
+                        "workspace": workspace.clone(),
+                    }),
+                )
+                .await;
+                dispatch_success_result(&v)
+            }
             Ok(v) => {
                 // 对面明确回了失败（K400/K404+hint/K500…）：原样透传 code/message/hint，
                 // 只补 workspace。重写错误码会让「工作区没实例」看起来像「本地失败」。
@@ -165,9 +183,8 @@ fn dispatch_success_result(v: &Value) -> Value {
         "task_id": v.get("task_id").cloned().unwrap_or(Value::Null),
         // 明确告诉模型「现在**不要**等」：它会看到 ok:true 就想去取结果，
         // 而结果还没产生。这一行是行为约束，不是装饰。
-        "note": "已投递，对面正在跑。**不要**在这里等结果，也不要重复派活；\
-                 对面跑完会自动给你一条回执（并在本轮之后唤醒你）。可继续处理别的单子，\
-                 或用 inflight 查进度。",
+        "note": "已投递，对面正在跑。**不要**在这里等结果，也不要轮询/查账（界面会实时显示\
+                 对面进度）；对面跑完会自动给你一条回执并唤醒你。可继续处理别的单子。",
     })
 }
 

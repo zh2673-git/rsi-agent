@@ -1,6 +1,107 @@
 "use strict";
 // ── 事件渲染 ──
 const pending = new Map();
+// ── 0.3.1：派活实时卡（dispatch_live）────────────────────────────────────────
+// 可见性归 UI：直接读 /api/dispatch/activity（宿主读任务会话 trace + 心跳），不经过
+// 主窗 LLM、不往主窗上下文里塞任何 worker 输出。卡片默认折叠，展开看最近动作。
+const liveDispatches = new Map(); // delivery_id -> entry
+let livePollTimer = null;
+const LIVE_POLL_MS = 2500;
+function liveFmtAgo(ts) {
+  const n = Number(ts) || 0;
+  if (!n) return "";
+  const sec = Math.max(0, Math.floor((Date.now() - n) / 1000));
+  if (sec < 60) return sec + " 秒前";
+  const m = Math.floor(sec / 60);
+  return m < 60 ? m + " 分钟前" : Math.floor(m / 60) + " 小时 " + (m % 60) + " 分前";
+}
+function liveStatusText(st) {
+  return ({ pending: "投递中", queued: "排队中", running: "进行中", done: "已完成", failed: "失败", timeout: "超时" })[st] || st || "?";
+}
+function liveSummaryLine(data) {
+  const a = (data && data.activity) || {};
+  const parts = [];
+  if (a.round) parts.push("第 " + Number(a.round) + " 轮");
+  if (a.tool_calls) parts.push("工具 " + Number(a.tool_calls) + " 次");
+  if (a.last_tool && a.last_tool.name) parts.push("最近 " + a.last_tool.name);
+  if (a.last_event_ts) parts.push(liveFmtAgo(a.last_event_ts));
+  return parts.join(" · ");
+}
+function renderLiveActivity(entry, data) {
+  const card = entry.card;
+  const st = String(data.status || "");
+  const openSt = (st === "pending" || st === "running" || st === "unknown");
+  const a = data.activity || {};
+  entry.lastData = data;
+  entry.status = st;
+  entry.terminal = !openSt;
+  const title = card.querySelector(".dl-title");
+  const meta = card.querySelector(".dl-meta");
+  const dot = card.querySelector(".statedot");
+  const taskTxt = data.task_id || card.dataset.task || "";
+  const sidTxt = data.session_id || card.dataset.session || "";
+  if (title) title.textContent = openSt ? "任务进行中" : "任务已结束";
+  if (meta) {
+    const sum = liveSummaryLine(data);
+    meta.textContent = [taskTxt, sidTxt, sum, data.stale ? "长时间无新进展" : ""].filter(Boolean).join(" · ");
+  }
+  if (dot) dot.className = "statedot " + (data.stale ? "warn" : (st === "done" ? "ok" : (st === "failed" || st === "timeout" ? "fail" : "run")));
+  card.classList.toggle("stale", data.stale === true);
+  card.classList.toggle("done", st === "done");
+  card.classList.toggle("failed", st === "failed" || st === "timeout");
+  // 展开态才渲染最近动作（折叠态只更新摘要行，减少 DOM 工作）
+  if (card.open) {
+    const body = card.querySelector(".dl-body");
+    if (body) {
+      const rows = (a.recent || []).map((r) =>
+        `<div class="dl-row"><span class="dl-k">${esc(r.kind || "")}${r.name ? " " + esc(r.name) : ""}</span>` +
+        `<span class="dl-t">${esc(liveFmtAgo(r.ts))}</span><span class="dl-v">${esc(r.text || "")}</span></div>`).join("");
+      body.innerHTML =
+        `<div class="dl-head">${esc(data.agent || "?")} → ${esc(sidTxt || "?")} · ${esc(liveStatusText(st))}` +
+        (data.elapsed_ms ? ` · 用时 ${Math.floor(Number(data.elapsed_ms) / 1000)}s` : "") +
+        (a.file_changes ? ` · 文件改动 ${Number(a.file_changes)} 次` : "") +
+        (a.compactions ? ` · 压缩 ${Number(a.compactions)} 次` : "") +
+        (data.stale ? ` · <span class="dl-warn">长时间无新进展</span>` : "") + `</div>` +
+        (rows ? `<div class="dl-list">${rows}</div>` : `<div class="dl-empty">还没有工具调用记录</div>`) +
+        `<div class="dl-actions"><button type="button" class="dl-open-task">打开任务卡</button><button type="button" class="dl-open-session">打开任务会话</button></div>`;
+      const b1 = body.querySelector(".dl-open-task");
+      if (b1) b1.onclick = () => { if (taskTxt && typeof window.openTaskCardById === "function") window.openTaskCardById(taskTxt).catch(() => {}); };
+      const b2 = body.querySelector(".dl-open-session");
+      if (b2) b2.onclick = () => { if (sidTxt && typeof switchSession === "function") switchSession(sidTxt); };
+    }
+  }
+  // 异常自动展开（只自动一次，用户收起后不再强行弹开）
+  const needOpen = data.stale === true || st === "failed" || st === "timeout" || (a.last_tool && a.last_tool.name === "ask_user");
+  if (needOpen && !entry.autoOpened) { entry.autoOpened = true; card.open = true; }
+}
+async function livePollOne(entry) {
+  if (!entry || entry.terminal) return;
+  const card = entry.card;
+  if (!card || !card.isConnected) { liveDispatches.delete(entry.id); return; }
+  try {
+    const r = await api("GET", `/api/dispatch/activity?delivery_id=${encodeURIComponent(entry.id)}&limit=40`);
+    if (!card.isConnected) { liveDispatches.delete(entry.id); return; }
+    if (r && r.found !== false) { entry.fails = 0; renderLiveActivity(entry, r); }
+    else { entry.fails = (entry.fails || 0) + 1; if (entry.fails >= 8) entry.terminal = true; }
+  } catch (_) {
+    entry.fails = (entry.fails || 0) + 1;
+    if (entry.fails >= 8) entry.terminal = true;
+  }
+}
+function liveEnsurePoll() {
+  if (livePollTimer) return;
+  livePollTimer = setInterval(() => {
+    let active = 0;
+    for (const entry of [...liveDispatches.values()]) {
+      if (!entry.terminal) { active++; livePollOne(entry); }
+    }
+    if (!active) { clearInterval(livePollTimer); livePollTimer = null; }
+  }, LIVE_POLL_MS);
+}
+function resetLiveDispatches() {
+  if (livePollTimer) { clearInterval(livePollTimer); livePollTimer = null; }
+  liveDispatches.clear();
+}
 // R2：本回合内已渲染的 user 轮次（idx = trace 内第几条 user 事件，0 基）。
 // 回滚按「第 N 条 user 消息」定位；重新生成复用最后一轮的原文+附件（trace user 事件带全量 b64）。
 let userTurns = [];
@@ -169,33 +270,71 @@ function render(ev) {
       feed.appendChild(card);
       break;
     }
+    case "dispatch_live": {
+      // 0.3.1：派活成功后宿主补的实时进度卡。默认折叠，摘要行实时更新；展开看对面最近动作。
+      // 数据来自 /api/dispatch/activity（宿主读 trace + 心跳），纯 UI，不进主窗上下文。
+      const did = String(ev.delivery_id || "");
+      if (!did) break;
+      const tid = ev.task_id ? String(ev.task_id) : "";
+      const sid = ev.session_id ? String(ev.session_id) : "";
+      const card = el(
+        `<details class="ev dispatch-live"><summary><span class="statedot run"></span>` +
+        `<span class="dl-title">任务进行中</span>` +
+        `<span class="dl-meta">${esc([tid, sid || ev.agent || ""].filter(Boolean).join(" · "))}</span>` +
+        `<span class="chev">›</span></summary>` +
+        `<div class="dl-body"><div class="dl-empty">加载进度…</div></div></details>`
+      );
+      card.dataset.delivery = did;
+      card.dataset.task = tid;
+      card.dataset.session = sid;
+      const entry = { id: did, card, status: "running", terminal: false, fails: 0, autoOpened: false, lastData: null };
+      liveDispatches.set(did, entry);
+      card.addEventListener("toggle", () => {
+        if (card.open && entry.lastData) renderLiveActivity(entry, entry.lastData);
+      });
+      feed.appendChild(card);
+      liveEnsurePoll();
+      livePollOne(entry);
+      break;
+    }
     case "dispatch_receipt": {
       // S 轮异步派活的回执。派活时对面在**另一个实例**里跑，本窗口收不到它的 SSE；
       // 它这一轮结束时宿主往本会话 trace 补一条 `dispatch_receipt`，SSE 自动送到这里。
-      // 与 `agent_call` 的差别：那张卡是「我等到了答案」，这张是「对面这一轮结束了」——
-      // 状态可能是 done / failed / timeout，只有 done 才有答复摘要。
+      // 0.3.1：默认折叠成一行（状态 + 摘要首行），展开看全文；失败/超时自动展开。
       const st = String(ev.status ?? "");
       const secs = ev.elapsed_ms ? ` · ${(Number(ev.elapsed_ms) / 1000).toFixed(1)}s` : "";
       const label = { done: "已完成", failed: "失败", timeout: "超时（对面可能仍在跑）" }[st] || st || "?";
-      const card = el(
-        `<div class="ev assistant"><div class="card dispatch-receipt ${esc(st)}">` +
-          `<div class="meta"><span class="who">@${esc(ev.agent ?? "agent")}</span>` +
-          `<span>派活回执 · ${esc(label)}${secs}</span></div>` +
-          `<div class="md"></div>` +
-          `<div class="dr-foot">${esc(ev.delivery_id ?? "")}</div></div></div>`
-      );
-      const body = card.querySelector(".md");
       const ans = ev.answer_preview == null ? "" : String(ev.answer_preview);
       const err = ev.error;
+      let errHtml = "";
       if (err && typeof err === "object") {
-        const code = err.code ?? "";
-        const msg = err.message ?? "";
-        body.innerHTML = `<p class="dr-err">${esc(code)} ${esc(msg)}</p>`;
+        errHtml = `<p class="dr-err">${esc(err.code ?? "")} ${esc(err.message ?? "")}</p>`;
+      }
+      const briefSrc = (err && typeof err === "object")
+        ? `${err.code ?? ""} ${err.message ?? ""}`.trim()
+        : (ans.trim() || (st === "timeout" ? "未收到任何响应；对面可能仍在运行" : "（无答复正文）"));
+      const brief = briefSrc.replace(/\s+/g, " ").slice(0, 90);
+      const openAttr = (st === "failed" || st === "timeout") ? " open" : "";
+      const tid = ev.task_id ? String(ev.task_id) : "";
+      const card = el(
+        `<div class="ev assistant"><details class="card dispatch-receipt ${esc(st)}"${openAttr}>` +
+          `<summary class="dr-sum"><span class="who">@${esc(ev.agent ?? "agent")}</span>` +
+          `<span class="dr-meta">派活回执 · ${esc(label)}${secs}</span>` +
+          `<span class="dr-brief">${esc(brief)}</span><span class="chev">›</span></summary>` +
+          `<div class="dr-body"><div class="md"></div>` +
+          `<div class="dr-foot"><span>${esc(ev.delivery_id ?? "")}</span>` +
+          (tid ? `<button type="button" class="dr-open-task">打开任务卡</button>` : "") + `</div></div></details></div>`
+      );
+      const body = card.querySelector(".md");
+      if (errHtml) {
+        body.innerHTML = errHtml;
       } else if (ans.trim()) {
         body.innerHTML = md(ans);
       } else {
         body.innerHTML = `<p class="dr-note">${esc(st === "timeout" ? "未收到任何响应；不重试、不重派，对面可能仍在运行。" : "（无答复正文）")}</p>`;
       }
+      const openBtn = card.querySelector(".dr-open-task");
+      if (openBtn) openBtn.onclick = () => { if (tid && typeof window.openTaskCardById === "function") window.openTaskCardById(tid).catch(() => {}); };
       feed.appendChild(card);
       break;
     }
@@ -228,6 +367,7 @@ let firstAfter = 0;
 function resetSessionFeed() {
   feed.innerHTML = "";
   pending.clear();
+  resetLiveDispatches();
   lastAfter = 0;
   firstAfter = 0;
   preciseCursor = false;             // Q 轮：重放回到近似计数口径，收到 cursor 帧后才转精确
