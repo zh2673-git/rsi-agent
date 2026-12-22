@@ -1170,10 +1170,20 @@ def cmd_list(args: argparse.Namespace) -> dict:
     # BUG-3：只标注不改状态——doing 任务超阈值没更新即 stale=True（前端/ agent 据此催进度）。
     for t in tasks:
         t["stale"] = task_is_stale(t)
+    # 可选展示：给 doing/verifying 任务卡附带投递侧活性（交接状态 + 回合心跳），
+    # 不传 --with-activity 时不读心跳/派发账，保持原输出不变。
+    with_activity = bool(getattr(args, "with_activity", False))
+    if with_activity:
+        now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+        for t in tasks:
+            if str(t.get("status") or "") in ("doing", "verifying"):
+                t["activity"] = _activity_summary_for_task(str(t.get("id") or ""), now_ms)
     if args.compact:
-        tasks = [{k: t.get(k) for k in ("id", "title", "status", "priority", "progress", "workspace",
-                                        "stale", "origin_session", "dispatch_session")}
-                 for t in tasks]
+        keys = ("id", "title", "status", "priority", "progress", "workspace",
+                "stale", "origin_session", "dispatch_session")
+        if with_activity:
+            keys = keys + ("activity",)
+        tasks = [{k: t.get(k) for k in keys} for t in tasks]
     out = {"ok": True, "path": str(board_path()), "tasks": tasks, "total": len(tasks),
            "workspace": want or None, "current_workspace": workspace_tag(),
            "session": want_sid or None, "stale_minutes": stale_minutes()}
@@ -1865,6 +1875,45 @@ def _summarize_activity(events: list[dict], now_ms: int) -> dict:
             "last_tool": last_tool, "recent": recent[-12:]}
 
 
+def _activity_summary_for_task(task_id: str, now_ms: int) -> dict | None:
+    """任务卡附带的投递活性（`list --with-activity` 用）：最新派发 + 交接状态 + 回合心跳。
+
+    任务状态（doing）和投递活性（心跳）是两套数据：这里只做只读汇总，不改任务状态。
+    在办批还没落终态账时，从交接账 transcript 的 handoff 兜底。
+    """
+    task_id = str(task_id or "").strip()
+    if not task_id:
+        return None
+    deliveries = _deliveries_for(task_id=task_id)
+    dv = deliveries[-1] if deliveries else None
+    if dv is None:
+        handoffs = [x for x in _transcript_for(task_id=task_id) if x.get("kind") == "handoff"]
+        if not handoffs:
+            return None
+        h = handoffs[-1]
+        dv = {"delivery_id": h.get("delivery_id"), "session_id": h.get("session_id"),
+              "workspace": h.get("workspace"), "status": "unknown"}
+    delivery_id = str(dv.get("delivery_id") or "")
+    session_id = str(dv.get("session_id") or "").strip()
+    hs = _handoff_state_for(delivery_id) if delivery_id else None
+    hb = _heartbeat_for(session_id, str(dv.get("workspace") or "")) if session_id else None
+    out = {
+        "delivery_id": delivery_id or None,
+        "session_id": session_id or None,
+        "status": str(dv.get("status") or "unknown"),
+        "handoff_state": hs.get("state") if hs else None,
+        "heartbeat": hb,
+        "stale": None,
+        "progressing": None,
+    }
+    if hb:
+        hb_age = now_ms - int(hb.get("updated_ms") or 0)
+        prog_age = now_ms - int(hb.get("progress_ms") or 0)
+        out["stale"] = hb_age > 15_000
+        out["progressing"] = prog_age <= 180_000
+    return out
+
+
 def cmd_activity(args: argparse.Namespace) -> dict:
     """任务 agent 实时进度：按 task_id 找派发记录 → 会话 trace → 尾读摘要。"""
     task_id = str(getattr(args, "id", "") or "").strip()
@@ -1972,6 +2021,8 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("list", help="列出任务")
     p.add_argument("--status", default="")
     p.add_argument("--compact", action="store_true")
+    p.add_argument("--with-activity", action="store_true",
+                   help="给 doing/verifying 任务卡附带投递心跳/交接状态（可选展示）")
     # v12：按归属工作区过滤。空 = 全部（agent 与秘书要的就是全部）。
     p.add_argument("--workspace", default="")
     # P1-B④：按会话过滤，同时匹配 origin_session 与 dispatch_session（旧 session 作回落）。

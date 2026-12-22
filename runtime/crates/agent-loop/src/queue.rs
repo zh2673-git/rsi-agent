@@ -25,6 +25,9 @@ const DEAD_LETTER_PATH: &str = ".rsi/queue-dead-letter.jsonl";
 /// ① 入队幂等账（相对工作区根）：回执 outbox 重发时按 `dedupe_key` 去重，
 /// 跨进程重启也生效（内存队列重启即失，只靠内存判重会重复唤醒）。
 const DEDUPE_PATH: &str = ".rsi/queue-dedupe.jsonl";
+/// 幂等账行数上限：超过 `MAX_DEDUPE_KEYS` 时压缩为最近 `KEEP_DEDUPE_KEYS` 条（有界，不无限增长）。
+const MAX_DEDUPE_KEYS: usize = 2_000;
+const KEEP_DEDUPE_KEYS: usize = 1_000;
 
 #[derive(Clone)]
 pub struct QueueItem {
@@ -51,13 +54,31 @@ fn dedupe_seen(key: &str) -> bool {
 }
 
 fn remember_dedupe(key: &str) {
-    let p = dedupe_file();
+    remember_dedupe_at(&dedupe_file(), key);
+}
+
+/// 追加一条幂等键；行数超上限时只保留最近 `KEEP_DEDUPE_KEYS` 条（tmp + rename 原子替换）。
+fn remember_dedupe_at(p: &std::path::Path, key: &str) {
     if let Some(parent) = p.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
     use std::io::Write;
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&p) {
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(p) {
         let _ = writeln!(f, "{}", key);
+    }
+    let Ok(text) = std::fs::read_to_string(p) else { return };
+    let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+    if lines.len() <= MAX_DEDUPE_KEYS {
+        return;
+    }
+    let keep = &lines[lines.len() - KEEP_DEDUPE_KEYS..];
+    let mut out = keep.join("\n");
+    out.push('\n');
+    let tmp = p.with_extension("jsonl.tmp");
+    if std::fs::write(&tmp, out).is_ok() && std::fs::rename(&tmp, p).is_ok() {
+        tracing::info!(target: "queue", "queue-dedupe 已压缩为最近 {} 条", KEEP_DEDUPE_KEYS);
+    } else {
+        let _ = std::fs::remove_file(&tmp);
     }
 }
 
@@ -391,6 +412,22 @@ mod tests {
         assert!(pend.iter().all(|v| v["id"] != "overflow"));
         let _ = clear(sid);
         let _ = lock().remove(sid);
+    }
+
+    /// ① 幂等账有上限：超 `MAX_DEDUPE_KEYS` 后压缩为最近 `KEEP_DEDUPE_KEYS` 条，最新键保留。
+    #[test]
+    fn dedupe_file_is_bounded_when_over_cap() {
+        let p = std::env::temp_dir().join(format!("rsi-queue-dedupe-cap-{}.jsonl", std::process::id()));
+        let _ = std::fs::remove_file(&p);
+        let total = MAX_DEDUPE_KEYS + 10;
+        for i in 0..total {
+            remember_dedupe_at(&p, &format!("k{i}"));
+        }
+        let text = std::fs::read_to_string(&p).unwrap();
+        let n = text.lines().count();
+        assert!(n <= KEEP_DEDUPE_KEYS + 20, "超上限必须压缩: {n}");
+        assert_eq!(text.lines().last(), Some(format!("k{}", total - 1).as_str()), "保留最新键");
+        let _ = std::fs::remove_file(&p);
     }
 }
 

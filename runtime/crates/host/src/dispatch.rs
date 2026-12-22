@@ -1093,19 +1093,62 @@ fn handoff_state_line(
     ev
 }
 
-/// ② 交接状态落盘（`.rsi/handoff-state.jsonl`，append-only）。失败只 warn，不阻断投递。
+/// 交接状态账超过该大小触发压缩（每单只留最新一行）。
+const HANDOFF_COMPACT_BYTES: u64 = 256 * 1024;
+
+/// 压缩 `.rsi/handoff-state.jsonl`：每个 delivery 只保留最后一条状态行（读侧只关心最新状态），
+/// 整份重写（tmp + rename 原子替换）。调用方不持 `append_lock`，本函数内部自己取锁。
+fn compact_handoff_state_at(path: &std::path::Path, threshold: u64) -> bool {
+    let Ok(meta) = std::fs::metadata(path) else { return false };
+    if meta.len() < threshold { return false; }
+    let _guard = append_lock().lock();
+    let Ok(text) = std::fs::read_to_string(path) else { return false };
+    let mut latest: HashMap<String, String> = HashMap::new();
+    let mut order: Vec<String> = Vec::new();
+    for line in text.lines() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
+        let Some(id) = v.get("delivery_id").and_then(Value::as_str) else { continue };
+        if !latest.contains_key(id) {
+            order.push(id.to_string());
+        }
+        latest.insert(id.to_string(), line.to_string());
+    }
+    let mut out = String::new();
+    for id in &order {
+        if let Some(l) = latest.get(id) {
+            out.push_str(l);
+            out.push('\n');
+        }
+    }
+    let tmp = path.with_extension("jsonl.tmp");
+    if std::fs::write(&tmp, out).is_ok() && std::fs::rename(&tmp, path).is_ok() {
+        tracing::info!(target: "dispatch", path = %path.display(), "handoff-state 已压缩为每单最新状态");
+        true
+    } else {
+        let _ = std::fs::remove_file(&tmp);
+        false
+    }
+}
+
+/// ② 交接状态落盘（`.rsi/handoff-state.jsonl`，追加写；超阈值自动压缩）。失败只 warn，不阻断投递。
 fn persist_handoff_state(ev: &Value) {
     let path = std::path::Path::new(&ledger_root()).join(".rsi/handoff-state.jsonl");
     if let Some(p) = path.parent() {
         let _ = std::fs::create_dir_all(p);
     }
-    let _guard = append_lock().lock();
-    use std::io::Write;
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
-        let _ = writeln!(f, "{}", ev);
-    } else {
-        tracing::warn!(target: "dispatch", "交接状态落盘失败");
+    {
+        let _guard = append_lock().lock();
+        use std::io::Write;
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+            let _ = writeln!(f, "{}", ev);
+        } else {
+            tracing::warn!(target: "dispatch", "交接状态落盘失败");
+        }
     }
+    compact_handoff_state_at(&path, HANDOFF_COMPACT_BYTES);
 }
 
 /// ② 交接状态落盘（按登记表补全 agent/session/task/lane；登记表无此单时字段留空）。
@@ -2301,7 +2344,13 @@ mod tests {
             .filter(|v| v.get("delivery_id").and_then(Value::as_str) == Some(id.as_str()))
             .filter_map(|v| v.get("state").and_then(Value::as_str).map(str::to_string))
             .collect();
-        assert_eq!(states, vec!["queued", "running", "reported", "delivered"]);
+        // 落盘账本里状态单调推进且以 delivered 收尾；共享测试账本超阈值被压缩时只保留后缀。
+        assert_eq!(states.last().map(String::as_str), Some("delivered"), "落盘最新态: {states:?}");
+        let full: Vec<String> = ["queued", "running", "reported", "delivered"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert!(full.ends_with(&states), "状态必须是完整序列的后缀（压缩只丢历史）: {states:?}");
     }
 
     struct FakeHost {
@@ -2490,5 +2539,31 @@ mod tests {
         let item = receipt_item_from_ledger("dlv-rc-build", &dv, None);
         assert_eq!(item["elapsed_ms"], json!(3900), "finished-started = 5000-1100");
         assert_eq!(item["answer_preview"], json!(""));
+    }
+
+    /// ② 交接状态账压缩：每单只留最新状态行，坏行清掉，读侧拿到的仍是最新状态。
+    #[test]
+    fn handoff_state_compacts_to_latest_per_delivery() {
+        let path = std::env::temp_dir().join(format!("rsi-handoff-compact-{}.jsonl", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let lines = [
+            json!({"ts":1,"delivery_id":"d1","state":"queued"}),
+            json!({"ts":2,"delivery_id":"d1","state":"running"}),
+            json!({"ts":3,"delivery_id":"d1","state":"reported"}),
+            json!({"ts":4,"delivery_id":"d2","state":"queued"}),
+            json!({"ts":5,"delivery_id":"d2","state":"delivered"}),
+        ];
+        let text: String = lines.iter().map(|v| format!("{v}\n")).collect();
+        std::fs::write(&path, format!("{text}garbage\n")).unwrap();
+        let threshold = std::fs::metadata(&path).unwrap().len();
+        assert!(compact_handoff_state_at(&path, threshold), "超阈值 → 压缩");
+        let after = std::fs::read_to_string(&path).unwrap();
+        let got: Vec<Value> = after.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        assert_eq!(got.len(), 2, "每单只留最新一行: {after}");
+        assert_eq!(got[0]["delivery_id"], json!("d1"));
+        assert_eq!(got[0]["state"], json!("reported"));
+        assert_eq!(got[1]["delivery_id"], json!("d2"));
+        assert_eq!(got[1]["state"], json!("delivered"));
+        let _ = std::fs::remove_file(&path);
     }
 }

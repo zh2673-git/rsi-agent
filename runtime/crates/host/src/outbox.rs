@@ -14,8 +14,9 @@
 //! - 同一 `delivery_id` 的两步都 `sent` 后回调 `dispatch::record_delivered`，
 //!   交接状态机推进到 `delivered`。
 //!
-//! 取舍：文件账本（append-only jsonl）而非 SQLite——与 `.rsi/` 现有三本账同构，
-//! 不引新依赖；每次 flush 读回全量折叠出状态（回执频率低，文件很小）。
+//! 取舍：文件账本（jsonl）而非 SQLite——与 `.rsi/` 现有三本账同构，不引新依赖；
+//! 每次 flush 读回全量折叠出状态。文件超 `COMPACT_BYTES` 时自动压缩（丢过期 sent/dead/unroutable，
+//! 保留 pending 与窗口内审计，tmp + rename 原子替换），避免长期运行单调增长 + 全量读越来越慢。
 
 use agent_kernel_sdk::{Envelope, HostApi, PluginId};
 use serde_json::{json, Value};
@@ -33,6 +34,14 @@ const TICK_MS: u64 = 2_000;
 const MAX_ATTEMPTS: u32 = 30;
 /// 指数退避阶梯（ms），超过阶梯取末项。
 const BACKOFF_MS: [u64; 6] = [2_000, 4_000, 8_000, 16_000, 32_000, 60_000];
+/// outbox 文件超过该大小触发压缩。
+const COMPACT_BYTES: u64 = 256 * 1024;
+/// 已 sent 项保留窗口（7 天）：覆盖重启补账窗口即可，更老的靠消费侧 dedupe 防重。
+const SENT_RETAIN_MS: u64 = 7 * 24 * 60 * 60 * 1000;
+/// 死信保留窗口（30 天）：留审计，但不无限增长。
+const DEAD_RETAIN_MS: u64 = 30 * 24 * 60 * 60 * 1000;
+/// unroutable 审计行保留窗口（7 天）。
+const UNROUTABLE_RETAIN_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 
 fn now_ms() -> u64 {
     SystemTime::now()
@@ -80,6 +89,8 @@ struct OutboxItem {
     attempts: u32,
     next_at: u64,
     state: ItemState,
+    /// 最近一次事件时间（created_ms / next_at / sent_ms / dead_ms），压缩按它判过期。
+    last_ms: u64,
 }
 
 /// 折叠事件流 → 每 id 的当前状态。坏行/未知事件跳过（账本尾部可能有并发半行）。
@@ -101,6 +112,11 @@ fn fold_events(text: &str) -> HashMap<String, OutboxItem> {
                         attempts: 0,
                         next_at: v.get("next_at").and_then(Value::as_u64).unwrap_or(0),
                         state: ItemState::Pending,
+                        last_ms: v
+                            .get("created_ms")
+                            .and_then(Value::as_u64)
+                            .or_else(|| v.get("next_at").and_then(Value::as_u64))
+                            .unwrap_or(0),
                     },
                 );
             }
@@ -108,17 +124,20 @@ fn fold_events(text: &str) -> HashMap<String, OutboxItem> {
                 if let Some(it) = m.get_mut(id) {
                     it.attempts = v.get("attempts").and_then(Value::as_u64).unwrap_or(it.attempts as u64) as u32;
                     it.next_at = v.get("next_at").and_then(Value::as_u64).unwrap_or(it.next_at);
+                    it.last_ms = v.get("next_at").and_then(Value::as_u64).unwrap_or(it.last_ms);
                 }
             }
             Some("sent") => {
                 if let Some(it) = m.get_mut(id) {
                     it.state = ItemState::Sent;
+                    it.last_ms = v.get("sent_ms").and_then(Value::as_u64).unwrap_or(it.last_ms);
                 }
             }
             Some("dead") => {
                 if let Some(it) = m.get_mut(id) {
                     it.state = ItemState::Dead;
                     it.attempts = v.get("attempts").and_then(Value::as_u64).unwrap_or(it.attempts as u64) as u32;
+                    it.last_ms = v.get("dead_ms").and_then(Value::as_u64).unwrap_or(it.last_ms);
                 }
             }
             _ => {}
@@ -334,12 +353,120 @@ where
     sent_n
 }
 
+/// 压缩 outbox 事件账：丢掉过期的 `sent` / `dead` / `unroutable` 行，保留全部 pending 与
+/// 窗口内审计；若仍超阈值，再按时间从旧到新丢 `sent` 项。整份重写（tmp + rename 原子替换）。
+fn compact_at(path: &Path, now: u64, threshold: u64) -> bool {
+    let Ok(meta) = std::fs::metadata(path) else { return false };
+    if meta.len() < threshold { return false; }
+    let _guard = append_lock().lock();
+    let Ok(text) = std::fs::read_to_string(path) else { return false };
+    let items = fold_events(&text);
+    let mut kept: Vec<&str> = Vec::new();
+    let mut changed = false;
+    for line in text.lines() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let Ok(v) = serde_json::from_str::<Value>(line) else {
+            changed = true;
+            continue;
+        };
+        let ev = v.get("event").and_then(Value::as_str).unwrap_or("");
+        if ev == "unroutable" {
+            let ts = v.get("ts").and_then(Value::as_u64).unwrap_or(0);
+            if now.saturating_sub(ts) > UNROUTABLE_RETAIN_MS {
+                changed = true;
+                continue;
+            }
+            kept.push(line);
+            continue;
+        }
+        let Some(id) = v.get("id").and_then(Value::as_str) else {
+            changed = true;
+            continue;
+        };
+        let Some(it) = items.get(id) else {
+            changed = true;
+            continue;
+        };
+        let expire = match it.state {
+            ItemState::Pending => false,
+            ItemState::Sent => now.saturating_sub(it.last_ms) > SENT_RETAIN_MS,
+            ItemState::Dead => now.saturating_sub(it.last_ms) > DEAD_RETAIN_MS,
+        };
+        if expire {
+            changed = true;
+        } else {
+            kept.push(line);
+        }
+    }
+    let size_of = |ls: &[&str]| -> u64 { ls.iter().map(|l| l.len() as u64 + 1).sum() };
+    if size_of(&kept) > threshold {
+        let mut sent: Vec<(u64, String)> = items
+            .iter()
+            .filter(|(_, it)| it.state == ItemState::Sent)
+            .map(|(id, it)| (it.last_ms, id.clone()))
+            .collect();
+        sent.sort();
+        let mut drop: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let mut cur = size_of(&kept);
+        for (_, id) in sent {
+            if cur <= threshold {
+                break;
+            }
+            let bytes: u64 = kept
+                .iter()
+                .filter(|l| {
+                    serde_json::from_str::<Value>(l)
+                        .ok()
+                        .and_then(|v| v.get("id").and_then(Value::as_str).map(|s| s == id))
+                        .unwrap_or(false)
+                })
+                .map(|l| l.len() as u64 + 1)
+                .sum();
+            if bytes == 0 {
+                continue;
+            }
+            drop.insert(id);
+            cur = cur.saturating_sub(bytes);
+            changed = true;
+        }
+        if !drop.is_empty() {
+            kept.retain(|l| {
+                serde_json::from_str::<Value>(l)
+                    .ok()
+                    .and_then(|v| v.get("id").and_then(Value::as_str).map(|s| !drop.contains(s)))
+                    .unwrap_or(true)
+            });
+        }
+    }
+    if !changed {
+        return false;
+    }
+    let mut out = kept.join("\n");
+    if !out.is_empty() {
+        out.push('\n');
+    }
+    let tmp = path.with_extension("jsonl.tmp");
+    if std::fs::write(&tmp, out).is_ok() && std::fs::rename(&tmp, path).is_ok() {
+        tracing::info!(target: "outbox", path = %path.display(), "outbox 已压缩");
+        true
+    } else {
+        let _ = std::fs::remove_file(&tmp);
+        false
+    }
+}
+
+fn compact_if_needed(path: &Path, now: u64) -> bool {
+    compact_at(path, now, COMPACT_BYTES)
+}
+
 /// 尝试投递所有到期 pending 项（`notify_origin` 快路径 + worker 周期调用）。
 /// 已有一个 flush 在跑时直接返回 0（下一 tick 会补上）。
 pub(crate) async fn flush_due(host: &Arc<dyn HostApi>) -> usize {
     let Some(_guard) = try_flush_guard() else { return 0 };
     let host = host.clone();
-    flush_path_with(&outbox_path(), now_ms(), move |plugin, payload| {
+    let n = flush_path_with(&outbox_path(), now_ms(), move |plugin, payload| {
         let host = host.clone();
         async move {
             host.call_plugin(Envelope::new(PluginId::new(plugin), payload))
@@ -347,7 +474,9 @@ pub(crate) async fn flush_due(host: &Arc<dyn HostApi>) -> usize {
                 .map_err(|e| format!("{e}"))
         }
     })
-    .await
+    .await;
+    compact_if_needed(&outbox_path(), now_ms());
+    n
 }
 
 /// 起后台 worker：启动即重放一次（覆盖重启后的 pending），之后每 2s 扫到期项。
@@ -462,6 +591,35 @@ garbage line
         assert_eq!(sent, 0);
         let items = fold_events(&std::fs::read_to_string(&path).unwrap());
         assert_eq!(items["d-dead:body"].state, ItemState::Dead);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn compact_drops_expired_sent_and_garbage_keeps_pending() {
+        let path = tmp_path("compact");
+        let _ = std::fs::remove_file(&path);
+        let now = 1_000_000_000_000u64;
+        let old = now - SENT_RETAIN_MS - 1;
+        let lines = [
+            json!({"event":"enqueue","id":"d-old:body","delivery_id":"d-old","step":"body","plugin":"memory","payload":{},"next_at":old,"created_ms":old}).to_string(),
+            json!({"event":"sent","id":"d-old:body","delivery_id":"d-old","step":"body","sent_ms":old}).to_string(),
+            json!({"event":"enqueue","id":"d-new:body","delivery_id":"d-new","step":"body","plugin":"memory","payload":{},"next_at":now,"created_ms":now}).to_string(),
+            json!({"event":"sent","id":"d-new:body","delivery_id":"d-new","step":"body","sent_ms":now}).to_string(),
+            json!({"event":"enqueue","id":"d-pend:body","delivery_id":"d-pend","step":"body","plugin":"memory","payload":{"op":"trace.append"},"next_at":now,"created_ms":now}).to_string(),
+            json!({"event":"enqueue","id":"d-dead:body","delivery_id":"d-dead","step":"body","plugin":"memory","payload":{},"next_at":old,"created_ms":old}).to_string(),
+            json!({"event":"dead","id":"d-dead:body","delivery_id":"d-dead","step":"body","attempts":30,"dead_ms":now}).to_string(),
+            "garbage".to_string(),
+        ];
+        std::fs::write(&path, lines.join("\n") + "\n").unwrap();
+        let threshold = std::fs::metadata(&path).unwrap().len() - 1;
+        assert!(compact_at(&path, now, threshold), "超阈值且有可丢行 → 压缩");
+        let after = std::fs::read_to_string(&path).unwrap();
+        let items = fold_events(&after);
+        assert!(items.get("d-old:body").is_none(), "过期 sent 必须被清掉: {after}");
+        assert!(items.contains_key("d-new:body"), "窗口内 sent 保留: {after}");
+        assert_eq!(items["d-pend:body"].state, ItemState::Pending, "pending 必须保留: {after}");
+        assert_eq!(items["d-dead:body"].state, ItemState::Dead, "窗口内 dead 保留: {after}");
+        assert!(!after.contains("garbage"), "坏行清掉: {after}");
         let _ = std::fs::remove_file(&path);
     }
 }
