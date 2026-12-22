@@ -335,7 +335,8 @@ async function postChatDirect(sid, item) {
         method: "POST", headers: { "content-type": "application/json" }, signal: s.abort.signal,
         // Q6：pendingResume = 被插队打断后回头续跑。带 resume:true 让服务端跳过
         // 重复落库/重放 user 消息（否则前端多一个气泡、memory 多一条 user 轮次）。
-        body: JSON.stringify({ session_id: sid, message: item.text, ...(item.atts && item.atts.length ? { attachments: item.atts } : {}), ...(item.pendingResume ? { resume: true } : {}) }),
+        // 0.3.2：上下文模式随队列条目携带（"none" = 仅本轮，不带历史；缺省 full）
+        body: JSON.stringify({ session_id: sid, message: item.text, ...(item.ctx === "none" ? { context_mode: "none" } : {}), ...(item.atts && item.atts.length ? { attachments: item.atts } : {}), ...(item.pendingResume ? { resume: true } : {}) }),
       });
       const v = await r.json();
       if (v && v.error && v.error.code === "K409") {
@@ -511,9 +512,11 @@ async function interruptAndSend() {
   //
   // steer 的服务端能力**保留**（queue.rs:67-87 + chat.rs:629-645），供将来
   // 「不打断当前、只想追加一句」的场景显式调用；只是不再由 Alt+Enter 触发。
+  // 0.3.2：插队同样遵循输入区上下文选择（含「新会话」一次性切换）
+  const ctx = typeof window.__rsiTakeComposerCtx === "function" ? window.__rsiTakeComposerCtx() : "full";
   const s = qState(session);
   // Q5：队列驻留后 index 0 是「执行中」，新条插到它之后，否则会把执行中的行顶成待发。
-  s.queue.splice(s.draining ? 1 : 0, 0, { text, atts });
+  s.queue.splice(s.draining ? 1 : 0, 0, { text, atts, ctx });
   queueOpen = true; renderQueue();
   // Q6：Alt+Enter 同样是「插队打断」——被打断那条要回头续跑，不能当用户停止丢掉。
   markRunningInterrupted(session);

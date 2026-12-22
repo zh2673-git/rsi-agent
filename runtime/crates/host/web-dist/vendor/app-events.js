@@ -73,6 +73,11 @@ function renderLiveActivity(entry, data) {
   // 异常自动展开（只自动一次，用户收起后不再强行弹开）
   const needOpen = data.stale === true || st === "failed" || st === "timeout" || (a.last_tool && a.last_tool.name === "ask_user");
   if (needOpen && !entry.autoOpened) { entry.autoOpened = true; card.open = true; }
+  // 0.3.2：失败/超时/长时间无进展 → 所属请求链的执行过程也自动展开
+  if (needOpen && entry.chain) {
+    entry.chain.hasFailure = true;
+    if (entry.chain.foldEl) entry.chain.foldEl.open = true;
+  }
 }
 async function livePollOne(entry) {
   if (!entry || entry.terminal) return;
@@ -102,6 +107,100 @@ function resetLiveDispatches() {
   if (livePollTimer) { clearInterval(livePollTimer); livePollTimer = null; }
   liveDispatches.clear();
 }
+// ── 0.3.2：用户请求链（执行过程折叠）─────────────────────────────────────────
+// 一条链 = 一次普通用户请求 + 它触发的派活/内部 wake/回执 + 最终答复。
+// 等待期间宏观提示与任务卡照常显示；最终答复到达时，把链内中间节点（宏观提示、任务卡、
+// 回执卡、transcript 工具调用、内部 wake 行）整体收进一个「执行过程」<details>，
+// 只留最终答复在框外。失败/超时/需要用户拍板时自动展开。
+let currentChain = null;
+const chainsByDelivery = new Map();
+let turnHadDispatchLive = false;
+
+function newChain(userEl) {
+  const c = {
+    userEl: userEl || null,
+    deliveries: new Set(),
+    wakeCount: 0,
+    sawWake: false,
+    hasFailure: false,
+    folded: false,
+    foldEl: null,
+    firstIntermediateEl: null,
+    nodes: [],
+    prevFinalEls: [],
+  };
+  currentChain = c;
+  return c;
+}
+function chainForDelivery(did) {
+  return (did && chainsByDelivery.get(did)) || currentChain;
+}
+function isInternalWake(text) {
+  const t = String(text || "").trim();
+  return /^(@T-[A-Za-z0-9_-]+\s+)?\[派活(回执|状态|进度|通知|结果|提醒)\]/.test(t);
+}
+function answerNeedsUser(text) {
+  const t = String(text || "").trim();
+  if (!t) return false;
+  return /[?？]\s*$/.test(t)
+    || /(需要|请)(你)?(拍板|确认|决定|选择)|要不要|你看(哪|行|怎么)|等你(确认|决定|回复)/.test(t);
+}
+function chainNote(node, chain) {
+  if (!chain || !node) return;
+  if (!chain.nodes.includes(node)) chain.nodes.push(node);
+  if (!chain.firstIntermediateEl) chain.firstIntermediateEl = node;
+}
+function updateChainSummary(chain) {
+  const box = chain && chain.foldEl;
+  if (!box) return;
+  const meta = box.querySelector(".ec-meta");
+  if (!meta) return;
+  const parts = [];
+  if (chain.deliveries.size) parts.push(chain.deliveries.size + " 个任务");
+  if (chain.wakeCount) parts.push(chain.wakeCount + " 次回执");
+  meta.textContent = parts.join(" · ");
+}
+function foldChain(chain, finalEl, answerText) {
+  if (!chain || !finalEl || !feed.contains(finalEl)) return;
+  let details = chain.foldEl && chain.foldEl.isConnected ? chain.foldEl : null;
+  const nodes = (chain.nodes || []).filter((n) => n && n.isConnected && n !== finalEl && n !== details);
+  if (!nodes.length && !details) return;
+  if (!details) {
+    details = el(`<details class="ev exec-chain"><summary><span class="plabel">执行过程</span><span class="ec-meta"></span><span class="chev">›</span></summary><div class="ec-body"></div></details>`);
+    const first = nodes[0] || null;
+    if (first) feed.insertBefore(details, first);
+    else feed.insertBefore(details, finalEl);
+    chain.foldEl = details;
+  }
+  const body = details.querySelector(".ec-body");
+  const ordered = nodes.slice().sort((a, b) => {
+    const pos = a.compareDocumentPosition(b);
+    return pos & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1;
+  });
+  for (const n of ordered) body.appendChild(n);
+  chain.nodes = [];
+  chain.folded = true;
+  chain.prevFinalEls = [finalEl]; // 同链后续回执到达时，这张「上轮最终答复」会降级为中间结果
+  updateChainSummary(chain);
+  if (chain.hasFailure || answerNeedsUser(answerText)) details.open = true;
+}
+// app-stream.js（先于本文件加载）在过程框创建 / 最终答复渲染时回调这里，把节点登记进当前链。
+window.__rsiChainNote = function (node) {
+  if (!currentChain || !node) return;
+  if (currentChain.deliveries.size || currentChain.sawWake) chainNote(node, currentChain);
+};
+window.__rsiChainAssistant = function (node, ev) {
+  const chain = currentChain;
+  if (!chain || !node) return;
+  // 本回合新派了活（出现 dispatch_live）或链里还没有回执 → 这条 assistant 是宏观提示/中间轮，
+  // 先记进链内节点，等最终答复到达时一并折叠；普通单轮对话（没有派活也没有 wake）不登记。
+  if (turnHadDispatchLive || !chain.sawWake) {
+    if (chain.deliveries.size || chain.sawWake) chainNote(node, chain);
+    return;
+  }
+  // 已有 wake 且本回合没有新派活 → 最终答复：折叠链内中间过程，只留这张答案卡可见。
+  foldChain(chain, node, ev && ev.answer ? ev.answer : "");
+};
 // R2：本回合内已渲染的 user 轮次（idx = trace 内第几条 user 事件，0 基）。
 // 回滚按「第 N 条 user 消息」定位；重新生成复用最后一轮的原文+附件（trace user 事件带全量 b64）。
 let userTurns = [];
@@ -136,14 +235,41 @@ function render(ev) {
       roundCards = []; // 答案卡按用户回合累积，新回合清空
       turnArtifacts = []; turnSourceBox = null; turnSourceUrls.clear(); turnArtifactPaths.clear(); turnTail = null; turnFcBox = null; // 回合级卡片追踪归位（卡已在 DOM，仅弃引用）
       const idx = userTurns.length;
-      userTurns.push({ idx, text: ev.text ?? "", atts: ev.attachments ?? [] });
+      const raw = String(ev.text ?? "");
+      const internal = isInternalWake(raw);
+      // 内部 wake 也要进 userTurns：回滚索引按 trace 内 user 事件序对齐，跳过会错位。
+      userTurns.push({ idx, text: raw, atts: ev.attachments ?? [], internal });
+      turnHadDispatchLive = false;
+      if (internal) {
+        // 0.3.2：内部 wake（[派活回执]/[派活状态]…）不是用户说的话，不渲染用户气泡；
+        // 归属到派发该任务的请求链，作为「执行过程」的一部分（最终答复到达时折叠）。
+        const did = (raw.match(/dlv-[A-Za-z0-9_-]+/) || [])[0] || "";
+        let chain = did ? chainsByDelivery.get(did) : null;
+        if (!chain) chain = currentChain && (currentChain.deliveries.size || currentChain.sawWake) ? currentChain : null;
+        if (!chain) chain = newChain(null);
+        if (did) { chain.deliveries.add(did); chainsByDelivery.set(did, chain); }
+        chain.sawWake = true;
+        chain.wakeCount++;
+        if (/状态\s*(failed|timeout)/.test(raw)) chain.hasFailure = true;
+        // 同链的后续回执：上一轮的「最终答复」现在只是中间结果，收回折叠体，等新最终答复。
+        if (chain.foldEl && chain.foldEl.isConnected && chain.prevFinalEls.length) {
+          const body = chain.foldEl.querySelector(".ec-body");
+          for (const n of chain.prevFinalEls) if (n && n.isConnected) body.appendChild(n);
+          chain.prevFinalEls = [];
+        }
+        const mark = el(`<div class="ev chain-wake" title="${esc(raw)}"><span class="cw-tag">内部唤醒</span><span class="cw-txt">${esc(raw.replace(/\s+/g, " ").slice(0, 140))}</span></div>`);
+        chainNote(mark, chain);
+        feed.appendChild(mark);
+        currentChain = chain;
+        scrollFeed();
+        break;
+      }
       // R3 附件重放：图片缩略图 / 文件条（trace user 事件带全量 b64）
       const attsHtml = (ev.attachments ?? []).map((a) =>
         a.mime && a.mime.startsWith("image/") && a.data_b64
           ? `<img class="batt-img" alt="${esc(a.name)}" src="data:${esc(a.mime)};base64,${a.data_b64}">`
           : `<span class="batt-file">${ICO.file} ${esc(a.name)}</span>`
       ).join("");
-      const raw = String(ev.text ?? "");
       // 派活回执的唤醒文本由宿主 dispatch.rs::wake_text 拼成一条 user 事件注入，
       // 正文带 **粗体**/`代码`/`- 列表`，但普通 user 气泡是纯文本 pre-wrap，
       // 星号反引号全原样显示（另一条 dispatch_receipt 卡走 md() 才正常）。
@@ -159,6 +285,8 @@ function render(ev) {
       const _turn = userTurns[userTurns.length - 1];
       uel.querySelector(".rb-btn").onclick = () => rollbackTo(idx, false, _turn);
       feed.appendChild(uel);
+      // 普通用户请求 = 新请求链（旧链若仍在等回执，由 chainsByDelivery 继续关联）
+      newChain(uel);
       break;
     }
     case "assistant":
@@ -281,14 +409,29 @@ function render(ev) {
         `<details class="ev dispatch-live"><summary><span class="statedot run"></span>` +
         `<span class="dl-title">任务进行中</span>` +
         `<span class="dl-meta">${esc([tid, sid || ev.agent || ""].filter(Boolean).join(" · "))}</span>` +
+        (tid ? `<button class="dl-open-task" type="button" title="在主窗打开任务卡详情（不弹任务窗口）">任务卡</button>` : "") +
         `<span class="chev">›</span></summary>` +
         `<div class="dl-body"><div class="dl-empty">加载进度…</div></div></details>`
       );
+      // 0.3.2：任务卡入口——不再自动拉起任务窗口，点主窗任务卡看详情抽屉/弹窗
+      const dlOpen = card.querySelector(".dl-open-task");
+      if (dlOpen) dlOpen.onclick = (e) => {
+        e.preventDefault(); e.stopPropagation();
+        if (tid && typeof window.openTaskCardById === "function") window.openTaskCardById(tid).catch(() => {});
+      };
       card.dataset.delivery = did;
       card.dataset.task = tid;
       card.dataset.session = sid;
-      const entry = { id: did, card, status: "running", terminal: false, fails: 0, autoOpened: false, lastData: null };
+      const entry = { id: did, card, status: "running", terminal: false, fails: 0, autoOpened: false, lastData: null, chain: null };
       liveDispatches.set(did, entry);
+      // 0.3.2：归入当前请求链（宏观提示/任务卡属于该链的执行过程，最终答复到达时折叠）。
+      const chain = currentChain || newChain(null);
+      chain.deliveries.add(did);
+      chainsByDelivery.set(did, chain);
+      entry.chain = chain;
+      turnHadDispatchLive = true;
+      if (processBox && processBox.isConnected) chainNote(processBox, chain);
+      chainNote(card, chain);
       card.addEventListener("toggle", () => {
         if (card.open && entry.lastData) renderLiveActivity(entry, entry.lastData);
       });
@@ -336,6 +479,18 @@ function render(ev) {
       const openBtn = card.querySelector(".dr-open-task");
       if (openBtn) openBtn.onclick = () => { if (tid && typeof window.openTaskCardById === "function") window.openTaskCardById(tid).catch(() => {}); };
       feed.appendChild(card);
+      // 0.3.2：回执卡归入对应请求链；失败/超时标记该链需要自动展开。
+      {
+        const chain = chainForDelivery(ev.delivery_id) || currentChain;
+        if (chain) {
+          if (ev.delivery_id) chainsByDelivery.set(String(ev.delivery_id), chain);
+          chainNote(card, chain);
+          if (st === "failed" || st === "timeout") {
+            chain.hasFailure = true;
+            if (chain.foldEl) chain.foldEl.open = true;
+          }
+        }
+      }
       break;
     }
     case "error": {
@@ -381,6 +536,9 @@ function resetSessionFeed() {
   turnArtifactPaths.clear();
   turnTail = null;
   turnFcBox = null;
+  currentChain = null;
+  chainsByDelivery.clear();
+  turnHadDispatchLive = false;
 }
 
 function connect(after, useCache, noTail) {
@@ -629,6 +787,8 @@ async function send(presetText, presetAtts) {
   if (!text) return;
   const atts = presetAtts ? presetAtts : pendingAtts.splice(0);
   if (presetText === undefined) { input.value = ""; input.style.height = "48px"; renderAtts(); }
+  // 0.3.2：若上下文下拉选了「新会话」，入队前切到新 sid（发完恢复为完整上下文）
+  const ctx = takeComposerCtx();
   touchSession(session);
   autoName(session, text); // 标题为空时按首条消息自动命名
   const s = qState(session);
@@ -636,7 +796,7 @@ async function send(presetText, presetAtts) {
   // 队列按原序恢复（新消息排在最后）。不解除的话 send 之后队列还是停着，
   // 用户看到「我发了新指令却什么都没发生」。
   s.queue.forEach((it) => { it.halted = false; });
-  s.queue.push({ text, atts });
+  s.queue.push({ text, atts, ctx });
   queueOpen = true; renderQueue();
   saveQueue(session);            // Q7：入队即落盘，刷新/关标签页不丢这条
   if (!s.draining) drain(session);
@@ -727,4 +887,91 @@ input.addEventListener("input", () => {
   input.style.height = Math.min(input.scrollHeight, 180) + "px";
 });
 input.focus();
+
+// ── 0.3.2：输入区「模式 / 上下文」控件 ─────────────────────────────────────
+// 模式：调度 / Solo（PUT /api/config 热生效，设置页 agent.mode 同步）。
+// 上下文：完整 / 仅本轮（POST /api/chat 带 context_mode=none）/ 新会话（一次性新建 sid）。
+const CTX_KEY = "ra.ctxmode";
+let composerCtx = "full";
+try { const v = localStorage.getItem(CTX_KEY); if (v === "none" || v === "full") composerCtx = v; } catch {}
+let composerMode = "dispatch";
+let composerPendingNew = false;
+
+function composerContextMode() { return composerCtx === "none" ? "none" : "full"; }
+function composerSyncUI() {
+  const ms = $("composer-mode"), cs = $("composer-context"), hint = $("composer-hint");
+  if (ms) ms.value = composerMode;
+  if (cs) cs.value = composerPendingNew ? "new" : composerCtx;
+  document.body.dataset.mode = composerMode;
+  document.body.dataset.ctx = composerCtx;
+  if (hint) {
+    hint.textContent = composerPendingNew
+      ? "下一条消息将开启新会话"
+      : (composerCtx === "none" ? "仅本轮：不带历史" + (composerMode === "dispatch" ? "（自动附在办/最近回执）" : "") : "");
+  }
+}
+function composerSetMode(mode) {
+  if (mode === "solo" || mode === "dispatch") composerMode = mode;
+  composerSyncUI();
+}
+async function composerModeRefresh() {
+  try {
+    const c = (await api("GET", "/api/config")).config;
+    composerSetMode(c?.agent?.mode);
+  } catch { /* 保留当前显示 */ }
+}
+// 发送前调用：处理「新会话」一次性切换，并返回本条消息应携带的 context_mode。
+function takeComposerCtx() {
+  if (composerPendingNew) {
+    composerPendingNew = false;
+    const newSid = "s-" + Date.now().toString(36);
+    try {
+      if (typeof switchSession === "function") switchSession(newSid);
+      if (session !== newSid) {
+        session = newSid;
+        try { localStorage.setItem(CKEY, newSid); } catch {}
+        connect(0);
+      }
+    } catch { session = newSid; }
+    composerCtx = "full";
+    try { localStorage.setItem(CTX_KEY, "full"); } catch {}
+    composerSyncUI();
+    setStatus("已新建会话");
+  }
+  return composerContextMode();
+}
+window.__rsiTakeComposerCtx = takeComposerCtx;
+
+function initComposerControls() {
+  const ms = $("composer-mode"), cs = $("composer-context");
+  if (!ms || !cs) return;
+  composerSyncUI();
+  composerModeRefresh();
+  ms.onchange = async () => {
+    const target = ms.value === "solo" ? "solo" : "dispatch";
+    const prev = composerMode;
+    ms.disabled = true;
+    try {
+      await api("PUT", "/api/config", { agent: { mode: target } });
+      composerMode = target;
+      composerSyncUI();
+      const sf = $("agent-mode");
+      if (sf) sf.value = target;
+      setStatus(target === "solo" ? "已切到 Solo 模式（下轮生效）" : "已切到调度模式（下轮生效）");
+    } catch (e) {
+      composerMode = prev;
+      composerSyncUI();
+      setStatus("切换模式失败: " + (e?.message ?? e));
+    } finally { ms.disabled = false; }
+  };
+  cs.onchange = () => {
+    const v = cs.value;
+    if (v === "new") { composerPendingNew = true; composerSyncUI(); return; }
+    composerPendingNew = false;
+    composerCtx = v === "none" ? "none" : "full";
+    try { localStorage.setItem(CTX_KEY, composerCtx); } catch {}
+    composerSyncUI();
+  };
+}
+initComposerControls();
 

@@ -27,7 +27,8 @@ use tokio::net::{TcpListener, TcpStream};
 /// 路由：
 ///   GET  / /index.html /style.css /app.js → web-dist/ 静态文件（白名单，运行时读取）
 ///   GET  /api/events?session=&after= → SSE：增量轮询 memory trace.read，逐事件推送
-///   POST /api/chat              → {"session_id","message","attachments"?} → agent.chat（阻塞到收敛）
+///   POST /api/chat              → {"session_id","message","attachments"?,"context_mode"?,"resume"?} → agent.chat（阻塞到收敛）
+///                                  context_mode="none" = 仅本轮（不读历史/不压缩/不裁剪；dispatch 模式自动附带极简调度状态）
 ///   POST /api/chat/cancel?session= → agent-loop cancel + llm-adapter abort（取消，立即返回）
 ///   POST /api/chat/rollback     → {"session_id","upto_user_index"} → memory rollback（R2 回滚）
 ///   GET  /api/presets           → llm-adapter presets.list（OpenAI 兼容站点预设清单）
@@ -737,6 +738,22 @@ async fn handle_conn(mut stream: TcpStream, kernel: Arc<Kernel>) -> anyhow::Resu
             // 直接用已有工作集继续（见 chat.rs resume 分支）。
             if req.get("resume").and_then(Value::as_bool) == Some(true) {
                 chat_payload["resume"] = json!(true);
+            }
+            // 0.3.2 上下文控制：仅本轮（none/off/本轮）→ 透传 agent-loop 跳过历史/压缩/裁剪；
+            // dispatch 模式下再附带一段极简调度状态（在办 + 最近回执），避免调度台「失忆」。
+            let ctx_mode = req.get("context_mode").and_then(Value::as_str).unwrap_or("");
+            let ctx_off = matches!(
+                ctx_mode.trim().to_ascii_lowercase().as_str(),
+                "none" | "off" | "本轮" | "only" | "local"
+            );
+            if ctx_off {
+                chat_payload["context_mode"] = json!("none");
+                if crate::config::current_mode() == crate::config::MODE_DISPATCH {
+                    let note = crate::dispatch::minimal_state_note(session);
+                    if !note.trim().is_empty() {
+                        chat_payload["context_note"] = json!(note);
+                    }
+                }
             }
             if let Some(att) = req.get("attachments") {
                 match api::validate_attachments(att) {

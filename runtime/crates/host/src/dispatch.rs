@@ -719,6 +719,92 @@ pub(crate) fn snapshot(origin_session: Option<&str>, limit: usize) -> Vec<Value>
     items.into_iter().take(limit.max(1)).map(Delivery::to_json).collect()
 }
 
+/// 0.3.2：极简调度状态（在办任务 + 最近回执）——给「仅本轮」上下文的调度台用。
+///
+/// 为什么需要：用户切到「仅本轮」后，调度台看不到历史对话，派过什么、回执说了什么
+/// 全丢了（「失忆」）。这里从内存登记表 + 落盘账拼一段极简事实（任务号/目标/状态/
+/// 回执摘要），由 host 作为 `context_note` 追加到 system 尾部——不落库、不进 trace，
+/// 只在 dispatch 模式且 context_mode=none 时注入。只读账本，不探活、不发请求。
+pub(crate) fn minimal_state_note(origin_session: &str) -> String {
+    let open: Vec<Value> = snapshot(Some(origin_session), 12)
+        .into_iter()
+        .filter(|it| matches!(it.get("status").and_then(Value::as_str), Some("pending") | Some("running")))
+        .collect();
+    // 回执账本不直接带 origin_session：用 deliveries 账把 delivery_id 映射回发起会话。
+    let root = std::path::Path::new(&ledger_root()).join(".rsi");
+    let mut origin_of: HashMap<String, String> = HashMap::new();
+    for v in read_jsonl(&root.join("dispatch-deliveries.jsonl")) {
+        if let (Some(id), Some(orig)) = (
+            v.get("delivery_id").and_then(Value::as_str),
+            v.get("origin_session").and_then(Value::as_str),
+        ) {
+            if !orig.trim().is_empty() {
+                origin_of.insert(id.to_string(), orig.to_string());
+            }
+        }
+    }
+    let mut receipts: Vec<Value> = read_jsonl(&root.join("dispatch-transcript.jsonl"))
+        .into_iter()
+        .filter(|v| {
+            v.get("kind").and_then(Value::as_str) == Some("receipt")
+                && v.get("delivery_id")
+                    .and_then(Value::as_str)
+                    .and_then(|id| origin_of.get(id))
+                    .map(|o| o == origin_session)
+                    .unwrap_or(false)
+        })
+        .collect();
+    receipts.sort_by_key(|v| v.get("ts").and_then(Value::as_u64).unwrap_or(0));
+    // 取最近 3 条（按时间倒序）。
+    if receipts.len() > 3 {
+        let start = receipts.len() - 3;
+        receipts.drain(..start);
+    }
+    receipts.reverse();
+    format_state_note(&open, &receipts)
+}
+
+/// 纯函数：把在办快照与最近回执拼成紧凑文本（无内容 → 空串，调用方不注入空段）。
+fn format_state_note(open: &[Value], recent_receipts: &[Value]) -> String {
+    let mut out = String::new();
+    if !open.is_empty() {
+        out.push_str("在办任务：\n");
+        for it in open {
+            let tid = it.get("task_id").and_then(Value::as_str).unwrap_or("");
+            let agent = it.get("agent").and_then(Value::as_str).unwrap_or("?");
+            let status = it.get("status").and_then(Value::as_str).unwrap_or("?");
+            let secs = it.get("elapsed_ms").and_then(Value::as_u64).unwrap_or(0) as f64 / 1000.0;
+            out.push_str(&format!(
+                "- {}（{}，{}，{:.0}s）delivery_id={} session={}\n",
+                if tid.trim().is_empty() { "未关联任务卡" } else { tid.trim() },
+                agent,
+                status,
+                secs,
+                it.get("delivery_id").and_then(Value::as_str).unwrap_or(""),
+                it.get("session_id").and_then(Value::as_str).unwrap_or(""),
+            ));
+        }
+    }
+    if !recent_receipts.is_empty() {
+        out.push_str("最近回执：\n");
+        for v in recent_receipts {
+            let tid = v.get("task_id").and_then(Value::as_str).unwrap_or("");
+            let agent = v.get("from").and_then(Value::as_str).unwrap_or("?");
+            let status = v.get("status").and_then(Value::as_str).unwrap_or("?");
+            let text = v.get("text").and_then(Value::as_str).unwrap_or("");
+            let brief: String = text.chars().take(240).collect();
+            out.push_str(&format!(
+                "- {}（{}，{}）：{}\n",
+                if tid.trim().is_empty() { "未关联任务卡" } else { tid.trim() },
+                agent,
+                status,
+                brief.split_whitespace().collect::<Vec<_>>().join(" "),
+            ));
+        }
+    }
+    out.trim_end().to_string()
+}
+
 /// T-28：**车道视图**（`GET /api/dispatch` 的 `lanes[]`）。每条车道一行：谁在跑、
 /// 后面排了几个、排队最久等了多久。与 `items` 同源（同一份 registry）——读侧不必
 /// 自己把 items 按 lane 分组再算排位，也就不会出现「前端算的队首和后台判的队首不同」。
@@ -2544,6 +2630,26 @@ mod tests {
             "status": "timeout", "elapsed_ms": 1_000,
         });
         assert!(wake_text(&item2).contains(next_action("timeout")));
+    }
+
+    /// 0.3.2：极简调度状态（仅本轮上下文）——在办任务与最近回执都要出现；空输入不注入。
+    #[test]
+    fn format_state_note_lists_open_tasks_and_recent_receipts() {
+        let open = vec![json!({
+            "delivery_id": "dlv-note-1", "agent": "worker-a", "session_id": "lane-note-1",
+            "task_id": "T-20261222-01", "status": "running", "elapsed_ms": 12_000,
+        })];
+        let receipts = vec![json!({
+            "task_id": "T-20261222-00", "from": "worker-b", "status": "done",
+            "text": "结论：已完成\n证据：cargo test 通过",
+        })];
+        let note = format_state_note(&open, &receipts);
+        assert!(note.contains("在办任务"), "{note}");
+        assert!(note.contains("T-20261222-01") && note.contains("worker-a") && note.contains("running"), "{note}");
+        assert!(note.contains("dlv-note-1") && note.contains("lane-note-1"), "{note}");
+        assert!(note.contains("最近回执"), "{note}");
+        assert!(note.contains("T-20261222-00") && note.contains("worker-b") && note.contains("已完成"), "{note}");
+        assert!(format_state_note(&[], &[]).is_empty(), "没有在办与回执时不注入空段");
     }
 
     /// ② 补账：从落盘账（deliveries 终态 + transcript receipt）重建回执 item。

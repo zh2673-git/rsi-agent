@@ -464,6 +464,15 @@ fn self_command(
         }
         tracing::info!("实例 {name} 携带 agent 身份: {}", p.summary());
     }
+    // 0.3.2：桌面壳是 GUI 子系统，spawn 控制台宿主 exe 不隐藏会弹黑框（auto_ensured 拉起
+    // 任务实例时用户看到的「任务窗口」）。任务 agent 改为后台无窗运行：进度/回执都在主窗
+    // 折叠执行过程里看，点任务卡再看详情；看板保留总览。
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
     Ok(cmd)
 }
 

@@ -118,6 +118,8 @@ function ensureProcessBox() {
   processBoxMo = new MutationObserver(() => scheduleProcessFollow());
   processBoxMo.observe(processBody, { childList: true });
   feed.appendChild(processBox);
+  // 0.3.2：过程框登记进当前请求链（最终答复到达时随整条链折叠进「执行过程」）。
+  if (typeof window.__rsiChainNote === "function") window.__rsiChainNote(processBox);
 }
 
 // R11 子代理框：task 工具委派的过程在过程框内的专属嵌套子框实时呈现——
@@ -320,9 +322,12 @@ function renderAssistant(ev, ts) {
     }
     roundCards = [];
     if (processBox) processBox.open = false;
+    const finalCard = streamCard;
     streamSid = streamCard = streamBody = streamStats = null;
     filterArtifactsByAnswer(ev.answer); // 只留答案点名的产物（提及过滤）
     settleTurnEnd(); // 产物/来源卡移到答案之后（回合末位置）
+    // 0.3.2：请求链收尾判定（宏观提示入链 / 最终答复触发折叠）
+    if (typeof window.__rsiChainAssistant === "function") window.__rsiChainAssistant(finalCard, ev);
     return;
   }
   // 重放 / 无流式：过程框（思考，折叠）+ 完整答案卡。思考按轮渲染（W9.4：agent-loop
@@ -349,5 +354,6 @@ function renderAssistant(ev, ts) {
   if (processBox) processBox.open = false;
   filterArtifactsByAnswer(ev.answer);
   settleTurnEnd();
+  if (typeof window.__rsiChainAssistant === "function") window.__rsiChainAssistant(card, ev);
 }
 

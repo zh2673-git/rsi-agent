@@ -146,6 +146,15 @@ pub(super) fn split_system(msgs: Vec<MemoryMsg>) -> (Option<MemoryMsg>, Vec<Memo
 
 /// 就地给 system 追加文本（deferred 工具摘要、同波次批处理纪律等）。P2：不假定
 /// `messages[0]` 是 system——取规范化后的唯一 system；无 system（病态）则不改。
+/// 0.3.2：请求是否要求「仅本轮」（不带会话历史）。
+/// 认 none / off / 本轮 / only 几种写法，其余（含 None / "full"）一律按完整上下文。
+pub(super) fn context_mode_is_off(mode: Option<&str>) -> bool {
+    matches!(
+        mode.map(|s| s.trim().to_ascii_lowercase()).as_deref(),
+        Some("none") | Some("off") | Some("本轮") | Some("only") | Some("local")
+    )
+}
+
 pub(super) fn append_to_system(messages: &mut [MemoryMsg], extra: &str) {
     if let Some(sys) = messages
         .iter_mut()
@@ -847,6 +856,32 @@ each other — there is no reason to send one call per reply.\n\
 Sending one call per reply costs one extra model request every time (each request re-sends the\n\
 whole context), so a batch of 4 independent calls is ~4x cheaper than 4 sequential replies.\n",
         );
+        // 0.3.2：宿主注入的极简调度状态（在办任务 + 最近回执）。放在 system 尾部（recency），
+        // 不落库、不进 trace；只在 dispatch 模式且仅本轮时由 host 提供。
+        if let Some(note) = req.context_note.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            append_to_system(
+                &mut messages,
+                &format!("\n### 调度状态（宿主注入，仅本轮）\n{note}\n"),
+            );
+        }
+        // 0.3.2 上下文控制：仅本轮 = 不读会话历史、不压缩、不裁剪，工作集只有 system +
+        // 当前用户消息（已在上方 observe 落库；本轮只是不把它读回来）。持久层的全量历史
+        // 不受影响，下一轮切回完整上下文照常可用。
+        //
+        // resume / tool_reply 例外：它们都是「接着被打断/暂停的同一回合继续跑」，必须带上
+        // 原回合的工作集（工具调用、已做进度），否则续跑会失忆重来——此时忽略仅本轮。
+        let context_off = context_mode_is_off(req.context_mode.as_deref())
+            && !req.resume
+            && req.tool_reply.is_none();
+        if context_off {
+            // 普通消息在仅本轮下手动补回当前用户消息，否则工作集里只剩 system，模型看不到
+            // 用户在问什么。
+            messages.push(build_user_msg(
+                &req.user_text,
+                req.attachments.as_deref(),
+                cfg.text_attach_limit,
+            ));
+        } else {
         match self.perceive(env, &req.session_id).await {
             Ok(h) => {
                 // 双闸顺序（PLAN R3）：先对全量历史做压缩判断（超 TRIGGER 则摘要落盘），
@@ -873,6 +908,7 @@ whole context), so a batch of 4 independent calls is ~4x cheaper than 4 sequenti
                 self.trace(env, &req.session_id, json!({"type": "error", "where": "memory.get", "message": e.to_string()})).await;
                 return json!({"ok": false, "error": {"code": e.code(), "message": format!("memory.get failed: {e}")}});
             }
+        }
         }
         // G 轮：暂停回答注入。用户答的那句话作为一条 user 消息进工作集——模型看到的是
         // 「我问了、用户答了」，而不是一个孤立的 tool 结果（后者会让它重新规划、
@@ -2174,6 +2210,18 @@ mod p2_system_tests {
         assert_eq!(out.iter().filter(|x| x.role == "system").count(), 1);
         assert_eq!(out[0].content.as_deref(), Some("NEW"), "取最后一条 system");
         assert_eq!(out.first().map(|x| x.role.as_str()), Some("system"));
+    }
+
+    /// 0.3.2：仅本轮上下文模式识别（none/off/本轮/only/local；其余按完整上下文）。
+    #[test]
+    fn context_mode_is_off_recognizes_only_round_values() {
+        for v in ["none", "off", "本轮", "only", "local", " NONE "] {
+            assert!(context_mode_is_off(Some(v)), "{v} 应识别为仅本轮");
+        }
+        for v in ["full", "", "anything"] {
+            assert!(!context_mode_is_off(Some(v)), "{v} 应按完整上下文");
+        }
+        assert!(!context_mode_is_off(None));
     }
 
     /// append_to_system：不假定首位——对唯一 system 追加；无 system 时不 panic 不新增。

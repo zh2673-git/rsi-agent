@@ -61,6 +61,26 @@ pub fn mode_preset(mode: &str) -> Option<ModePreset> {
     }
 }
 
+/// 0.3.2：当前生效模式（env 优先；缺失时按 PROMPT / tools_allow 推断，与设置面板回显同口径）。
+pub fn current_mode() -> &'static str {
+    match std::env::var("AGENT_MODE") {
+        Ok(v) if !v.trim().is_empty() => normalize_mode(&v).unwrap_or(MODE_SOLO),
+        _ => {
+            let prompt_dispatch = std::env::var("PROMPT")
+                .map(|p| p.trim() == DISPATCH_PROMPT)
+                .unwrap_or(false);
+            let has_dispatch = std::env::var("AGENT_TOOLS_ALLOW")
+                .map(|v| v.split(',').any(|s| s.trim() == "dispatch_agent"))
+                .unwrap_or(false);
+            if prompt_dispatch || has_dispatch {
+                MODE_DISPATCH
+            } else {
+                MODE_SOLO
+            }
+        }
+    }
+}
+
 /// 从 agent 段推断当前模式：显式 mode 优先；老配置看 prompt / tools_allow 是否带调度特征，
 /// 都没有就按 solo（= 改造前「无调度台」的单 agent 行为）。
 pub fn mode_from_config(agent: &Value) -> &'static str {

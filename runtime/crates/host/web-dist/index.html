@@ -89,6 +89,24 @@
       <div id="queue-list"></div>
     </div>
     <div class="atts" id="atts" hidden></div>
+    <div class="composer-bar" id="composer-bar">
+      <label class="cbar-pill" title="工作模式：调度 = 调度台 + 任务 agent；Solo = 单 agent 直接干活。切换后下轮生效">
+        <span class="cbar-k">模式</span>
+        <select id="composer-mode" aria-label="工作模式">
+          <option value="dispatch">调度</option>
+          <option value="solo">Solo</option>
+        </select>
+      </label>
+      <label class="cbar-pill" title="上下文：完整 = 带本会话历史；仅本轮 = 不带历史（调度模式自动附在办/最近回执）；新会话 = 新建会话并发送">
+        <span class="cbar-k">上下文</span>
+        <select id="composer-context" aria-label="上下文">
+          <option value="full">完整</option>
+          <option value="none">仅本轮</option>
+          <option value="new">新会话</option>
+        </select>
+      </label>
+      <span class="cbar-hint" id="composer-hint"></span>
+    </div>
     <div class="composer">
       <button id="attach" class="attach" title="附加图片或文本文件（最多 4 个，单个 ≤2MB）"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5 12.3 19a5 5 0 0 1-7-7l7.7-7.5a3.3 3.3 0 0 1 4.7 4.7l-7.7 7.5a1.7 1.7 0 0 1-2.4-2.4l7-6.8"/></svg></button>
       <textarea id="input" placeholder="输入消息，Enter 发送 / 排队（Shift+Enter 换行；Alt+Enter 插队；可直接粘贴图片）"></textarea>

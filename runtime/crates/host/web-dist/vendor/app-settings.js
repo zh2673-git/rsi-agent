@@ -1792,6 +1792,7 @@ $("agent-save").onclick = async () => {
   try {
     await api("PUT", "/api/config", { agent });
     flash("agent-flash", true, "已保存，下轮对话生效");
+    if (typeof composerSetMode === "function") composerSetMode(agent.mode);
     loadConfig();
   } catch (e) { flash("agent-flash", false, e.message); }
 };
