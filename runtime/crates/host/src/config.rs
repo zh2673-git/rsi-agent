@@ -5,15 +5,106 @@ use std::path::PathBuf;
 
 /// 主机启动期 config 迁移：出厂收窄清单（与 config.example.json 的 agent 段逐项一致）。
 /// 只补「键不存在或为 null」的存量升级用户；用户显式写过的任何值（含 [] 与 "-" 哨兵）不动。
-const DEFAULT_TOOLS_ALLOW: &[&str] = &[
+pub(crate) const DEFAULT_TOOLS_ALLOW: &[&str] = &[
     "read_file", "list_dir", "grep", "bash", "web_search", "web_read", "todo",
     "task", "ask_user", "call_agent", "dispatch_agent", "load_skill", "load_tools",
 ];
-const DEFAULT_BASH_ALLOW: &[&str] = &[
+pub(crate) const DEFAULT_BASH_ALLOW: &[&str] = &[
     "python scripts/board.py", "python scripts/profile.py", "python scripts/index.py",
     "python scripts/memory_consolidate.py", "curl -s http://127.0.0.1:8710/api/instances",
     "curl -s -X POST http://127.0.0.1:8710/api/instances",
 ];
+
+/// 工作模式：dispatch = 调度台 + 任务 agent（原默认）；solo = 单 agent 直接干活（无调度层）。
+pub const MODE_DISPATCH: &str = "dispatch";
+pub const MODE_SOLO: &str = "solo";
+/// 调度台人格的具名模板（assets/prompts/dispatch-chief.md 首行 `# name`）。
+pub const DISPATCH_PROMPT: &str = "调度台（Dispatch Chief）";
+
+/// solo 模式工具清单：完整干活工具，去掉 dispatch_agent（没有调度层可派）。
+/// 与 dispatch 收窄清单相比：补回 write_file / edit_file / symbols_search，去掉 dispatch_agent。
+pub const SOLO_TOOLS_ALLOW: &[&str] = &[
+    "read_file", "write_file", "edit_file", "list_dir", "grep", "symbols_search",
+    "bash", "web_search", "web_read", "todo", "task", "ask_user", "call_agent",
+    "load_skill", "load_tools", "run_tests",
+];
+
+/// 模式预设：把 mode 展开为 prompt / tools_allow / bash_allow 三项。
+/// solo 的 prompt/bash 都是 None（= 清掉 env：走内置默认提示词、bash 不设前缀白名单）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct ModePreset {
+    pub prompt: Option<&'static str>,
+    pub tools_allow: &'static [&'static str],
+    pub bash_allow: Option<&'static [&'static str]>,
+}
+
+pub fn normalize_mode(mode: &str) -> Option<&'static str> {
+    match mode.trim().to_ascii_lowercase().as_str() {
+        MODE_SOLO | "single" => Some(MODE_SOLO),
+        MODE_DISPATCH => Some(MODE_DISPATCH),
+        _ => None,
+    }
+}
+
+pub fn mode_preset(mode: &str) -> Option<ModePreset> {
+    match normalize_mode(mode)? {
+        MODE_SOLO => Some(ModePreset {
+            prompt: None,
+            tools_allow: SOLO_TOOLS_ALLOW,
+            bash_allow: None,
+        }),
+        _ => Some(ModePreset {
+            prompt: Some(DISPATCH_PROMPT),
+            tools_allow: DEFAULT_TOOLS_ALLOW,
+            bash_allow: Some(DEFAULT_BASH_ALLOW),
+        }),
+    }
+}
+
+/// 从 agent 段推断当前模式：显式 mode 优先；老配置看 prompt / tools_allow 是否带调度特征，
+/// 都没有就按 solo（= 改造前「无调度台」的单 agent 行为）。
+pub fn mode_from_config(agent: &Value) -> &'static str {
+    if let Some(m) = agent.get("mode").and_then(Value::as_str) {
+        if let Some(n) = normalize_mode(m) {
+            return n;
+        }
+    }
+    let dispatch_prompt = agent
+        .get("prompt")
+        .and_then(Value::as_str)
+        .map(|p| p.trim() == DISPATCH_PROMPT)
+        .unwrap_or(false);
+    let has_dispatch_tool = agent
+        .get("tools_allow")
+        .and_then(Value::as_array)
+        .map(|arr| arr.iter().any(|v| v.as_str() == Some("dispatch_agent")))
+        .unwrap_or(false);
+    if dispatch_prompt || has_dispatch_tool {
+        MODE_DISPATCH
+    } else {
+        MODE_SOLO
+    }
+}
+
+/// 把模式预设写到 env（热生效）：没有预设的键要**移除** env，否则 solo 会继续继承旧的
+/// PROMPT / BASH_COMMAND_ALLOW（切换模式后行为不变 = 最隐蔽的 bug）。
+pub fn apply_mode_env(mode: &str) -> Result<(), String> {
+    let Some(p) = mode_preset(mode) else {
+        return Err(format!("未知 mode: {mode}（可选 solo / dispatch）"));
+    };
+    let normalized = if p.prompt.is_some() { MODE_DISPATCH } else { MODE_SOLO };
+    std::env::set_var("AGENT_MODE", normalized);
+    match p.prompt {
+        Some(s) => std::env::set_var("PROMPT", s),
+        None => std::env::remove_var("PROMPT"),
+    }
+    std::env::set_var("AGENT_TOOLS_ALLOW", p.tools_allow.join(","));
+    match p.bash_allow {
+        Some(list) => std::env::set_var("BASH_COMMAND_ALLOW", list.join(",")),
+        None => std::env::remove_var("BASH_COMMAND_ALLOW"),
+    }
+    Ok(())
+}
 
 /// 判定单个键是否需要补默认值：缺键或显式 null 才补，其余（含 [] / 字符串 "—"）一律不动。
 fn allowlist_needs_seed(obj: &Map<String, Value>, key: &str) -> bool {
@@ -29,13 +120,22 @@ fn allowlist_needs_seed(obj: &Map<String, Value>, key: &str) -> bool {
 fn migrate_config_for_allowlists(cfg: &Value) -> (Value, Vec<(&'static str, usize)>) {
     let mut out = cfg.clone();
     let mut injected: Vec<(&'static str, usize)> = Vec::new();
+    let explicit_solo = out
+        .get("agent")
+        .and_then(|a| a.get("mode"))
+        .and_then(Value::as_str)
+        .and_then(normalize_mode)
+        == Some(MODE_SOLO);
     let Some(agent) = out.get_mut("agent").and_then(Value::as_object_mut) else {
         return (out, injected);
     };
-    for (key, defaults) in [
-        ("tools_allow", DEFAULT_TOOLS_ALLOW),
-        ("bash_allow", DEFAULT_BASH_ALLOW),
-    ] {
+    // solo 模式：缺 tools_allow 就补「干活工具集」；bash_allow 不补（= 不设限，不能补成调度台白名单）。
+    let seed_sets: &[(&str, &[&str])] = if explicit_solo {
+        &[("tools_allow", SOLO_TOOLS_ALLOW)]
+    } else {
+        &[("tools_allow", DEFAULT_TOOLS_ALLOW), ("bash_allow", DEFAULT_BASH_ALLOW)]
+    };
+    for (key, defaults) in seed_sets {
         if !allowlist_needs_seed(agent, key) {
             continue;
         }
@@ -761,6 +861,23 @@ pub fn apply_config_file_to_env() -> usize {
             }
         }
     }
+    // 双模式（0.3.0）：显式 `agent.mode` 以预设为准（主实例才应用；子实例 config 由
+    // copy_config_without_persona 摘掉 mode，且不带 allowlist = 全工具干活）。
+    // 老配置没有 mode 时不覆盖用户自定义的 prompt/tools_allow/bash_allow，只回显推断值。
+    if std::env::var_os("REACT_INSTANCE_NAME").is_none() {
+        if let Some(agent) = cfg.get("agent").filter(|v| v.is_object()) {
+            let mode = mode_from_config(agent);
+            let explicit = agent.get("mode").and_then(Value::as_str).and_then(normalize_mode).is_some();
+            if explicit {
+                if apply_mode_env(mode).is_ok() {
+                    n += 1;
+                }
+            } else {
+                std::env::set_var("AGENT_MODE", mode);
+                n += 1;
+            }
+        }
+    }
     n
 }
 
@@ -781,6 +898,7 @@ pub const ALL_TOOL_NAMES: [&str; 10] = [
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn bash_sandbox_default_on_requires_helper() {
@@ -1207,5 +1325,95 @@ mod tests {
         match saved_cfg { Some(v) => std::env::set_var("CONFIG_FILE", v), None => std::env::remove_var("CONFIG_FILE") }
         match saved_inst { Some(v) => std::env::set_var("REACT_INSTANCE_NAME", v), None => std::env::remove_var("REACT_INSTANCE_NAME") }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 双模式预设形状：solo 无调度人格/无 bash 白名单/无 dispatch_agent，但带写文件工具；
+    /// dispatch 保持原收窄清单。
+    #[test]
+    fn mode_presets_shape() {
+        let solo = mode_preset("solo").unwrap();
+        assert!(solo.prompt.is_none(), "solo 不挂调度台模板");
+        assert!(solo.bash_allow.is_none(), "solo bash 不设前缀白名单");
+        assert!(solo.tools_allow.contains(&"write_file") && solo.tools_allow.contains(&"edit_file"));
+        assert!(!solo.tools_allow.contains(&"dispatch_agent"), "solo 不应有 dispatch_agent");
+        let disp = mode_preset("dispatch").unwrap();
+        assert_eq!(disp.prompt, Some(DISPATCH_PROMPT));
+        assert!(disp.tools_allow.contains(&"dispatch_agent"));
+        assert!(disp.bash_allow.is_some());
+        assert!(mode_preset("nope").is_none());
+        assert_eq!(normalize_mode("SOLO"), Some(MODE_SOLO));
+    }
+
+    /// 老配置推断：有调度人格或 dispatch_agent 工具 → dispatch；否则 solo（改造前单 agent 行为）。
+    #[test]
+    fn mode_from_config_infers_legacy() {
+        let disp = json!({"prompt": DISPATCH_PROMPT, "tools_allow": ["read_file"]});
+        assert_eq!(mode_from_config(&disp), MODE_DISPATCH);
+        let by_tool = json!({"tools_allow": ["read_file", "dispatch_agent"]});
+        assert_eq!(mode_from_config(&by_tool), MODE_DISPATCH);
+        let plain = json!({"tools_allow": ["read_file", "write_file"]});
+        assert_eq!(mode_from_config(&plain), MODE_SOLO);
+        let explicit = json!({"mode": "solo", "prompt": DISPATCH_PROMPT});
+        assert_eq!(mode_from_config(&explicit), MODE_SOLO, "显式 mode 优先");
+    }
+
+    /// solo 模式迁移：只补 solo 干活工具集，绝不补调度台 bash 白名单（否则单 agent 跑不了普通命令）。
+    #[test]
+    fn migrate_solo_does_not_seed_dispatch_bash_allow() {
+        let cfg = json!({"agent": {"mode": "solo"}});
+        let (out, injected) = migrate_config_for_allowlists(&cfg);
+        assert_eq!(injected, vec![("tools_allow", SOLO_TOOLS_ALLOW.len())]);
+        assert!(out["agent"].get("bash_allow").is_none(), "solo 不得注入 bash_allow");
+        assert!(out["agent"]["tools_allow"].as_array().unwrap().iter().any(|v| v == "write_file"));
+        // 老配置（无 mode）保持原出厂收窄行为
+        let (legacy, inj2) = migrate_config_for_allowlists(&json!({"agent": {}}));
+        assert_eq!(inj2, vec![("tools_allow", DEFAULT_TOOLS_ALLOW.len()), ("bash_allow", DEFAULT_BASH_ALLOW.len())]);
+        assert!(legacy["agent"].get("bash_allow").is_some());
+    }
+
+    /// 模式切换热应用：solo 清掉 PROMPT / BASH_COMMAND_ALLOW；dispatch 写回预设。
+    #[test]
+    fn apply_mode_env_switches_and_clears() {
+        let _guard = env_lock();
+        let keys = ["AGENT_MODE", "PROMPT", "AGENT_TOOLS_ALLOW", "BASH_COMMAND_ALLOW"];
+        let saved: Vec<(String, Option<String>)> = keys.iter().map(|k| (k.to_string(), std::env::var(k).ok())).collect();
+        apply_mode_env("dispatch").unwrap();
+        assert_eq!(std::env::var("PROMPT").unwrap(), DISPATCH_PROMPT);
+        assert!(std::env::var("BASH_COMMAND_ALLOW").is_ok());
+        assert!(std::env::var("AGENT_TOOLS_ALLOW").unwrap().contains("dispatch_agent"));
+        apply_mode_env("solo").unwrap();
+        assert!(std::env::var("PROMPT").is_err(), "solo 必须清掉 PROMPT");
+        assert!(std::env::var("BASH_COMMAND_ALLOW").is_err(), "solo 必须清掉 bash 白名单");
+        assert!(!std::env::var("AGENT_TOOLS_ALLOW").unwrap().contains("dispatch_agent"));
+        assert_eq!(std::env::var("AGENT_MODE").unwrap(), "solo");
+        for (k, v) in saved {
+            match v { Some(val) => std::env::set_var(k, val), None => std::env::remove_var(k) }
+        }
+    }
+
+    /// 启动期：config.json 显式 mode=solo 时，即使文件里还留着旧的调度人格/白名单也按 solo 生效。
+    #[test]
+    fn startup_applies_explicit_solo_mode() {
+        let _guard = env_lock();
+        let tmp = std::env::temp_dir().join(format!("ra-mode-solo-{}.json", std::process::id()));
+        let keys = ["CONFIG_FILE", "AGENT_MODE", "PROMPT", "AGENT_TOOLS_ALLOW", "BASH_COMMAND_ALLOW", "REACT_INSTANCE_NAME"];
+        let saved: Vec<(String, Option<String>)> = keys.iter().map(|k| (k.to_string(), std::env::var(k).ok())).collect();
+        std::fs::write(&tmp, json!({"agent": {
+            "mode": "solo",
+            "prompt": DISPATCH_PROMPT,
+            "tools_allow": DEFAULT_TOOLS_ALLOW,
+            "bash_allow": DEFAULT_BASH_ALLOW,
+        }}).to_string()).unwrap();
+        std::env::set_var("CONFIG_FILE", &tmp);
+        std::env::remove_var("REACT_INSTANCE_NAME");
+        let _ = apply_config_file_to_env();
+        assert_eq!(std::env::var("AGENT_MODE").unwrap(), "solo");
+        assert!(std::env::var("PROMPT").is_err(), "solo 启动后不应有调度台 PROMPT");
+        assert!(std::env::var("BASH_COMMAND_ALLOW").is_err(), "solo 启动后不应有 bash 白名单");
+        assert!(!std::env::var("AGENT_TOOLS_ALLOW").unwrap().contains("dispatch_agent"));
+        for (k, v) in saved {
+            match v { Some(val) => std::env::set_var(k, val), None => std::env::remove_var(k) }
+        }
+        let _ = std::fs::remove_file(&tmp);
     }
 }

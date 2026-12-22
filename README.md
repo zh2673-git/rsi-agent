@@ -39,6 +39,21 @@ agent-kernel 内核（通用插件宿主机：空间 / 时间 / 规则）
 
 **内核升级流程**：在 agent-kernel 仓改 → 跑其 conformance → 打 tag → 改本仓 `runtime/Cargo.toml` 的依赖 tag（并同步 `runtime/kernel/` 的 bindings/schema）→ 跑本仓 `cargo test`。
 
+## 双模式（0.3.0+）
+
+`agent.mode` 二选一，按任务特点切换（**保存即下轮对话生效**，无需重启）：
+
+| 模式 | 行为 | 适用 |
+|---|---|---|
+| `dispatch`（默认） | 调度台（Dispatch Chief）+ 任务 agent：主窗只派活/验收，工具与 bash 收窄；任务窗全工具干活；看板/交接/回执生效 | 多任务并行、长任务、需要看板跟踪 |
+| `solo` | 单 agent 直接干活：完整工具集（`read_file/write_file/edit_file/list_dir/grep/symbols_search/bash/web_search/web_read/todo/task/ask_user/call_agent/load_skill/load_tools/run_tests`），无 `dispatch_agent`、无 bash 前缀白名单、走内置默认提示词；隐藏左栏「在办」 | 单件任务、快速问答、想少一层调度延迟 |
+
+切换方式：
+- 设置 → Agent → **工作模式** 下拉（推荐；`PUT /api/config {"agent":{"mode":"solo"}}` 等价）。
+- 或直接改 `config.json`：`"agent": {"mode": "solo"}`，重启 host 生效。
+
+切换时 host 会把预设写进 `prompt` / `tools_allow` / `bash_allow`（solo 会清掉 `prompt` 与 `bash_allow`）；显式 `mode` 存在时以预设为准。子实例（任务 agent）的 config 由 `copy_config_without_persona` 摘掉 `mode` 与收窄清单，始终全工具干活，不会继承调度台人格。若要手写自定义白名单，请去掉 `mode` 键（host 按 `prompt` / `tools_allow` 特征自动推断）。
+
 ## 文档
 
 | 文档 | 内容 |

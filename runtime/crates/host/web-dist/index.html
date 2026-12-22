@@ -6,6 +6,7 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23e6906c'/%3E%3Cstop offset='.56' stop-color='%23d97757'/%3E%3Cstop offset='1' stop-color='%23b0563a'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='8' fill='url(%23g)'/%3E%3Cg fill='none' stroke='%23fbf7ef' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12.5 23.5V8.5'/%3E%3Cpath d='M12.5 8.5h4.6a4.5 4.5 0 0 1 0 9h-4.6'/%3E%3Cpath d='M16.4 17.5l5.2 6'/%3E%3C/g%3E%3C/svg%3E">
   <title>react-agent</title>
 <link rel="stylesheet" href="/style.css">
+<style>body[data-mode="solo"] #dispatch-list{display:none}</style>
 </head>
 <body>
 <!-- G1：开场动画（统一为「rsi-agent 正在加载」这一种）。放在 body 首个子节点——
@@ -406,6 +407,12 @@
     </div>
     <div id="tab-agent" hidden>
       <p class="hint">agent-loop 运行参数（保存即下轮对话生效 + 落盘 config.json）。0 的语义见各标签。</p>
+      <div class="field"><label>工作模式（dispatch=调度台+任务 agent；solo=单 agent 直接干活，无调度层）</label>
+        <select id="agent-mode">
+          <option value="dispatch">调度模式（调度台 + 任务 agent）</option>
+          <option value="solo">单 agent 模式（solo）</option>
+        </select>
+      </div>
       <div class="field"><label>max_rounds（单次对话最大轮次）</label><input id="agent-max-rounds" type="number" min="1" max="10000"></div>
       <div class="field"><label>产物输出目录（agent 产出的成品文件统一写入此目录，工作区内相对路径）</label><input id="agent-output-dir" placeholder="outputs"></div>
       <div class="field"><label>budget_secs（单次对话总时长预算，秒，支持小数；0=不限）</label><input id="agent-budget-secs" type="number" min="0" step="0.5"></div>

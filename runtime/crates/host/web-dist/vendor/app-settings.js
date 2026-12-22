@@ -178,6 +178,8 @@ async function loadConfig() {
       ["agent-no-progress-repeat-limit", a.no_progress_repeat_limit],
     ]) $(id).value = v ?? "";
     $("agent-system-prompt").value = a.system_prompt ?? "";
+    if ($("agent-mode")) $("agent-mode").value = a.mode || "dispatch";
+    document.body.dataset.mode = a.mode || "dispatch";
     // IM 通道回显（external_channels.im）：凭据只回 key_set + key_tail，留空 = 不修改
     const im = c.external_channels?.im ?? {};
     for (const [el, v] of [
@@ -1775,6 +1777,7 @@ $("tools-save").onclick = async () => {
 // P5/E1 Agent 参数：空字段 = 不修改；system_prompt 总是提交（允许清空回内置链）
 $("agent-save").onclick = async () => {
   const agent = {};
+  if ($("agent-mode")) agent.mode = $("agent-mode").value;
   for (const [k, id] of [
     ["max_rounds", "agent-max-rounds"], ["output_dir", "agent-output-dir"], ["budget_secs", "agent-budget-secs"], ["token_budget", "agent-token-budget"],
     ["history_limit", "agent-history-limit"], ["compact_trigger", "agent-compact-trigger"], ["compact_keep", "agent-compact-keep"],

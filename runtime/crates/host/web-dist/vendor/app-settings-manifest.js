@@ -81,6 +81,7 @@ window.RSI_SETTINGS = [
     summary: [{ id: "ov-agent", label: "运行参数", anchor: "agent-max-rounds", icon: "dots" }],
     aliases: ["运行参数", "轮次", "预算", "上下文", "压缩", "重试", "提示词", "熔断"],
     fields: [
+      { anchor: "agent-mode", label: "工作模式 双模式", aliases: ["模式", "调度模式", "单agent", "solo", "dispatch", "双模式", "调度台"], kind: "" },
       { anchor: "agent-max-rounds", label: "max_rounds 最大轮次", aliases: ["轮次", "最大轮次", "回合"], kind: "" },
       { anchor: "agent-output-dir", label: "产物输出目录", aliases: ["输出目录", "产物", "成品目录"], kind: "" },
       { anchor: "agent-budget-secs", label: "budget_secs 时长预算", aliases: ["时长", "预算", "超时", "秒"], kind: "" },

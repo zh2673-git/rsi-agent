@@ -157,6 +157,7 @@ fn main_config_file() -> PathBuf {
 /// 新增 `AgentProfile` 字段时必须同时改三处——本表、`AGENT_IDENTITY_ENV`、`config.rs` 的
 /// `AGENT_LIST_ENV_MAP`；漏任一处的症状都是「子窗静默继承父窗收窄」，没有任何报错。
 const AGENT_IDENTITY_KEYS: &[&str] = &[
+    "mode",
     "role",
     "system_prompt",
     "system_prompt_file",
@@ -169,6 +170,7 @@ const AGENT_IDENTITY_KEYS: &[&str] = &[
 
 /// 同一组键的 env 名（无身份时显式 `env_remove`，见 [`self_command`]）。
 const AGENT_IDENTITY_ENV: &[&str] = &[
+    "AGENT_MODE",
     "AGENT_ROLE",
     "AGENT_SYSTEM_PROMPT",
     "AGENT_SYSTEM_PROMPT_FILE",

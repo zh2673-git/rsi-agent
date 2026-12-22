@@ -21,6 +21,7 @@
     "allow_core_write": []
   },
   "agent": {
+    "mode": "dispatch",
     "max_rounds": 2000,
     "system_prompt": null,
     "history_limit": 0,

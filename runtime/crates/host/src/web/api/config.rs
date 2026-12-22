@@ -37,7 +37,29 @@ fn apply_agent_to_env(agent: &Value) -> Result<usize, String> {
         return Err("agent 需为对象".into());
     };
     let mut n = 0;
+    // 双模式（0.3.0）：mode 先处理——与当前模式不同则把预设写进 env（PROMPT / AGENT_TOOLS_ALLOW /
+    // BASH_COMMAND_ALLOW，solo 会清掉 PROMPT 与 bash 白名单）。随后循环里显式给的字段可覆盖预设。
+    if let Some(v) = obj.get("mode") {
+        if !v.is_null() {
+            let Some(s) = v.as_str() else {
+                return Err("agent.mode 需为字符串（solo / dispatch）".into());
+            };
+            let Some(target) = config::normalize_mode(s) else {
+                return Err(format!("agent.mode 非法: {s}（可选 solo / dispatch）"));
+            };
+            let cur = std::env::var("AGENT_MODE").unwrap_or_default();
+            if !cur.eq_ignore_ascii_case(target) {
+                config::apply_mode_env(target)?;
+            } else {
+                std::env::set_var("AGENT_MODE", target);
+            }
+            n += 1;
+        }
+    }
     for (k, v) in obj {
+        if k == "mode" {
+            continue;
+        }
         // 数组型键先处理。null = 「不修改」（与下面落盘 merge 的 `if !v.is_null()` 同一条
         // 规则）：若此处把 null 当「清除 env」而落盘却保留旧值，就会出现「面板提交后收窄
         // 解除、重启后又回来」的分裂状态——比任一单一语义都糟。真正想清空就提交 `[]`
@@ -115,6 +137,15 @@ fn agent_config_view() -> Value {
         "llm_context_tokens": env_num("LLM_CONTEXT_TOKENS", 0),
         "no_progress_repeat_limit": env_num("NO_PROGRESS_REPEAT_LIMIT", 0),
         // 多专业 agent（P1）：人格与能力收窄视图。空字符串 → null，语义与名单一致。
+        // 工作模式（0.3.0）：dispatch = 调度台 + 任务 agent；solo = 单 agent 直接干活。
+        // env 未设时按当前 PROMPT / tools_allow 是否带调度特征推断，保证回显与行为一致。
+        "mode": std::env::var("AGENT_MODE").ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| {
+            let prompt_dispatch = std::env::var("PROMPT").map(|p| p.trim() == config::DISPATCH_PROMPT).unwrap_or(false);
+            let has_dispatch = std::env::var("AGENT_TOOLS_ALLOW")
+                .map(|v| v.split(',').any(|s| s.trim() == "dispatch_agent"))
+                .unwrap_or(false);
+            if prompt_dispatch || has_dispatch { config::MODE_DISPATCH } else { config::MODE_SOLO }.to_string()
+        }),
         "role": std::env::var("AGENT_ROLE").ok().filter(|s| !s.trim().is_empty()),
         "system_prompt_file": std::env::var("AGENT_SYSTEM_PROMPT_FILE").ok().filter(|s| !s.trim().is_empty()),
         // 具名模板名（assets prompts 的首行 `# name`），不是文件路径也不是正文。
@@ -470,7 +501,16 @@ pub(crate) async fn put_config(stream: &mut TcpStream, kernel: &Kernel, body: &[
         }
     }
     // agent 段（P5/E1）：数值轻校验 → env 热应用（失败即 400 不落盘）
+    // 双模式（0.3.0）：切换 mode 时把预设字段一起落盘（prompt / tools_allow / bash_allow），
+    // 保证 config.json 与运行时 env 一致；同模式保存（只改数值）不覆盖用户自定义白名单。
+    let mut mode_switched: Option<&'static str> = None;
     if let Some(agent) = agent {
+        if let Some(target) = agent.get("mode").and_then(Value::as_str).and_then(config::normalize_mode) {
+            let cur = std::env::var("AGENT_MODE").unwrap_or_default();
+            if !cur.eq_ignore_ascii_case(target) {
+                mode_switched = Some(target);
+            }
+        }
         if let Err(msg) = apply_agent_to_env(agent) {
             return json_resp(stream, 400, bad_request(msg, Some("agent"))).await;
         }
@@ -502,7 +542,32 @@ pub(crate) async fn put_config(stream: &mut TcpStream, kernel: &Kernel, body: &[
     // agent 段 merge（P5/E1）：逐字段替换（null 不覆盖），未知键原样保留（前向兼容）
     if let Some(agent) = agent.and_then(|a| a.as_object().cloned()) {
         let mut cur = cfg.get("agent").cloned().unwrap_or_else(|| json!({}));
+        if !cur.is_object() {
+            cur = json!({});
+        }
+        if let Some(target) = mode_switched {
+            if let Some(o) = cur.as_object_mut() {
+                if target == config::MODE_SOLO {
+                    // solo：清掉调度台人格与 bash 收窄（= 不设限），换成干活工具集
+                    o.remove("prompt");
+                    o.remove("bash_allow");
+                }
+            }
+            if target == config::MODE_SOLO {
+                cur["tools_allow"] = json!(config::SOLO_TOOLS_ALLOW);
+            } else {
+                cur["prompt"] = json!(config::DISPATCH_PROMPT);
+                cur["tools_allow"] = json!(config::DEFAULT_TOOLS_ALLOW);
+                cur["bash_allow"] = json!(config::DEFAULT_BASH_ALLOW);
+            }
+            cur["mode"] = json!(target);
+        }
         for (k, v) in agent {
+            // 同模式保存不把推断出的 mode 写死：老配置（靠 prompt/tools_allow 推断）一旦写入
+            // 显式 mode，下次启动就会按预设覆盖用户自定义的白名单。只有真正切换模式才落 mode。
+            if k == "mode" && mode_switched.is_none() {
+                continue;
+            }
             if !v.is_null() {
                 cur[k] = v;
             }
