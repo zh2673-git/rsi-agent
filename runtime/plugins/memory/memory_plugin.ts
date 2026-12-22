@@ -536,8 +536,41 @@ export const memoryPlugin: Plugin = {
       default: {
         // 事件日志（Phase 3-1）：trace.* 不需要会话消息状态，仅要求 session_id（上方已校验）
         if (op === "trace.append") {
-          const events = (payload.events ?? []) as unknown[];
+          let events = (payload.events ?? []) as unknown[];
           if (!Array.isArray(events) || events.length === 0) return err("events must be a non-empty array");
+          // ① 回执 outbox 幂等：带 dedupe_key 的事件只落一次（崩溃窗口重发不产生第二条气泡）。
+          // 仅对带 key 的批量扫一遍已有 trace（回执频率低）；普通事件不付这个代价。
+          const hasKey = events.some((e) => {
+            const k = e && (e as Record<string, unknown>).dedupe_key;
+            return typeof k === "string" && k.length > 0;
+          });
+          if (hasKey) {
+            const tf = traceFile(sessionId);
+            const seen = new Set<string>();
+            try {
+              const text = fs.readFileSync(tf, "utf8");
+              for (const line of text.split("\n")) {
+                if (!line.includes("dedupe_key")) continue;
+                try {
+                  const v = JSON.parse(line) as Record<string, unknown>;
+                  if (typeof v.dedupe_key === "string" && v.dedupe_key) seen.add(v.dedupe_key);
+                } catch {
+                  /* 半行写入容忍 */
+                }
+              }
+            } catch {
+              /* 尚无 trace 文件 */
+            }
+            events = events.filter((e) => {
+              const k = e && (e as Record<string, unknown>).dedupe_key;
+              if (typeof k === "string" && k) {
+                if (seen.has(k)) return false;
+                seen.add(k);
+              }
+              return true;
+            });
+            if (events.length === 0) return { ok: true, count: 0, deduped: true };
+          }
           fs.appendFileSync(traceFile(sessionId), events.map((e) => JSON.stringify(e)).join("\n") + "\n", "utf8");
           // Q 轮：UI 真相源事件同步进 sidecar（白名单投影，不复制全文/附件 b64）。
           appendSessionEvents(sessionId, events.map((e) => {

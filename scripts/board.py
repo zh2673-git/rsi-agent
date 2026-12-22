@@ -1705,6 +1705,52 @@ def _deliveries_for(task_id: str = "", delivery_id: str = "") -> list[dict]:
     return [v for v in _read_jsonl(p) if _match_entry(v, task_id, delivery_id)]
 
 
+def _handoff_state_for(delivery_id: str) -> dict | None:
+    """② 交接状态机最新状态（.rsi/handoff-state.jsonl，与 Rust dispatch.rs 同口径）。
+
+    状态集：queued → running → reported → delivered（另有 interrupted = 重启中断）。
+    与 `status` 分开：status 是投递结果，state 是「交接链上走到哪一步」。
+    """
+    if not delivery_id:
+        return None
+    for p in (board_path().parent / "handoff-state.jsonl",
+              workspace_root() / ".rsi" / "handoff-state.jsonl"):
+        if not p.is_file():
+            continue
+        latest = None
+        for v in _read_jsonl(p):
+            if str(v.get("delivery_id") or "") == delivery_id:
+                latest = v
+        if latest:
+            return latest
+    return None
+
+
+def _heartbeat_for(session_id: str, workspace: str = "") -> dict | None:
+    """③ 回合级心跳（.rsi/heartbeat/<session>.json，与 agent-loop heartbeat.rs 同口径）。
+
+    返回最新一份（`updated_ms` 最大）；读不到返回 None（调用方回退 trace mtime 判据）。
+    """
+    if not session_id:
+        return None
+    safe = "".join(c if (c.isalnum() or c in "._-") else "_" for c in session_id)
+    roots: list[Path] = []
+    if workspace:
+        roots.append(Path(workspace) / ".rsi" / "heartbeat")
+    roots.append(board_path().parent / "heartbeat")
+    roots.append(workspace_root() / ".rsi" / "heartbeat")
+    roots.append(data_root() / ".rsi" / "heartbeat")
+    best: dict | None = None
+    for r in roots:
+        try:
+            v = json.loads((r / f"{safe}.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(v, dict) and int(v.get("updated_ms") or 0) > int((best or {}).get("updated_ms") or 0):
+            best = v
+    return best
+
+
 def _instances_roots(handoff: dict | None = None) -> list[Path]:
     """候选实例根：env → 交接单里 host 写的编译期路径 → 常见部署位置（去重、只留存在的）。"""
     cands: list[Path] = []
@@ -1858,6 +1904,17 @@ def cmd_activity(args: argparse.Namespace) -> dict:
            "agent": dv.get("agent"), "session_id": session_id,
            "workspace": dv.get("workspace"), "status": status,
            "elapsed_ms": elapsed_ms, "trace_found": False}
+    # ② 交接状态机 + ③ 回合心跳（与 Rust 侧同一账本，读侧不再各算各的）。
+    hs = _handoff_state_for(str(out["delivery_id"] or ""))
+    out["handoff_state"] = hs.get("state") if hs else None
+    out["handoff_detail"] = hs.get("detail") if hs else None
+    hb = _heartbeat_for(session_id, str(dv.get("workspace") or ""))
+    out["heartbeat"] = hb
+    if hb:
+        hb_age = now_ms - int(hb.get("updated_ms") or 0)
+        prog_age = now_ms - int(hb.get("progress_ms") or 0)
+        out["stale"] = hb_age > 15_000
+        out["progressing"] = prog_age <= 180_000
     if not session_id:
         out["note"] = "派发记录没有 session_id，无法定位任务会话 trace"
         return out
@@ -1884,9 +1941,12 @@ def cmd_activity(args: argparse.Namespace) -> dict:
     out.update({
         "trace": str(trace),
         "trace_found": True,
-        "stale": bool(open_ and last_ts and now_ms - last_ts > 30_000),
         "activity": summary,
     })
+    # 有心跳就按心跳判 stale（长 LLM 调用不误报、空转读文件不误报 active）；
+    # 没有心跳才回退旧判据（trace 最后事件时间 > 30s）。
+    if "stale" not in out:
+        out["stale"] = bool(open_ and last_ts and now_ms - last_ts > 30_000)
     return out
 
 

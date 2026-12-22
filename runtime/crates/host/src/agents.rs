@@ -514,13 +514,16 @@ impl Plugin for AgentsPlugin {
         // v0.2.25：主宿主重启后恢复在办投递（补中断回执并唤醒调度会话，不静默丢单）。
         // 后台任务等 3s 让 memory/agent-loop 初始化完；任务实例的 WORKSPACE_ROOT 是用户
         // 项目，读不到主工作区的在办账，天然只在主宿主生效。
+        let host_for_recover = host.clone();
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_secs(3)).await;
-            let n = crate::dispatch::recover_inflight(Some(host)).await;
+            let n = crate::dispatch::recover_inflight(Some(host_for_recover)).await;
             if n > 0 {
                 tracing::warn!("主宿主重启：已恢复 {n} 条在办投递（补发中断回执并唤醒调度会话）");
             }
         });
+        // ① 回执 outbox worker：启动即重放 pending（覆盖重启），之后每 2s 扫到期项。
+        crate::outbox::spawn_worker(host);
         Ok(())
     }
     async fn on_event(&self, env: Envelope) -> KernelResult<Value> {

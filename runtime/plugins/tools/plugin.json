@@ -1,0 +1,17 @@
+{
+  "id": "tools",
+  "runtime": "python",
+  "script": "tools_plugin.py",
+  "capabilities": ["tools.exec"],
+  "concurrent": true,
+  "optional": false,
+  "env_preset": "tools",
+  "probe": {
+    "payload": {"op": "list"},
+    "timeout_secs": 30,
+    "label": "tools(py)",
+    "soft": false
+  },
+  "bash_sandbox": true,
+  "order": 30
+}

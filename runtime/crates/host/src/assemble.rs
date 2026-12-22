@@ -75,7 +75,8 @@ impl HostSpec {
             node_id: "react-agent".into(),
             // Q 轮：全局槽位可配（缺省 32；非法值回退缺省，assemble 单测断言不变）。
         max_total_inflight: std::env::var("AGENT_MAX_TOTAL_INFLIGHT").ok().and_then(|v| v.trim().parse::<usize>().ok()).filter(|n| *n >= 8 && *n <= 1024).unwrap_or(32),
-            plugins: vec![
+            plugins: {
+                let defaults = vec![
                 PluginSpec {
                     id: "memory".into(),
                     runtime: PluginRuntime::NodeTs,
@@ -144,12 +145,189 @@ impl HostSpec {
                     }),
                     bash_sandbox: false,
                 },
-            ],
+                ];
+                // 加载期自发现：`plugins/<dir>/plugin.json` 可禁用/覆盖/追加插件，不用改这里。
+                discover_plugins(cfg, defaults)
+            },
             max_rounds: cfg.max_rounds,
             warm_skill_tools: true,
             loop_policy: LoopPolicy::from_env(),
         }
     }
+}
+
+/// 加载期插件自发现（`plugins/<dir>/plugin.json`，DSH `cordis.patch.yml` 的最小等价物）：
+/// - `disabled: true` → 从装配清单里移除该插件（启停只改一行 JSON，不用重编译）；
+/// - 同 `id` → 覆盖默认 spec 的字段（缺省字段沿用默认）；
+/// - 新 `id` → 追加插件（`order` 决定顺序，缺省按目录名序排在默认插件之后）；
+/// - 目录里没有 `plugin.json` → 保持默认清单，行为与改造前逐项一致。
+fn discover_plugins(cfg: &HostConfig, defaults: Vec<PluginSpec>) -> Vec<PluginSpec> {
+    let mut entries: Vec<(u64, PluginSpec)> = defaults
+        .into_iter()
+        .map(|p| {
+            let order = match p.id.as_str() {
+                "memory" => 10,
+                "llm-adapter" => 20,
+                "tools" => 30,
+                "assets" => 40,
+                _ => 1000,
+            };
+            (order, p)
+        })
+        .collect();
+    let Ok(rd) = std::fs::read_dir(&cfg.plugins_dir) else {
+        return entries.into_iter().map(|(_, p)| p).collect();
+    };
+    let mut dirs: Vec<PathBuf> = rd
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.is_dir())
+        .collect();
+    dirs.sort();
+    let mut auto_order = 1000u64;
+    for dir in dirs {
+        let path = dir.join("plugin.json");
+        let Ok(text) = std::fs::read_to_string(&path) else { continue };
+        let d: Value = match serde_json::from_str(&text) {
+            Ok(v) => v,
+            Err(e) => {
+                tracing::warn!("plugin.json 解析失败（{}）: {e}", path.display());
+                continue;
+            }
+        };
+        let dir_name = dir.file_name().and_then(|s| s.to_str()).unwrap_or("").to_string();
+        let id = d
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or(dir_name);
+        if d.get("disabled").and_then(Value::as_bool).unwrap_or(false) {
+            entries.retain(|(_, p)| p.id != id);
+            continue;
+        }
+        let base = entries.iter().find(|(_, p)| p.id == id).map(|(_, p)| p.clone());
+        let Some(spec) = plugin_spec_from_json(cfg, &d, &id, &dir, base.as_ref(), &path) else { continue };
+        let order = match d.get("order").and_then(Value::as_u64) {
+            Some(o) => o,
+            None => match entries.iter().find(|(_, p)| p.id == id) {
+                Some((o, _)) => *o,
+                None => {
+                    auto_order += 1;
+                    auto_order
+                }
+            },
+        };
+        if let Some(pos) = entries.iter().position(|(_, p)| p.id == id) {
+            entries[pos] = (order, spec);
+        } else {
+            entries.push((order, spec));
+        }
+    }
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+    entries.into_iter().map(|(_, p)| p).collect()
+}
+
+/// 把一份 `plugin.json` 描述符解析成 `PluginSpec`（缺省字段沿用同 id 的默认 spec）。
+fn plugin_spec_from_json(
+    cfg: &HostConfig,
+    d: &Value,
+    id: &str,
+    dir: &std::path::Path,
+    base: Option<&PluginSpec>,
+    path: &std::path::Path,
+) -> Option<PluginSpec> {
+    let runtime = match d.get("runtime").and_then(Value::as_str).unwrap_or("python").trim() {
+        "node_ts" | "node-ts" | "node" | "ts" => PluginRuntime::NodeTs,
+        _ => PluginRuntime::Python,
+    };
+    let script = match d
+        .get("script")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(s) => {
+            let p = PathBuf::from(s);
+            if p.is_absolute() {
+                p
+            } else {
+                dir.join(p)
+            }
+        }
+        None => match base {
+            Some(b) => b.script.clone(),
+            None => {
+                tracing::warn!("plugin.json 缺 script（{}），跳过", path.display());
+                return None;
+            }
+        },
+    };
+    let mut env = match d.get("env_preset").and_then(Value::as_str).unwrap_or("") {
+        "llm" => cfg.llm_env(),
+        "tools" => {
+            let mut e = vec![("WORKSPACE_ROOT".to_string(), config::workspace_root())];
+            e.extend(cfg.passthrough_env());
+            e
+        }
+        "assets" => {
+            let mut e = cfg.passthrough_env();
+            e.push(("WORKSPACE_ROOT".to_string(), config::workspace_root()));
+            e
+        }
+        "none" => Vec::new(),
+        _ => base.map(|b| b.env.clone()).unwrap_or_default(),
+    };
+    if let Some(obj) = d.get("env").and_then(Value::as_object) {
+        for (k, v) in obj {
+            let val = match v.as_str() {
+                Some(s) => s.to_string(),
+                None => v.to_string(),
+            };
+            if let Some(slot) = env.iter_mut().find(|(ek, _)| ek == k) {
+                slot.1 = val;
+            } else {
+                env.push((k.clone(), val));
+            }
+        }
+    }
+    let probe = match d.get("probe") {
+        Some(Value::Null) | Some(Value::Bool(false)) => None,
+        Some(p) => {
+            let payload = p.get("payload").cloned().unwrap_or_else(|| json!({ "op": "ping" }));
+            let label = p
+                .get("label")
+                .and_then(Value::as_str)
+                .unwrap_or(id)
+                .replace("{llm_provider}", &cfg.llm_provider);
+            Some(ProbeSpec {
+                payload,
+                timeout_secs: p.get("timeout_secs").and_then(Value::as_u64).unwrap_or(30),
+                label,
+                soft: p.get("soft").and_then(Value::as_bool).unwrap_or(true),
+            })
+        }
+        None => base.and_then(|b| b.probe.clone()),
+    };
+    let capabilities = d
+        .get("capabilities")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
+        .unwrap_or_else(|| base.map(|b| b.capabilities.clone()).unwrap_or_default());
+    let flag = |key: &str, fallback: Option<bool>| -> bool {
+        d.get(key).and_then(Value::as_bool).or(fallback).unwrap_or(false)
+    };
+    Some(PluginSpec {
+        id: id.to_string(),
+        runtime,
+        script,
+        capabilities,
+        concurrent: flag("concurrent", base.map(|b| b.concurrent)),
+        env,
+        optional: flag("optional", base.map(|b| b.optional)),
+        probe,
+        bash_sandbox: flag("bash_sandbox", base.map(|b| b.bash_sandbox)),
+    })
 }
 
 /// 按 spec 装配：按需探测解释器 → 并行 spawn → 注册（可选插件失败 warn）→ 并行探测
@@ -418,6 +596,33 @@ mod tests {
         assert!(spec.plugins[1].probe.as_ref().unwrap().soft);
         assert!(spec.plugins[3].probe.as_ref().unwrap().soft);
         assert!(spec.warm_skill_tools);
+    }
+
+    /// 加载期自发现：plugin.json 可禁用默认插件、覆盖字段、追加新插件（按 order 排序）。
+    #[test]
+    fn plugin_json_can_disable_override_and_add_plugins() {
+        let dir = std::env::temp_dir().join(format!("rsi-plugins-discover-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("memory")).unwrap();
+        std::fs::create_dir_all(dir.join("extra")).unwrap();
+        std::fs::write(dir.join("memory").join("plugin.json"), r#"{"id":"memory","disabled":true}"#).unwrap();
+        std::fs::write(
+            dir.join("extra").join("plugin.json"),
+            r#"{"id":"extra","runtime":"python","script":"extra_plugin.py","capabilities":["extra.cap"],"concurrent":true,"env":{"FOO":"bar"},"probe":{"payload":{"op":"ping"},"timeout_secs":5,"label":"extra(py)","soft":true},"order":50}"#,
+        )
+        .unwrap();
+        let mut cfg = HostConfig::from_env();
+        cfg.plugins_dir = dir.clone();
+        let spec = HostSpec::from_env(&cfg);
+        let ids: Vec<&str> = spec.plugins.iter().map(|p| p.id.as_str()).collect();
+        assert!(!ids.contains(&"memory"), "disabled 的插件不应装配: {ids:?}");
+        assert_eq!(ids, ["llm-adapter", "tools", "assets", "extra"], "默认插件保留 + 新插件按 order 排: {ids:?}");
+        let extra = spec.plugins.iter().find(|p| p.id == "extra").unwrap();
+        assert_eq!(extra.script, dir.join("extra").join("extra_plugin.py"));
+        assert_eq!(extra.env, vec![("FOO".to_string(), "bar".to_string())]);
+        assert!(extra.concurrent);
+        assert_eq!(extra.probe.as_ref().unwrap().timeout_secs, 5);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

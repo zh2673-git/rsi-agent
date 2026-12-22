@@ -1,0 +1,17 @@
+{
+  "id": "assets",
+  "runtime": "python",
+  "script": "assets_plugin.py",
+  "capabilities": ["assets.registry"],
+  "concurrent": false,
+  "optional": true,
+  "env_preset": "assets",
+  "probe": {
+    "payload": {"op": "skills.list"},
+    "timeout_secs": 30,
+    "label": "assets(py)",
+    "soft": true
+  },
+  "bash_sandbox": false,
+  "order": 40
+}

@@ -22,6 +22,9 @@ const MAX_TEXT_BYTES: usize = 64 * 1024;
 const MAX_K409_RETRIES: u32 = 120;
 /// 死信留痕（相对工作区根）：只追加，便于事后查「哪项为何没被消费」。
 const DEAD_LETTER_PATH: &str = ".rsi/queue-dead-letter.jsonl";
+/// ① 入队幂等账（相对工作区根）：回执 outbox 重发时按 `dedupe_key` 去重，
+/// 跨进程重启也生效（内存队列重启即失，只靠内存判重会重复唤醒）。
+const DEDUPE_PATH: &str = ".rsi/queue-dedupe.jsonl";
 
 #[derive(Clone)]
 pub struct QueueItem {
@@ -29,6 +32,33 @@ pub struct QueueItem {
     pub text: String,
     pub attachments: Option<Value>,
     pub target: String,
+    /// ① 幂等键（回执唤醒 `<delivery_id>:wake`）；普通入队为 None。
+    pub dedupe_key: Option<String>,
+}
+
+fn dedupe_file() -> std::path::PathBuf {
+    // 单测隔离到临时目录：避免 cargo test 继承宿主 env 或 cwd 时把测试键写进真实 `.rsi/`。
+    if cfg!(test) {
+        return std::env::temp_dir().join("rsi-queue-dedupe-test.jsonl");
+    }
+    let root = std::env::var("WORKSPACE_ROOT").unwrap_or_else(|_| ".".into());
+    std::path::Path::new(&root).join(DEDUPE_PATH)
+}
+
+fn dedupe_seen(key: &str) -> bool {
+    let Ok(text) = std::fs::read_to_string(dedupe_file()) else { return false };
+    text.lines().any(|l| l.trim() == key)
+}
+
+fn remember_dedupe(key: &str) {
+    let p = dedupe_file();
+    if let Some(parent) = p.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&p) {
+        let _ = writeln!(f, "{}", key);
+    }
 }
 
 struct SessionQueue {
@@ -71,24 +101,53 @@ pub fn mark_active(sid: &str, v: bool) {
 }
 
 /// 入队。返回 (id, position)；steer 且当前有在途 chat → 进软注入缓冲（position=0）。
-pub fn enqueue(sid: &str, text: String, attachments: Option<Value>, target: &str) -> Result<(String, usize), String> {
+/// 带 `dedupe_key` 且已见过（内存队列或 `.rsi/queue-dedupe.jsonl`）→ 返回 `("deduped", 0)`。
+pub fn enqueue(
+    sid: &str,
+    text: String,
+    attachments: Option<Value>,
+    target: &str,
+    dedupe_key: Option<String>,
+) -> Result<(String, usize), String> {
     if text.len() > MAX_TEXT_BYTES {
         return Err("message 超过 64KB 上限".into());
     }
+    let dedupe_key = dedupe_key.map(|k| k.trim().to_string()).filter(|k| !k.is_empty());
     let id = new_id();
     let mut m = lock();
+    if let Some(k) = dedupe_key.as_deref() {
+        let in_mem = m
+            .get(sid)
+            .map(|s| s.items.iter().any(|i| i.dedupe_key.as_deref() == Some(k)))
+            .unwrap_or(false);
+        if in_mem || dedupe_seen(k) {
+            return Ok(("deduped".into(), 0));
+        }
+    }
     let s = m.entry(sid.to_string()).or_default();
     if target == "steer" && s.active {
         if s.steers.len() >= MAX_ITEMS_PER_SESSION {
             return Err("队列已满（20 条上限）".into());
         }
         s.steers.push(text);
+        if let Some(k) = dedupe_key.as_deref() {
+            remember_dedupe(k);
+        }
         return Ok((id, 0));
     }
     if s.items.len() >= MAX_ITEMS_PER_SESSION {
         return Err("队列已满（20 条上限）".into());
     }
-    s.items.push_back(QueueItem { id: id.clone(), text, attachments, target: "followup".into() });
+    s.items.push_back(QueueItem {
+        id: id.clone(),
+        text,
+        attachments,
+        target: "followup".into(),
+        dedupe_key,
+    });
+    if let Some(k) = s.items.back().and_then(|i| i.dedupe_key.as_deref()) {
+        remember_dedupe(k);
+    }
     Ok((id, s.items.len()))
 }
 
@@ -100,7 +159,7 @@ pub fn leftover_steers_to_followup(sid: &str) {
     let texts = std::mem::take(&mut s.steers);
     for t in texts.into_iter().rev() {
         if s.items.len() < MAX_ITEMS_PER_SESSION {
-            s.items.push_front(QueueItem { id: new_id(), text: t, attachments: None, target: "followup".into() });
+            s.items.push_front(QueueItem { id: new_id(), text: t, attachments: None, target: "followup".into(), dedupe_key: None });
         }
     }
 }
@@ -273,7 +332,7 @@ mod tests {
     use super::*;
 
     fn item(id: &str) -> QueueItem {
-        QueueItem { id: id.into(), text: "x".into(), attachments: None, target: "followup".into() }
+        QueueItem { id: id.into(), text: "x".into(), attachments: None, target: "followup".into(), dedupe_key: None }
     }
 
     #[test]
@@ -287,7 +346,7 @@ mod tests {
     fn push_front_keeps_item_and_pump_can_reacquire() {
         let sid = "test-bug2-requeue";
         let _ = lock().remove(sid);
-        assert!(enqueue(sid, "a".into(), None, "followup").is_ok());
+        assert!(enqueue(sid, "a".into(), None, "followup", None).is_ok());
         assert!(should_spawn_pump(sid));
         let it = next_item(sid).expect("item present");
         assert!(push_front(sid, it));
@@ -296,8 +355,25 @@ mod tests {
         assert_eq!(status(sid)["pending"].as_array().map(|a| a.len()), Some(1));
         let _ = next_item(sid);
         assert!(next_item(sid).is_none()); // 空队列清泵
-        assert!(enqueue(sid, "b".into(), None, "followup").is_ok());
+        assert!(enqueue(sid, "b".into(), None, "followup", None).is_ok());
         assert!(should_spawn_pump(sid)); // 可重新获得消费者——不永久停摆
+        let _ = clear(sid);
+        let _ = lock().remove(sid);
+    }
+
+    #[test]
+    fn dedupe_key_prevents_second_enqueue() {
+        let sid = "test-dedupe-key";
+        let _ = lock().remove(sid);
+        let key = format!("dlv-test:{}:wake", std::process::id());
+        let (id1, pos1) = enqueue(sid, "first".into(), None, "followup", Some(key.clone())).unwrap();
+        assert_eq!(pos1, 1);
+        let (id2, pos2) = enqueue(sid, "second".into(), None, "followup", Some(key)).unwrap();
+        assert_eq!(id2, "deduped", "同 dedupe_key 不得入队第二次");
+        assert_eq!(pos2, 0);
+        assert_ne!(id1, id2);
+        let pend = status(sid)["pending"].as_array().unwrap().clone();
+        assert_eq!(pend.len(), 1);
         let _ = clear(sid);
         let _ = lock().remove(sid);
     }
@@ -307,7 +383,7 @@ mod tests {
         let sid = "test-bug2-full";
         let _ = lock().remove(sid);
         for i in 0..MAX_ITEMS_PER_SESSION {
-            assert!(enqueue(sid, format!("i{}", i), None, "followup").is_ok());
+            assert!(enqueue(sid, format!("i{}", i), None, "followup", None).is_ok());
         }
         assert!(!push_front(sid, item("overflow")));
         let pend = status(sid)["pending"].as_array().unwrap().clone();

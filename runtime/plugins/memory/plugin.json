@@ -1,0 +1,17 @@
+{
+  "id": "memory",
+  "runtime": "node_ts",
+  "script": "memory_plugin.ts",
+  "capabilities": ["memory.session", "session.trace"],
+  "concurrent": false,
+  "optional": false,
+  "env_preset": "none",
+  "probe": {
+    "payload": {"op": "get", "session_id": "__probe__"},
+    "timeout_secs": 30,
+    "label": "memory(ts)",
+    "soft": false
+  },
+  "bash_sandbox": false,
+  "order": 10
+}

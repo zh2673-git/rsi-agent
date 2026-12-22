@@ -1,0 +1,17 @@
+{
+  "id": "llm-adapter",
+  "runtime": "python",
+  "script": "llm_plugin.py",
+  "capabilities": ["llm.chat"],
+  "concurrent": true,
+  "optional": false,
+  "env_preset": "llm",
+  "probe": {
+    "payload": {"op": "chat", "messages": [{"role": "user", "content": "ping"}]},
+    "timeout_secs": 8,
+    "label": "llm-adapter(py, provider={llm_provider})",
+    "soft": true
+  },
+  "bash_sandbox": false,
+  "order": 20
+}

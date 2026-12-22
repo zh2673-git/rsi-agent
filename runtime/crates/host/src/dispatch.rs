@@ -122,6 +122,10 @@ struct Delivery {
     blocked_by: Option<String>,
     /// T-29 预留：谁停的这一单（`POST /api/dispatch/stop` 写）；没被停即 None。
     stopped_by: Option<String>,
+    /// ② 交接状态机（落盘 `.rsi/handoff-state.jsonl`）：`queued → running → reported → delivered`。
+    /// 与 `status` 分开：status 是投递结果（pending/running/done/failed/timeout），
+    /// handoff_state 是「这一单在交接链上走到哪一步」。
+    handoff_state: String,
     /// P1-B②：**实际开始投递**那一刻的 epoch 毫秒；`0` = 还没开始投递
     /// （`pending` 排队中，或这一单没走到 `start()`）。与 `created_ms`（登记时刻）
     /// 分开：排队等待的时间不算「跑了多久」，耗时只能从 started_ms 起算。
@@ -145,14 +149,22 @@ impl Delivery {
     }
 
     fn to_json(&self) -> Value {
-        // T-31：stale / ui_state 在快照时派生（取决于当前时间与目标 turn 文件）。
-        let ui = self.ui_state();
+        // T-31：stale / ui_state 在快照时派生（取决于当前时间与目标 turn 文件/心跳）。
+        let now = now_ms();
+        let hb = latest_heartbeat(self);
+        let ui = self.ui_state_with(now, hb.as_ref());
         let mut v = json!({
             "delivery_id": self.delivery_id,
             "agent": self.agent,
             "session_id": self.session_id,
             "workspace": self.workspace,
             "status": self.status.as_str(),
+            "handoff_state": self.handoff_state,
+            "next_action": if self.status.is_open() {
+                Value::Null
+            } else {
+                json!(next_action(self.status.as_str()))
+            },
             "elapsed_ms": self.elapsed_ms(),
             "created_ms": self.created_ms,
             // P1-B②：两个键**稳定出现**（缺值也有键，读侧不必判 undefined）。
@@ -177,6 +189,27 @@ impl Delivery {
             "stale": ui.0,
             "ui_state": ui.1,
         });
+        // ③ 回合级心跳字段：稳定出现（无心跳即 null），读侧/看板不必判缺键。
+        let (hb_at, hb_phase, hb_step, hb_tool, progressing) = match hb.as_ref() {
+            Some(h) => (
+                h.get("updated_ms").cloned().unwrap_or(Value::Null),
+                h.get("phase").cloned().unwrap_or(Value::Null),
+                h.get("step").cloned().unwrap_or(Value::Null),
+                h.get("last_tool").cloned().unwrap_or(Value::Null),
+                {
+                    let p = h.get("progress_ms").and_then(Value::as_u64).unwrap_or(0);
+                    Value::Bool(p > 0 && now.saturating_sub(p) <= heartbeat_progress_ms())
+                },
+            ),
+            None => (Value::Null, Value::Null, Value::Null, Value::Null, Value::Null),
+        };
+        if let Some(obj) = v.as_object_mut() {
+            obj.insert("heartbeat_at".into(), hb_at);
+            obj.insert("heartbeat_phase".into(), hb_phase);
+            obj.insert("heartbeat_step".into(), hb_step);
+            obj.insert("heartbeat_last_tool".into(), hb_tool);
+            obj.insert("progressing".into(), progressing);
+        }
         if let Some(e) = &self.error {
             v["error"] = e.clone();
         }
@@ -197,18 +230,36 @@ impl Delivery {
     ///   - `running`/`idle`/其它 → 取「最后活动时间」= max(trace 文件 mtime, turn 文件 mtime,
     ///     turn.started_at, started_ms)，超过 STALE_MS（缺省 30s）即 `stale=true`；
     ///   - 读不到 turn 文件（跨机 / 未落盘）→ `stale=false, ui_state=unknown`（不抛错、不瞎判）。
+    #[cfg(test)]
     fn ui_state(&self) -> (bool, &'static str) {
         self.ui_state_at(now_ms())
     }
 
     /// T-31：与 [`Delivery::ui_state`] 同口径，但「现在」由调用方给（单测可注入未来时刻，
     /// 不必改文件 mtime 就能验 stale 分支）。
+    #[cfg(test)]
     fn ui_state_at(&self, now: u64) -> (bool, &'static str) {
+        let hb = latest_heartbeat(self);
+        self.ui_state_with(now, hb.as_ref())
+    }
+
+    /// ③ 心跳优先的判定核心（`hb` 由调用方预读，避免同一次快照读两遍文件）。
+    fn ui_state_with(&self, now: u64, hb: Option<&Value>) -> (bool, &'static str) {
         if !self.status.is_open() {
             return (false, self.status.as_str());
         }
         if self.status == Status::Pending {
             return (false, "queued");
+        }
+        // 有回合心跳就按心跳判活：活着 = active，断了 = stale。
+        // 不再被 trace mtime 误导——长 LLM 调用期间 trace 不追加事件（旧判据误报 stale），
+        // 空转反复读文件时 mtime 却是新的（旧判据误报 active）。
+        if let Some(h) = hb {
+            let ts = h.get("updated_ms").and_then(Value::as_u64).unwrap_or(0);
+            if ts > 0 && now.saturating_sub(ts) <= heartbeat_stale_ms() {
+                return (false, "active");
+            }
+            return (true, "stale");
         }
         let Some((turn, turn_mtime)) = latest_turn(&self.workspace, &self.session_id) else {
             return (false, "unknown");
@@ -232,6 +283,62 @@ fn stale_ms() -> u64 {
         .and_then(|v| v.trim().parse::<u64>().ok())
         .filter(|n| *n >= 1_000)
         .unwrap_or(30_000)
+}
+
+/// ③ 心跳目录候选：主进程落在 WORKSPACE_ROOT，实例显式传 RSI_HOME（代码根），
+/// 两处都看一遍、取 `updated_ms` 最新的那份（同会话 id 全局唯一，不会串）。
+fn heartbeat_candidates(d: &Delivery) -> Vec<std::path::PathBuf> {
+    let safe: String = d
+        .session_id
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') { c } else { '_' })
+        .collect();
+    let file = format!("{safe}.json");
+    let mut out = vec![
+        crate::config::rsi_home().join(".rsi").join("heartbeat").join(&file),
+        std::path::Path::new(&d.workspace).join(".rsi").join("heartbeat").join(&file),
+    ];
+    if let Ok(root) = std::env::var("WORKSPACE_ROOT") {
+        if !root.trim().is_empty() {
+            out.push(std::path::Path::new(&root).join(".rsi").join("heartbeat").join(&file));
+        }
+    }
+    out
+}
+
+/// ③ 读目标会话最新的一份心跳文件（读不到 / 坏 JSON 一律跳过）。
+fn latest_heartbeat(d: &Delivery) -> Option<Value> {
+    let mut best: Option<(u64, Value)> = None;
+    for p in heartbeat_candidates(d) {
+        let Ok(text) = std::fs::read_to_string(&p) else { continue };
+        let Ok(v) = serde_json::from_str::<Value>(&text) else { continue };
+        let ts = v.get("updated_ms").and_then(Value::as_u64).unwrap_or(0);
+        if ts == 0 {
+            continue;
+        }
+        if best.as_ref().map(|(t, _)| ts > *t).unwrap_or(true) {
+            best = Some((ts, v));
+        }
+    }
+    best.map(|(_, v)| v)
+}
+
+/// ③ 心跳缺失多久判 stale（缺省 15s；ticker 5s 一刷，容忍两次漏刷）。
+fn heartbeat_stale_ms() -> u64 {
+    std::env::var("RSI_HEARTBEAT_STALE_MS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|n| *n >= 1_000)
+        .unwrap_or(15_000)
+}
+
+/// ③ 心跳还在但多久没进展判「空转」（缺省 180s；覆盖一次长 LLM 调用）。
+fn heartbeat_progress_ms() -> u64 {
+    std::env::var("RSI_HEARTBEAT_PROGRESS_MS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|n| *n >= 1_000)
+        .unwrap_or(180_000)
 }
 
 /// T-31：目标工作区 `.rsi/turns/` 里该会话**最新**的一个 turn 文件（按 mtime 倒序找）。
@@ -451,6 +558,7 @@ pub(crate) fn begin_with_id(plan: &DispatchPlan, delivery_id: String) -> String 
         wait_ms: 0,
         blocked_by: None,
         stopped_by: None,
+        handoff_state: "queued".to_string(),
         // P1-B②：登记时还没开始投递 → 0；预算原样从 plan 带过来（agents.rs 已按
         // DEFAULT_DISPATCH_TIMEOUT_MS / MAX_DISPATCH_TIMEOUT_MS 归一）。
         started_ms: 0,
@@ -489,8 +597,11 @@ pub(crate) fn begin_with_id(plan: &DispatchPlan, delivery_id: String) -> String 
         "origin_session": plan.origin_session.clone(),
         "task_id": plan.task_id.clone(),
         "timeout_ms": plan.timeout_ms,
+        "lane": plan.lane(),
         "created_ms": now_ms(),
     }));
+    // ② 交接状态机：登记即 queued。
+    append_handoff_state(&delivery_id, "queued", None);
     delivery_id
 }
 
@@ -520,6 +631,10 @@ pub(crate) fn set_status(
             "delivery_id": delivery_id,
             "started_ms": d.started_ms,
         }));
+        // ② 交接状态机：开始投递 = running。
+        let ev = handoff_state_line(delivery_id, "running", &d.agent, &d.session_id, d.task_id.as_deref(), &d.lane, None);
+        persist_handoff_state(&ev);
+        d.handoff_state = "running".to_string();
     }
     // T-28：只要离开 pending 就是「离队」——排位归 0、不再被谁挡住，
     // 等待时长定格为 started_ms - enqueued_ms（没开始投递过就按现在算）。
@@ -545,6 +660,25 @@ pub(crate) fn set_status(
             "status": status.as_str(),
             "finished_ms": now_ms(),
         }));
+        // ② 交接状态机：结果已定 = reported（结果 status + 下一步建议动作放 detail；
+        // delivered 由 outbox 回执送达后写）。
+        let detail = json!({
+            "status": status.as_str(),
+            "next_action": next_action(status.as_str()),
+        });
+        let ev = handoff_state_line(
+            delivery_id,
+            "reported",
+            &d.agent,
+            &d.session_id,
+            d.task_id.as_deref(),
+            &d.lane,
+            Some(detail),
+        );
+        persist_handoff_state(&ev);
+        if d.handoff_state != "delivered" {
+            d.handoff_state = "reported".to_string();
+        }
     }
     // 淘汰最旧的已结束条目；在办条目一条都不动（否则用户看不到正在跑的活）。
     let mut closed: Vec<(u64, String)> = map
@@ -633,8 +767,10 @@ pub(crate) fn lanes() -> Vec<Value> {
 /// 写回自己的登记项——左栏据此显示「排队第 N 位，等 dlv-xxx」，不必自己算排位。
 /// 只看 registry，不探活、不改状态。返回 false 表示我自己被淘汰（取消），调用方应直接结束。
 pub(crate) async fn wait_for_turn(agent: &str, lane: &str, my_delivery_id: &str) -> bool {
+    // ② 排队状态落盘：只在排位/挡我的那单变化时写一次（不随 250ms 轮询刷账）。
+    let mut last_queued: Option<(usize, Option<String>)> = None;
     loop {
-        let blocker = {
+        let (blocker, position) = {
             let Ok(mut map) = registry().lock() else { return true };
             let Some(mine) = map.get(my_delivery_id) else { return false };
             // T-29：排队期间被 stop（已标 failed）→ 不再放行，直接让调用方收尾。
@@ -655,15 +791,29 @@ pub(crate) async fn wait_for_turn(agent: &str, lane: &str, my_delivery_id: &str)
                 .map(|d| (d.ordinal, d.delivery_id.clone()))
                 .collect();
             ahead.sort();
+            let position = ahead.len();
             let blocker = ahead.first().map(|(_, id)| id.clone());
             if let Some(m) = map.get_mut(my_delivery_id) {
-                m.position = ahead.len();
+                m.position = position;
                 m.blocked_by = blocker.clone();
                 m.wait_ms = now_ms().saturating_sub(my_enqueued);
             }
-            blocker
+            (blocker, position)
         };
         if blocker.is_none() { return true; }
+        if last_queued.as_ref() != Some(&(position, blocker.clone())) {
+            append_handoff_state(
+                my_delivery_id,
+                "queued",
+                Some(json!({
+                    "position": position,
+                    "blocked_by": blocker,
+                    "lane": lane,
+                })),
+            );
+            set_registry_handoff_state(my_delivery_id, "queued");
+            last_queued = Some((position, blocker.clone()));
+        }
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
 }
@@ -822,7 +972,7 @@ fn append_lock() -> &'static Mutex<()> {
 
 /// 台账根目录：生产用 WORKSPACE_ROOT；单测隔离到临时目录，避免 cargo test 继承
 /// 宿主 WORKSPACE_ROOT 时把单测夹具（worker-a / t-*）写进真实 `.rsi/` 台账。
-fn ledger_root() -> String {
+pub(crate) fn ledger_root() -> String {
     if cfg!(test) {
         if let Ok(p) = std::env::var("RSI_TEST_LEDGER_DIR") {
             if !p.trim().is_empty() {
@@ -915,6 +1065,113 @@ fn append_transcript(entry: Value) {
         let _ = writeln!(f, "{}", entry);
     } else {
         tracing::warn!(target: "dispatch", "人话交接账落盘失败");
+    }
+}
+
+/// ② 交接状态事件行（`delivery_id` 维度的状态迁移；append-only 一行一条）。
+fn handoff_state_line(
+    delivery_id: &str,
+    state: &str,
+    agent: &str,
+    session_id: &str,
+    task_id: Option<&str>,
+    lane: &str,
+    detail: Option<Value>,
+) -> Value {
+    let mut ev = json!({
+        "ts": now_ms(),
+        "delivery_id": delivery_id,
+        "state": state,
+        "agent": agent,
+        "session_id": session_id,
+        "task_id": task_id,
+        "lane": lane,
+    });
+    if let Some(d) = detail {
+        ev["detail"] = d;
+    }
+    ev
+}
+
+/// ② 交接状态落盘（`.rsi/handoff-state.jsonl`，append-only）。失败只 warn，不阻断投递。
+fn persist_handoff_state(ev: &Value) {
+    let path = std::path::Path::new(&ledger_root()).join(".rsi/handoff-state.jsonl");
+    if let Some(p) = path.parent() {
+        let _ = std::fs::create_dir_all(p);
+    }
+    let _guard = append_lock().lock();
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        let _ = writeln!(f, "{}", ev);
+    } else {
+        tracing::warn!(target: "dispatch", "交接状态落盘失败");
+    }
+}
+
+/// ② 交接状态落盘（按登记表补全 agent/session/task/lane；登记表无此单时字段留空）。
+pub(crate) fn append_handoff_state(delivery_id: &str, state: &str, detail: Option<Value>) {
+    let info = registry().lock().ok().and_then(|m| {
+        m.get(delivery_id).map(|d| {
+            (d.agent.clone(), d.session_id.clone(), d.task_id.clone(), d.lane.clone())
+        })
+    });
+    let (agent, session_id, task_id, lane) = info.unwrap_or_default();
+    let ev = handoff_state_line(delivery_id, state, &agent, &session_id, task_id.as_deref(), &lane, detail);
+    persist_handoff_state(&ev);
+}
+
+/// ② 交接状态落盘（字段由调用方给——重启恢复路径登记表里没有这一单）。
+pub(crate) fn append_handoff_state_fields(
+    delivery_id: &str,
+    state: &str,
+    agent: &str,
+    session_id: &str,
+    task_id: Option<&str>,
+    lane: &str,
+    detail: Option<Value>,
+) {
+    let ev = handoff_state_line(delivery_id, state, agent, session_id, task_id, lane, detail);
+    persist_handoff_state(&ev);
+}
+
+/// ② 更新登记表里的交接状态（不存在则忽略；不动落盘账，落盘走 `append_handoff_state`）。
+fn set_registry_handoff_state(delivery_id: &str, state: &str) {
+    if let Ok(mut map) = registry().lock() {
+        if let Some(d) = map.get_mut(delivery_id) {
+            d.handoff_state = state.to_string();
+        }
+    }
+}
+
+/// ② outbox 两步回执都送达后回调：登记项推进到 `delivered` + 落盘状态迁移。
+pub(crate) fn record_delivered(delivery_id: &str) {
+    let mut need = true;
+    if let Ok(mut map) = registry().lock() {
+        if let Some(d) = map.get_mut(delivery_id) {
+            if d.handoff_state == "delivered" {
+                need = false;
+            }
+            d.handoff_state = "delivered".to_string();
+        }
+    }
+    if need {
+        append_handoff_state(delivery_id, "delivered", None);
+    }
+}
+
+/// ② outbox 重试耗尽后回调：交接状态推进到 `dead`（回执永久未送达，留审计）。
+pub(crate) fn record_delivery_dead(delivery_id: &str, step: &str) {
+    let mut need = true;
+    if let Ok(mut map) = registry().lock() {
+        if let Some(d) = map.get_mut(delivery_id) {
+            if d.handoff_state == "dead" {
+                need = false;
+            }
+            d.handoff_state = "dead".to_string();
+        }
+    }
+    if need {
+        append_handoff_state(delivery_id, "dead", Some(json!({ "step": step })));
     }
 }
 
@@ -1076,41 +1333,86 @@ fn receipt_target_session(origin_session: &str, item: &Value) -> String {
 /// （`receipt_target_session`；前端按该会话的 SSE 渲染回执卡）；② 发起方（调度台）会话
 /// 只 `queue/enqueue` 一条**一行指针**（`wake_text`）唤醒调度 agent——正文不再铺进主对话。
 ///
-/// 两步都**不重试**：trace 写失败只是少一条气泡（`tracing::warn` 留痕），
-/// 队列写失败说明 agent-loop 不可用，重试也只会堆更多失败——把原因留在日志里比静默重试好查。
+/// ① 耐久投递（outbox）：两步各写一条 outbox item 落盘（`.rsi/outbox.jsonl`），
+/// 立即尝试一次，失败由后台 worker 指数退避重试、重启后重放；两步都带 `dedupe_key`
+/// （`<delivery_id>:body` / `<delivery_id>:wake`），重发不产生第二条气泡/第二次唤醒。
+/// 两步都送达后由 outbox 回调 `record_delivered`，交接状态机推进到 `delivered`。
 pub(crate) async fn notify_origin(host: &Arc<dyn HostApi>, origin_session: &str, item: &Value) {
+    let delivery_id = item
+        .get("delivery_id")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
     if origin_session.trim().is_empty() {
+        // 以前静默 return（回执无声消失）；现在记一条死信留审计，日志同样 warn。
+        tracing::warn!(
+            target: "dispatch",
+            delivery_id = %delivery_id,
+            "回执无法投递：origin_session 为空，已记 outbox 死信"
+        );
+        crate::outbox::record_unroutable(&delivery_id, "origin_session_empty");
+        // ② 交接状态机：无发起方 = 不可投递（终态，重启补账不再反复尝试）。
+        append_handoff_state(
+            &delivery_id,
+            "unroutable",
+            Some(json!({ "reason": "origin_session_empty" })),
+        );
+        set_registry_handoff_state(&delivery_id, "unroutable");
         return;
     }
     // ① 正文 → 对接会话（P1-A：不再是发起方会话）。
     let body_session = receipt_target_session(origin_session, item);
-    if let Err(e) = host
-        .call_plugin(Envelope::new(
-            PluginId::new("memory"),
-            json!({
-                "op": "trace.append",
-                "session_id": body_session,
-                "events": [receipt_event(item)],
-            }),
-        ))
-        .await
-    {
-        tracing::warn!("回执正文写入对接会话 trace 失败（会话 {body_session}）: {e}");
-    }
+    let body_key = format!("{delivery_id}:body");
+    let mut ev = receipt_event(item);
+    ev["dedupe_key"] = json!(body_key);
+    crate::outbox::enqueue(
+        &delivery_id,
+        "body",
+        &body_session,
+        "memory",
+        json!({
+            "op": "trace.append",
+            "session_id": body_session,
+            "events": [ev],
+        }),
+    );
     // ② 唤醒：发起方会话的队列里只有一行指针（正文在上面那条 trace 里）。
-    if let Err(e) = host
-        .call_plugin(Envelope::new(
-            PluginId::new("agent-loop"),
-            json!({
-                "op": "queue/enqueue",
-                "session_id": origin_session,
-                "user_text": wake_text(item),
-                "target": "followup",
-            }),
-        ))
-        .await
-    {
-        tracing::warn!("回执唤醒调度会话失败（会话 {origin_session}）: {e}");
+    let wake_key = format!("{delivery_id}:wake");
+    let status = item.get("status").and_then(Value::as_str).unwrap_or("");
+    crate::outbox::enqueue(
+        &delivery_id,
+        "wake",
+        origin_session,
+        "agent-loop",
+        json!({
+            "op": "queue/enqueue",
+            "session_id": origin_session,
+            "user_text": wake_text(item),
+            "target": "followup",
+            "dedupe_key": wake_key,
+            // ② 结构化交接数据：与 wake_text 同源（状态机推导），供消费侧/后续数据化使用。
+            "handoff": {
+                "delivery_id": delivery_id,
+                "state": "reported",
+                "status": status,
+                "next_action": next_action(status),
+            },
+        }),
+    );
+    // 立即尝试一次（快路径）；失败的留给 worker 每 2s 兜底重试。
+    crate::outbox::flush_due(host).await;
+}
+
+/// ② 交接状态机 → 下一步建议动作（规则数据化第一步）。
+///
+/// 由 `status` 推导：落进 handoff-state 的 `reported` detail，随 outbox 的 wake payload
+/// 以结构化字段下发，`wake_text` 只负责把它念出来——以后调规则改这里，不用改提示词。
+fn next_action(status: &str) -> &'static str {
+    match status {
+        "done" => "先与目标 agent 核对用户的初始需求，能自行拍板就继续推进（不中途问用户），再统一汇总",
+        "failed" => "看错误明细决定是否用同一 session_id 续单；能自行拍板就继续推进（不中途问用户），给出最终结果前先核对初始需求",
+        "timeout" => "先查 activity/看板确认对面是否仍在跑，不重试、不重派、不回落本机；能自行拍板就继续推进（不中途问用户），给出最终结果前先核对初始需求",
+        _ => "核对用户的初始需求后再推进；能自行拍板就继续推进（不中途问用户）",
     }
 }
 
@@ -1171,12 +1473,19 @@ fn wake_text(item: &Value) -> String {
             text.push_str(&format!("｜回执摘要：{}", brief.trim()));
         }
     }
-    text.push_str(
+    // ② 规则数据化：建议动作来自状态机（item.next_action 优先，缺省按 status 推导），
+    // 不再在提示词里硬写一段长规则；只有无推荐选项或动作不可逆时才转告用户。
+    let action = item
+        .get("next_action")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| next_action(item.get("status").and_then(Value::as_str).unwrap_or("")).to_string());
+    text.push_str(&format!(
         "｜正文已落对接会话 trace 与交接账（python scripts/board.py transcript <task_id> 看交接单/回执全文，\
-         python scripts/board.py activity <task_id> 看对面实时进度）｜请按系统提示词处理：能自行拍板就继续推进（不要停下来问用户），\
-         只有没有推荐选项或动作不可逆时才用普通提问轮次转告用户；\
-         给出最终结果前先与目标 agent 核对用户的初始需求，再统一汇总。",
-    );
+         python scripts/board.py activity <task_id> 看对面实时进度）｜建议动作：{action}\
+         （只有没有推荐选项或动作不可逆时才用普通提问轮次转告用户）。"
+    ));
     text
 }
 
@@ -1220,14 +1529,12 @@ fn parse_open_inflight(text: &str) -> Vec<Value> {
 /// 不自动重派：目标会话可能仍在跑，重派会双跑；发中断回执让调度台先查 activity，
 /// 确认未完成后用同一 session_id 续单（实测 12:27 重启丢掉 dlv-…0269-5 的教训）。
 pub(crate) async fn recover_inflight(host: Option<Arc<dyn HostApi>>) -> usize {
-    let path = std::path::Path::new(&ledger_root()).join(".rsi/dispatch-inflight.jsonl");
-    let Ok(text) = std::fs::read_to_string(&path) else { return 0 };
-    let open = parse_open_inflight(&text);
-    if open.is_empty() {
-        return 0;
-    }
-    let now = now_ms();
     let mut n = 0usize;
+    let path = std::path::Path::new(&ledger_root()).join(".rsi/dispatch-inflight.jsonl");
+    let open = std::fs::read_to_string(&path)
+        .map(|text| parse_open_inflight(&text))
+        .unwrap_or_default();
+    let now = now_ms();
     for v in open {
         let Some(id) = v.get("delivery_id").and_then(Value::as_str).map(str::to_string) else {
             continue;
@@ -1276,6 +1583,13 @@ pub(crate) async fn recover_inflight(host: Option<Arc<dyn HostApi>>) -> usize {
             "error": error.clone(),
             "text": preview,
         }));
+        // ② 交接状态机：重启中断 → interrupted → reported（回执由 outbox 送达后 delivered）。
+        let hs_agent = v.get("agent").and_then(Value::as_str).unwrap_or("");
+        let hs_sid = v.get("session_id").and_then(Value::as_str).unwrap_or("");
+        let hs_tid = v.get("task_id").and_then(Value::as_str);
+        let hs_lane = v.get("lane").and_then(Value::as_str).unwrap_or("");
+        append_handoff_state_fields(&id, "interrupted", hs_agent, hs_sid, hs_tid, hs_lane, Some(json!({"reason": "host_restart"})));
+        append_handoff_state_fields(&id, "reported", hs_agent, hs_sid, hs_tid, hs_lane, Some(json!({"status": "failed", "interrupted": true})));
         if let Some(h) = host.as_ref() {
             let origin = v.get("origin_session").and_then(Value::as_str).unwrap_or("");
             notify_origin(h, origin, &item).await;
@@ -1285,7 +1599,104 @@ pub(crate) async fn recover_inflight(host: Option<Arc<dyn HostApi>>) -> usize {
         }));
         n += 1;
     }
+    // ② 交接收尾补账：覆盖「close 已落盘、回执还没入队 / delivered 还没写」的崩溃窗口。
+    n += reconcile_undelivered(host).await;
     n
+}
+
+fn read_jsonl(path: &std::path::Path) -> Vec<Value> {
+    let Ok(text) = std::fs::read_to_string(path) else { return Vec::new() };
+    text.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).collect()
+}
+
+/// ② 交接状态机收尾补账（主宿主重启时调用）：
+/// - latest state = `reported` 且 outbox 已有项且全部 sent → 补写 `delivered`
+///   （两步送达后、delivered 落盘前崩溃的窗口）；
+/// - latest state = `reported` 且 outbox 无任何项 → 用落盘账（deliveries + transcript
+///   的 receipt）重建回执 item 并重新入 outbox（`set_status` 写 close 后、`notify_origin`
+///   入队前崩溃的窗口）；
+/// - `reported` 且 outbox 有 pending/dead 项 → 交给 outbox worker 重放，这里不动；
+/// - `unroutable` / `delivered` 等终态 → 跳过（不反复尝试）。
+async fn reconcile_undelivered(host: Option<Arc<dyn HostApi>>) -> usize {
+    let root = std::path::Path::new(&ledger_root()).join(".rsi");
+    let mut latest: HashMap<String, String> = HashMap::new();
+    for v in read_jsonl(&root.join("handoff-state.jsonl")) {
+        if let (Some(id), Some(st)) = (
+            v.get("delivery_id").and_then(Value::as_str),
+            v.get("state").and_then(Value::as_str),
+        ) {
+            latest.insert(id.to_string(), st.to_string());
+        }
+    }
+    if latest.is_empty() {
+        return 0;
+    }
+    let mut deliveries: HashMap<String, Value> = HashMap::new();
+    for v in read_jsonl(&root.join("dispatch-deliveries.jsonl")) {
+        if let Some(id) = v.get("delivery_id").and_then(Value::as_str) {
+            deliveries.insert(id.to_string(), v);
+        }
+    }
+    let mut receipts: HashMap<String, Value> = HashMap::new();
+    for v in read_jsonl(&root.join("dispatch-transcript.jsonl")) {
+        if v.get("kind").and_then(Value::as_str) == Some("receipt") {
+            if let Some(id) = v.get("delivery_id").and_then(Value::as_str) {
+                receipts.insert(id.to_string(), v);
+            }
+        }
+    }
+    let mut n = 0usize;
+    for (id, state) in &latest {
+        if state != "reported" {
+            continue;
+        }
+        if crate::outbox::has_items_for(id) {
+            if crate::outbox::all_sent_for(id) {
+                record_delivered(id);
+                n += 1;
+            }
+            continue;
+        }
+        let Some(h) = host.as_ref() else { continue };
+        let Some(dv) = deliveries.get(id) else { continue };
+        let origin = dv.get("origin_session").and_then(Value::as_str).unwrap_or("");
+        let item = receipt_item_from_ledger(id, dv, receipts.get(id));
+        tracing::warn!(
+            target: "dispatch",
+            delivery_id = %id,
+            "补账：交接状态 reported 但回执未入队，用落盘账重建回执"
+        );
+        notify_origin(h, origin, &item).await;
+        n += 1;
+    }
+    n
+}
+
+/// 从落盘账（`dispatch-deliveries.jsonl` 的终态行 + `dispatch-transcript.jsonl` 的
+/// receipt 行）重建回执 item——字段形状与 `start()` 里的快照 item 对齐，
+/// 供「close 已落盘、回执还没入队」崩溃窗口的补账使用。
+fn receipt_item_from_ledger(id: &str, dv: &Value, receipt: Option<&Value>) -> Value {
+    let status = dv.get("status").and_then(Value::as_str).unwrap_or("failed");
+    let created = dv.get("created_ms").and_then(Value::as_u64).unwrap_or(0);
+    let started = dv.get("started_ms").and_then(Value::as_u64).unwrap_or(created);
+    let finished = dv.get("finished_ms").and_then(Value::as_u64).unwrap_or_else(now_ms);
+    let elapsed = receipt
+        .and_then(|r| r.get("elapsed_ms").and_then(Value::as_u64))
+        .unwrap_or_else(|| finished.saturating_sub(started));
+    let preview = receipt
+        .and_then(|r| r.get("text").and_then(Value::as_str))
+        .unwrap_or("")
+        .to_string();
+    json!({
+        "delivery_id": id,
+        "agent": dv.get("agent").cloned().unwrap_or(Value::Null),
+        "session_id": dv.get("session_id").cloned().unwrap_or(Value::Null),
+        "status": status,
+        "elapsed_ms": elapsed,
+        "error": dv.get("error").cloned().unwrap_or(Value::Null),
+        "task_id": dv.get("task_id").cloned().unwrap_or(Value::Null),
+        "answer_preview": preview,
+    })
 }
 
 #[cfg(test)]
@@ -1801,5 +2212,283 @@ mod tests {
         assert_eq!(it["stale"], json!(false), "paused 不是中断: {it}");
         assert_eq!(it["ui_state"], json!("awaiting_user"), "paused 必须报 awaiting_user: {it}");
         set_status(&id, Status::Done, None, None);
+    }
+
+    /// ③ 心跳优先：心跳新鲜 → active（即使 trace/turn 文件是旧的）；心跳断了 → stale。
+    /// `progressing` 由 progress_ms 判：心跳活着但长期没进展 = 空转。
+    #[test]
+    fn heartbeat_drives_ui_state_and_progress() {
+        let ws = std::env::temp_dir().join(format!("rsi-hb-{}", now_ms()));
+        let hb_dir = ws.join(".rsi").join("heartbeat");
+        std::fs::create_dir_all(&hb_dir).unwrap();
+        let sid = format!("s-hb-{}", now_ms());
+        let mut p = plan("t-ui-hb", "worker-a");
+        p.workspace = ws.to_string_lossy().into_owned();
+        p.session_id = sid.clone();
+        let id = begin(&p);
+        set_status(&id, Status::Running, None, None);
+
+        let now = now_ms();
+        let hb = |updated: u64, progress: u64| {
+            json!({
+                "session_id": sid,
+                "turn_id": "t-1",
+                "phase": "tool",
+                "step": 7,
+                "last_tool": "edit_file",
+                "started_ms": now.saturating_sub(60_000),
+                "updated_ms": updated,
+                "progress_ms": progress,
+            })
+        };
+        std::fs::write(hb_dir.join(format!("{sid}.json")), hb(now, now).to_string()).unwrap();
+        let items = snapshot(Some("t-ui-hb"), 10);
+        let it = items.iter().find(|v| v["delivery_id"] == json!(id)).unwrap();
+        assert_eq!(it["ui_state"], json!("active"), "{it}");
+        assert_eq!(it["stale"], json!(false), "{it}");
+        assert_eq!(it["heartbeat_phase"], json!("tool"), "{it}");
+        assert_eq!(it["heartbeat_step"], json!(7), "{it}");
+        assert_eq!(it["heartbeat_last_tool"], json!("edit_file"), "{it}");
+        assert_eq!(it["progressing"], json!(true), "刚有进展: {it}");
+
+        // 心跳活着（刚刷）但 5 分钟没进展 → 空转：ui_state 仍 active，progressing=false。
+        let old = now.saturating_sub(300_000);
+        std::fs::write(hb_dir.join(format!("{sid}.json")), hb(now, old).to_string()).unwrap();
+        let items = snapshot(Some("t-ui-hb"), 10);
+        let it = items.iter().find(|v| v["delivery_id"] == json!(id)).unwrap();
+        assert_eq!(it["ui_state"], json!("active"), "活着: {it}");
+        assert_eq!(it["progressing"], json!(false), "长期没进展必须标空转: {it}");
+
+        // 心跳断了（60s 未刷）→ stale，不再被 turn/trace mtime 误判为 active。
+        std::fs::write(hb_dir.join(format!("{sid}.json")), hb(now.saturating_sub(60_000), old).to_string()).unwrap();
+        let items = snapshot(Some("t-ui-hb"), 10);
+        let it = items.iter().find(|v| v["delivery_id"] == json!(id)).unwrap();
+        assert_eq!(it["ui_state"], json!("stale"), "{it}");
+        assert_eq!(it["stale"], json!(true), "{it}");
+
+        set_status(&id, Status::Done, None, None);
+        let _ = std::fs::remove_dir_all(&ws);
+    }
+
+    /// ② 交接状态机：queued → running → reported → delivered 逐跳落盘 + 快照可见。
+    #[test]
+    fn handoff_state_progresses_and_persists() {
+        let sid = "t-handoff-state";
+        let id = begin(&plan(sid, "worker-hs"));
+        let item = |v: &Vec<Value>| {
+            v.iter()
+                .find(|x| x["delivery_id"] == json!(id))
+                .cloned()
+                .expect("条目必须可见")
+        };
+        assert_eq!(item(&snapshot(Some(sid), 10))["handoff_state"], json!("queued"));
+
+        set_status(&id, Status::Running, None, None);
+        assert_eq!(item(&snapshot(Some(sid), 10))["handoff_state"], json!("running"));
+
+        set_status(&id, Status::Done, None, Some("ok".into()));
+        assert_eq!(item(&snapshot(Some(sid), 10))["handoff_state"], json!("reported"));
+
+        record_delivered(&id);
+        assert_eq!(item(&snapshot(Some(sid), 10))["handoff_state"], json!("delivered"));
+
+        // 落盘账本里按顺序出现 queued / running / reported / delivered
+        let path = std::path::Path::new(&ledger_root()).join(".rsi/handoff-state.jsonl");
+        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        let states: Vec<String> = text
+            .lines()
+            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+            .filter(|v| v.get("delivery_id").and_then(Value::as_str) == Some(id.as_str()))
+            .filter_map(|v| v.get("state").and_then(Value::as_str).map(str::to_string))
+            .collect();
+        assert_eq!(states, vec!["queued", "running", "reported", "delivered"]);
+    }
+
+    struct FakeHost {
+        calls: Mutex<Vec<(String, Value)>>,
+    }
+
+    #[async_trait::async_trait]
+    impl HostApi for FakeHost {
+        async fn emit(&self, _event: agent_kernel_sdk::Event) -> agent_kernel_sdk::KernelResult<()> {
+            Ok(())
+        }
+        async fn call_plugin(&self, env: Envelope) -> agent_kernel_sdk::KernelResult<Value> {
+            self.calls.lock().unwrap().push((env.target.to_string(), env.payload));
+            Ok(json!({"ok": true}))
+        }
+        fn now_mono(&self) -> u64 {
+            0
+        }
+        #[allow(deprecated)]
+        fn trace_id(&self) -> agent_kernel_sdk::TraceId {
+            agent_kernel_sdk::TraceId::new()
+        }
+    }
+
+    /// ① notify_origin 走 outbox：两步各一条 item（带 dedupe_key），重放幂等不二次发送，
+    /// 两步 sent 后交接状态推进到 delivered。
+    #[tokio::test]
+    async fn notify_origin_enqueues_dedupes_and_marks_delivered() {
+        let id = format!("dlv-no-{}", now_ms());
+        let fake = Arc::new(FakeHost { calls: Mutex::new(Vec::new()) });
+        let host: Arc<dyn HostApi> = fake.clone();
+        let item = json!({
+            "delivery_id": id,
+            "agent": "worker-a",
+            "session_id": "s-body-no",
+            "status": "done",
+            "elapsed_ms": 1500,
+            "answer_preview": "答完了",
+            "error": null,
+            "task_id": "T-20261222-01",
+        });
+        let mine = |calls: &Vec<(String, Value)>| -> Vec<(String, Value)> {
+            calls
+                .iter()
+                .filter(|(_, p)| {
+                    p.get("dedupe_key").and_then(Value::as_str) == Some(format!("{id}:wake").as_str())
+                        || p.get("events")
+                            .and_then(|e| e.get(0))
+                            .and_then(|e| e.get("dedupe_key"))
+                            .and_then(Value::as_str)
+                            == Some(format!("{id}:body").as_str())
+                })
+                .cloned()
+                .collect()
+        };
+        notify_origin(&host, "s-origin-no", &item).await;
+        let calls = mine(&fake.calls.lock().unwrap());
+        assert_eq!(calls.len(), 2, "两步各调一次: {calls:?}");
+        assert_eq!(calls[0].0, "memory");
+        assert_eq!(calls[0].1["op"], json!("trace.append"));
+        assert_eq!(calls[0].1["events"][0]["dedupe_key"], json!(format!("{id}:body")));
+        assert_eq!(calls[1].0, "agent-loop");
+        assert_eq!(calls[1].1["op"], json!("queue/enqueue"));
+        assert_eq!(calls[1].1["dedupe_key"], json!(format!("{id}:wake")));
+
+        // 重放（同 delivery）：outbox 项已 sent → 不再发送第二次。
+        notify_origin(&host, "s-origin-no", &item).await;
+        assert_eq!(mine(&fake.calls.lock().unwrap()).len(), 2, "重放不得重复投递");
+
+        // 两步 sent → 交接状态 delivered。
+        let path = std::path::Path::new(&ledger_root()).join(".rsi/handoff-state.jsonl");
+        let latest = read_jsonl(&path)
+            .into_iter()
+            .filter(|v| v.get("delivery_id").and_then(Value::as_str) == Some(id.as_str()))
+            .last()
+            .and_then(|v| v.get("state").and_then(Value::as_str).map(str::to_string));
+        assert_eq!(latest.as_deref(), Some("delivered"));
+    }
+
+    /// ② 补账：reported + outbox 两步都已 sent（送达后、delivered 落盘前崩溃）→ 补写 delivered。
+    #[tokio::test]
+    async fn reconcile_marks_delivered_when_outbox_all_sent() {
+        let id = format!("dlv-rc-sent-{}", now_ms());
+        append_handoff_state_fields(&id, "reported", "worker-a", "s-body-rc", None, "lane-rc", None);
+        crate::outbox::enqueue(&id, "body", "s-body-rc", "memory", json!({"op": "trace.append"}));
+        crate::outbox::enqueue(&id, "wake", "s-origin-rc", "agent-loop", json!({"op": "queue/enqueue"}));
+        crate::outbox::test_append_sent(&id, "body");
+        crate::outbox::test_append_sent(&id, "wake");
+        assert!(reconcile_undelivered(None).await >= 1);
+        let path = std::path::Path::new(&ledger_root()).join(".rsi/handoff-state.jsonl");
+        let latest = read_jsonl(&path)
+            .into_iter()
+            .filter(|v| v.get("delivery_id").and_then(Value::as_str) == Some(id.as_str()))
+            .last()
+            .and_then(|v| v.get("state").and_then(Value::as_str).map(str::to_string));
+        assert_eq!(latest.as_deref(), Some("delivered"));
+    }
+
+    /// ② 排队状态落盘：同车道第二单等待时写 `queued`（position/blocked_by/lane），
+    /// 放行后由 set_status(Running) 写 `running`。
+    #[tokio::test]
+    async fn queued_state_persists_position_and_blocker() {
+        let sid = "t-queue-persist";
+        let mut p1 = plan(sid, "worker-a");
+        p1.lane = "L-qp".to_string();
+        let first = begin(&p1);
+        let mut p2 = plan(sid, "worker-a");
+        p2.lane = "L-qp".to_string();
+        let second = begin(&p2);
+        let waiting_id = second.clone();
+        let handle = tokio::spawn(async move {
+            wait_for_turn("worker-a", "L-qp", &waiting_id).await
+        });
+        tokio::time::sleep(Duration::from_millis(400)).await;
+
+        let hs_path = std::path::Path::new(&ledger_root()).join(".rsi/handoff-state.jsonl");
+        let latest_for = |id: &str| -> Option<Value> {
+            read_jsonl(&hs_path)
+                .into_iter()
+                .filter(|v| v.get("delivery_id").and_then(Value::as_str) == Some(id))
+                .last()
+        };
+        let ev = latest_for(&second).expect("第二单必须落 queued 状态");
+        assert_eq!(ev["state"], json!("queued"), "{ev}");
+        assert_eq!(ev["detail"]["position"], json!(1), "{ev}");
+        assert_eq!(ev["detail"]["blocked_by"], json!(first), "{ev}");
+        assert_eq!(ev["detail"]["lane"], json!("L-qp"), "{ev}");
+
+        set_status(&first, Status::Done, None, None);
+        assert!(handle.await.unwrap(), "第一单收尾后第二单应放行");
+        set_status(&second, Status::Running, None, None);
+        let ev = latest_for(&second).unwrap();
+        assert_eq!(ev["state"], json!("running"), "{ev}");
+        set_status(&second, Status::Done, None, None);
+    }
+
+    /// ② 规则数据化：next_action 由 status 推导，wake_text 使用 item.next_action 优先。
+    #[test]
+    fn next_action_is_derived_from_status_and_wake_text_prefers_it() {
+        assert!(next_action("timeout").contains("拍板") && next_action("timeout").contains("核对"));
+        assert!(next_action("done").contains("核对"));
+        assert!(next_action("failed").contains("核对"));
+        let item = json!({
+            "delivery_id": "dlv-na", "agent": "worker-a", "session_id": "s1",
+            "status": "done", "elapsed_ms": 1_000,
+            "next_action": "自定义动作：只做这一件事",
+        });
+        let t = wake_text(&item);
+        assert!(t.contains("建议动作：自定义动作：只做这一件事"), "{t}");
+        // 缺 next_action 时回退到 status 推导
+        let item2 = json!({
+            "delivery_id": "dlv-na2", "agent": "worker-a", "session_id": "s1",
+            "status": "timeout", "elapsed_ms": 1_000,
+        });
+        assert!(wake_text(&item2).contains(next_action("timeout")));
+    }
+
+    /// ② 补账：从落盘账（deliveries 终态 + transcript receipt）重建回执 item。
+    #[test]
+    fn receipt_item_rebuilt_from_ledger_records() {
+        let dv = json!({
+            "delivery_id": "dlv-rc-build",
+            "agent": "worker-a",
+            "session_id": "s-body-build",
+            "origin_session": "s-origin-build",
+            "task_id": "T-20261222-02",
+            "status": "done",
+            "created_ms": 1000,
+            "started_ms": 1100,
+            "finished_ms": 5000,
+            "error": null,
+        });
+        let receipt = json!({
+            "ts": 5000, "kind": "receipt", "delivery_id": "dlv-rc-build",
+            "status": "done", "elapsed_ms": 3900, "text": "答复全文", "error": null,
+        });
+        let item = receipt_item_from_ledger("dlv-rc-build", &dv, Some(&receipt));
+        assert_eq!(item["delivery_id"], json!("dlv-rc-build"));
+        assert_eq!(item["agent"], json!("worker-a"));
+        assert_eq!(item["session_id"], json!("s-body-build"));
+        assert_eq!(item["status"], json!("done"));
+        assert_eq!(item["elapsed_ms"], json!(3900));
+        assert_eq!(item["answer_preview"], json!("答复全文"));
+        assert_eq!(item["task_id"], json!("T-20261222-02"));
+        // 没有 transcript receipt 时回退到 deliveries 时间差、正文为空（不编造）。
+        let item = receipt_item_from_ledger("dlv-rc-build", &dv, None);
+        assert_eq!(item["elapsed_ms"], json!(3900), "finished-started = 5000-1100");
+        assert_eq!(item["answer_preview"], json!(""));
     }
 }

@@ -704,6 +704,12 @@ impl AgentLoopPlugin {
         if let Some(s) = turn_store.as_ref() {
             s.save(&turn);
         }
+        // ③ 回合级心跳：活动回合期间周期写 `.rsi/heartbeat/<session>.json`。
+        // RAII：任何出口（收敛/暂停/取消/报错）都会 drop 并删文件，读侧据此判「不在跑」。
+        let hb = heartbeat::Heartbeat::start(
+            &req.session_id,
+            turn.get("turn_id").and_then(Value::as_str).unwrap_or(""),
+        );
         // 用户消息先入记忆（持久化），随后拉取全量历史。
         // R3：文本附件拼入 content，图片附件走结构化字段（llm-adapter 按 provider 映射）。
         if !req.resume {
@@ -1156,6 +1162,9 @@ whole context), so a batch of 4 independent calls is ~4x cheaper than 4 sequenti
             // G 轮按需装载：下发 `visible`（deferred 工具不在其中）。若模型上一轮
             // 调过 load_tools，清单已在本轮开头按报名并回 `visible`（见下方 loaded 并集）。
             let round_tools: Option<&[ToolSpec]> = if wrap_up.is_some() { None } else { Some(&visible[..]) };
+            if let Some(h) = &hb {
+                h.beat_llm();
+            }
             let resp = match self
                 .plan_with_retry(env, &req.session_id, &mut messages, round_tools, stream, &cfg, &mut retries)
                 .await
@@ -1182,6 +1191,9 @@ whole context), so a batch of 4 independent calls is ~4x cheaper than 4 sequenti
                     .unwrap_or_else(|| "llm-adapter 返回失败".into());
                 self.trace(env, &req.session_id, json!({"type": "error", "where": "llm.chat", "message": emsg})).await;
                 return json!({"ok": false, "error": err_val});
+            }
+            if let Some(h) = &hb {
+                h.beat_plan_done();
             }
             let answer_text = resp.content.clone().unwrap_or_default();
             if !answer_text.trim().is_empty() {
@@ -1436,6 +1448,9 @@ whole context), so a batch of 4 independent calls is ~4x cheaper than 4 sequenti
             // ③ 结果按声明顺序回喂——tool_call_id 对应与 steps 顺序不变。
             // memory 即上下文来源，截断（PLAN R2）必须在入 memory 之前。
             for tc in &resp.tool_calls {
+                if let Some(h) = &hb {
+                    h.beat_tool(&tc.name);
+                }
                 self.act_begin(env, &req.session_id, rounds, tc).await;
             }
             let assistant_msg = MemoryMsg {
@@ -1619,6 +1634,9 @@ whole context), so a batch of 4 independent calls is ~4x cheaper than 4 sequenti
                 return json!({"ok": false, "error": {"code": "K503", "message": "memory.append 连续失败 3 次，熔断本轮（防工作集与持久层静默分叉）"}});
             }
             messages.extend(round_msgs);
+            if let Some(h) = &hb {
+                h.beat_observe();
+            }
             // 轮内压缩闸（P0-B）：历史此前**只在 chat 开头判一次**（chat.rs:464），
             // 于是长会话中途历史只增不减、每轮全量重发——成本 O(N²) 涨
             // （实测单会话 371 轮累计 cache_read 47.3M，当日 77.1% 的 credits

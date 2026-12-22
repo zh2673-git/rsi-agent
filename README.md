@@ -1,7 +1,7 @@
 # rsi-agent
 
-基于 [react-agent](https://github.com/zh2673-git/react-agent) 的 RSI 发行形态：预置技能 + 技能生产线 + 评测/证据 + 晋升策略。
-**不是第三个内核**，也不直接建在 [agent-kernel](https://github.com/zh2673-git/agent-kernel) 上。
+**内核 + 产品**两层形态：内核是 [agent-kernel](https://github.com/zh2673-git/agent-kernel)（外部 git 依赖，锁 tag）；
+产品就是本仓（运行时源码 + 调度台 + 技能 + 技能生产线 + 评测/证据 + 晋升策略）。
 
 ## 宣传片
 
@@ -14,30 +14,30 @@
 讲一条十阶段的技能生产线：进场 → 回放 → 裁决 → 写 → 验 → 评 → 跑 → 复验 → 复盘 → 晋升。
 [▶ 在线观看](https://zh2673-git.github.io/rsi-agent/showcase.html) · [MP4](docs/media/rsi-agent.mp4)
 
-## 三者关系
+## 内核 + 产品
 
-| 层 | 项目 | 职责 | RSI 中的位置 |
+| 层 | 项目 | 职责 | 边界规则 |
 |---|---|---|---|
-| 运行时 | agent-kernel | 插件隔离、调度、契约、conformance | 只提供「生成代码工具」的准入证 |
-| 执行体 | react-agent | ReAct 循环、工具、资产、记忆、Web | 提供执行与观测能力 |
-| 发行形态 | **rsi-agent** | 预置技能、生产线、评测、账本、晋升 | RSI 语义都在这一层 |
+| **内核** | [agent-kernel](https://github.com/zh2673-git/agent-kernel) | 通用插件宿主机：生命周期、manifest、依赖解析、能力门控、热替换、域（InProcess/Process/WASM）、可选事件总线 | 内核不认识产品概念（任务/回执/看板/交接）；产品不改内核内部，需要通用能力才去内核仓改、打 tag 后改依赖版本 |
+| **产品** | **rsi-agent**（本仓） | `runtime/crates/host`（调度台/dispatch/agents/看板 API/Web/heal/assemble）+ `runtime/crates/agent-loop`（ReAct 循环/queue/chat/turn/trace/工具）+ `runtime/plugins` + `skills/` + `scripts/` + `ledger/` | `runtime/` 是唯一真源，修复直接改源码；`agent-loop` 是产品内部 crate，不是独立层 |
+| 参考来源 | [react-agent](https://github.com/zh2673-git/react-agent) | 历史来源，只读参考 / 选择性拿 | **donor**，不是一层，不承担回灌义务 |
 
 ```text
 用户 / Web
    ↓
-react-agent host（ReAct + tools + assets + memory）
-   ↓ 插件
-agent-kernel（空间 / 时间 / 规则）
-   ↑
-rsi-agent：skills/ + policies/ + ledger/ + config/
+rsi-agent 产品（host 调度台 + agent-loop 执行引擎 + plugins + skills/scripts/ledger）
+   ↓ 插件契约（kernel.proto / HostApi）
+agent-kernel 内核（通用插件宿主机：空间 / 时间 / 规则）
 ```
 
-**改造边界**：react-agent 只改 host 装配、assets 校验/状态、agent-loop 验收三个接缝（HostSpec/assemble、skills.validate+state、LoopPolicy，已进上游 v0.1.22）；agent-kernel 零代码改动（P6 契约注释与绑定透传已进上游 v0.1.8）；creat-skill / project-dev 原目录不改，使用 vendored 副本。
+**四条规则**：
 
-> **三仓联动**（v0.0.6 起）：rsi-agent 的活体迭代不再停留在外挂补丁层——通用改进整树回灌
-> react-agent / agent-kernel 上游正式版（v0.1.22 / v0.1.8 已吸收五轮活体改进与契约显式化），
-> 本仓补丁层从 73 收敛到 13（仅留 checkin / self-update / 看门狗等发行形态专属件）；
-> `scripts/patches/retired/` 保留 60 份退役补丁做历史追溯。新迭代上游正式版优先。
+1. 内核只做通用插件宿主机；协调机制（回执、交接状态机、回合心跳）依赖产品概念，全部留在产品层。
+2. 开发直接改 `runtime/` 源码；`scripts/patches/` 从「开发主通道」降级为发行树热修 / 历史归档，不再新增补丁 json 来改运行时。
+3. `react-agent` 是 donor：只读参考或选择性拿，不再走「回灌上游」流程。
+4. 内核事件总线是可选通道，当前不启用（不 `run()` 时 `emit` 按 K505 拒绝，Process/WASM guest 也无 emit 通道）；以后要用，按「用事件替换某处轮询」的具体目标单独接。
+
+**内核升级流程**：在 agent-kernel 仓改 → 跑其 conformance → 打 tag → 改本仓 `runtime/Cargo.toml` 的依赖 tag（并同步 `runtime/kernel/` 的 bindings/schema）→ 跑本仓 `cargo test`。
 
 ## 文档
 
@@ -78,7 +78,7 @@ rsi-agent/
 ├── ledger/                # 工作账本（运行时生成，不进 git；evidence/proposals/reports/review 同）
 ├── scripts/               # skill_validate / run_evals / ledger / skill_state / conformance_gate /
 │                          # import_skill / skill_ab / usage_report / dashboard / rsi_routine / health_report
-└── runtime/               # react-agent 运行时快照（内嵌，勿直接改）
+└── runtime/               # 产品运行时源码（唯一真源：host + agent-loop + plugins + kernel 绑定）
     ├── crates/            # host + agent-loop（Rust）
     ├── plugins/           # memory / llm-adapter / tools / assets
     ├── kernel/            # agent-kernel guest bindings（Python/TS）+ schema/kernel.proto
@@ -255,23 +255,22 @@ python scripts/dashboard.py                        # dashboard/index.html
 python -m unittest discover -s tests -v
 ```
 
-## 运行时快照
+## 运行时与内核边界
 
-`runtime/` 是以下版本的运行时代码快照，**请勿直接修改**（升级时按下面的同步流程重放）：
+`runtime/` 是**产品自有源码**（唯一真源，自 v0.1.26 起）：`crates/agent-loop`、`crates/host`（含 web-dist）、`plugins`（memory / llm-adapter / tools / assets）、`kernel/`（guest bindings + `schema/kernel.proto`）。修复直接改这里，不再走「改补丁 json → 回灌上游」。
 
-- [react-agent](https://github.com/zh2673-git/react-agent) v0.1.22 + 上游 commit `948badd`（retry 默认值 2→1 已回灌；该改动源自 rsi-agent 补丁退役）：`crates/agent-loop`、`crates/host`（含 web-dist）、`plugins`（memory / llm-adapter / tools / assets）。
-- [agent-kernel](https://github.com/zh2673-git/agent-kernel) v0.1.8：`bindings/python`、`bindings/typescript`、`schema/kernel.proto`。
+- 内核 [agent-kernel](https://github.com/zh2673-git/agent-kernel) 是 `runtime/Cargo.toml` 的 git 依赖（锁 tag `v0.1.9`）；升级只改依赖 tag 并同步 `runtime/kernel/` 的 bindings/schema，不改内核源码。
+- `react-agent` 是历史来源（donor），只读参考 / 选择性拿，不承担回灌义务；`scripts/sync_runtime.py` 默认只报告差异（pull-only），不会覆盖本仓源码。
+- `scripts/patches/` 保留为历史追溯与发行树热修（`apply-tool-patches.py`），不再作为开发主通道；新增修复直接进 `runtime/` 源码。
+- 插件装配支持加载期自发现：`runtime/plugins/<dir>/plugin.json` 可 `disabled` 启停、同 `id` 覆盖字段、新 `id` 追加（`order` 排序），加插件不用改 `assemble.rs`。
+- `runtime/plugins/tools/tools/files.py` 的 `_CORE_BLOCKLIST` 仍含 `runtime`（运行中的 agent 不能自改运行体）；开发者在仓里直接改源码不受此限。
 
-快照仅做 4 处适配：
+随仓布局适配（保留在源码里，升级内核 bindings 时注意）：
 
-1. `runtime/plugins/memory/guest_sdk.ts` 的导入路径改为 `../../kernel/bindings/typescript/src/index.ts`；
-2. `runtime/plugins/tools/tools/files.py` 的 `_CORE_BLOCKLIST` 增加 `runtime`（禁止 agent 自改运行体）。
-3. `runtime/crates/host/src/config.rs` 新增 `apply_rsi_layout_defaults()`（`main.rs` 启动时调用）：检测到内嵌布局（`runtime/kernel/bindings/python` + 上级 `skills/`、`config.json`）时自动补齐 `AGENT_KERNEL_REPO` / `PLUGINS_DIR` / `SKILLS_DIR` / `WORKSPACE_ROOT` / `CONFIG_FILE` / `RSI_LEDGER_DIR`——否则裸 `cargo run` 会因 kernel 与运行时不同级而找不到 `agent_kernel` 模块（K700）。非内嵌布局（独立的 react-agent 快照）不触发，行为不变。
-4. `runtime/plugins/tools/tools/bash.py` 新增 `_shell_cwd()`：子进程 cwd 剥掉 `\\?\` 扩展长度前缀再校验可用性（不可用即 `BAD_WORKSPACE` fail-closed）。原因：宿主 `instances.rs` 用 `canonicalize()` 写 `WORKSPACE_ROOT` 会带该前缀，而 Windows `cmd.exe` 拒绝 UNC 形态并**静默改在 `C:\Windows` 执行且 exit=0**（错目录 + 越界写 + 追溯失效三重危害）。
-5. `runtime/plugins/tools/tools/files.py` + `runtime/crates/host/src/config.rs` 核心写保护升级为前缀闸：`tools.allow_core_write` 接受字符串数组（路径前缀列表，缺省仍全禁；config.json / plugins/memory / .git 永不豁免），`files.py::_CORE_NEVER_ALLOW`（config.json / plugins/memory / .git）与 `_core_write_allowed()`/`_guard_write()` 同改。放行前缀共 5 条：runtime/crates/agent-loop, runtime/crates/host, runtime/plugins/tools/tools, runtime/plugins/memory/guest_sdk.ts, runtime/plugins/assets。
-
-同步方式：从对应版本的 react-agent / agent-kernel 重新复制上述文件，再重放这 5 处适配。
-第 4 处漏重放时 `python -m unittest discover -s tests` 会变红（`tests/test_tool_contract.py::ShellCwdTest`）。
+1. `runtime/plugins/memory/guest_sdk.ts` 导入路径指向 `../../kernel/bindings/typescript/src/index.ts`；
+2. `runtime/crates/host/src/config.rs` 的 `apply_rsi_layout_defaults()`：检测内嵌布局时补齐 `AGENT_KERNEL_REPO` / `PLUGINS_DIR` / `SKILLS_DIR` / `WORKSPACE_ROOT` / `CONFIG_FILE` / `RSI_LEDGER_DIR`；
+3. `runtime/plugins/tools/tools/bash.py` 的 `_shell_cwd()` 剥 `\\?\` 前缀（Windows `cmd.exe` 拒绝 UNC 形态会静默改在 `C:\Windows` 执行）；
+4. `runtime/plugins/tools/tools/files.py` + `host/src/config.rs` 的核心写保护前缀闸（`tools.allow_core_write`，缺省全禁，config.json / plugins/memory / .git 永不豁免）。
 
 ## 可选：magpie 免费模型上游
 

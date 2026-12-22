@@ -35,6 +35,7 @@ mod profile_ctx; // D 轮：习惯画像装载（.rsi/profile.json 的有界摘�
 mod memory_ctx; // G 轮：记忆 L2 时间轴（.rsi/memory/L3/index.json 的元数据，只读；写口是 scripts/memory_consolidate.py）
 mod chat;
 mod compaction;
+mod heartbeat; // ③ 回合级心跳：活性（updated_ms）+ 进展（step/progress_ms）
 mod config;
 mod context;
 mod contract;
@@ -437,8 +438,19 @@ impl AgentLoopPlugin {
             return json!({"ok": false, "error": {"code": "K400", "message": "target 只能是 followup 或 steer"}});
         }
         let atts = env.payload.get("attachments").cloned();
-        match queue::enqueue(sid, text.to_string(), atts, target) {
+        // ① 回执 outbox 幂等键（`<delivery_id>:wake`）：重复投递不再入队第二次。
+        let dedupe_key = env
+            .payload
+            .get("dedupe_key")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        match queue::enqueue(sid, text.to_string(), atts, target, dedupe_key) {
             Ok((id, position)) => {
+                if id == "deduped" {
+                    return json!({"ok": true, "queued": false, "deduped": true, "id": id, "position": 0, "target": target});
+                }
                 if let Some(host) = self.host.get() {
                     queue::try_spawn(host, sid);
                 }
