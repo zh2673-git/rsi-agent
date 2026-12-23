@@ -1982,7 +1982,7 @@ async fn sibling_subagents_share_one_remaining_budget() {
 
 // ---- P7/P8（PLAN R5-R8：上下文 token 闸 + 超限收紧/降级）----------------------
 
-/// 预置 4 条 400 ASCII 字符的历史（估算 100 tokens/条）。
+/// 预置 4 条 400 ASCII 字符的历史（3 字符/token 估算 ≈134 tokens/条）。
 fn big_history() -> Arc<Mutex<Vec<MemoryMsg>>> {
     let mk = |role: &str, c: String| MemoryMsg { role: role.into(), content: Some(c), tool_calls: None, tool_call_id: None, attachments: None };
     let big = "x".repeat(400);
@@ -1998,7 +1998,8 @@ fn big_history() -> Arc<Mutex<Vec<MemoryMsg>>> {
 async fn token_gate_triggers_compaction() {
     // P7 回归（PLAN R6）：压缩双闸——token 闸（估算超 LLM_CONTEXT_TOKENS×0.7）独立于
     // 条数闸生效（修复前只有条数闸，单条大结果在 40 条之前就能撑爆窗口）。
-    // 预算 301：压缩前历史估算 422 > 301 触发；压缩后工作集估算 ≈274 ≤ 301 不再收紧。
+    // 预算 392（560×0.7）：压缩前历史估算 536 > 392 触发；压缩后工作集估算 ≈367 ≤ 392
+    // 不再收紧（含 system 264 + 压缩标记 96 + 当前 user 7），标记能进入正文上下文。
     let _env_guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let saved = [
         // L7：窗口值仅本地窗口型 provider 生效——闸类测试一律预置 LLM_PROVIDER=ollama
@@ -2011,7 +2012,7 @@ async fn token_gate_triggers_compaction() {
         ("AGENT_SKILLS_APPENDIX", std::env::var("AGENT_SKILLS_APPENDIX").ok()),
     ];
     std::env::set_var("LLM_PROVIDER", "ollama");
-    std::env::set_var("LLM_CONTEXT_TOKENS", "430");
+    std::env::set_var("LLM_CONTEXT_TOKENS", "560");
     std::env::set_var("COMPACT_TRIGGER", "100"); // 条数闸不触发（5 条历史 ≪ 100）
     std::env::set_var("COMPACT_KEEP", "2");
     std::env::remove_var("HISTORY_LIMIT");
@@ -2051,8 +2052,8 @@ async fn token_gate_triggers_compaction() {
         "token 闸触发的压缩标记应进入正文上下文: {:?}", cap[1]
     );
     let mem = mem_state.lock().unwrap();
-    // P0-2：保留窗口按预算 25% 封顶（budget=301 → 75 tokens），400 字符的旧 assistant
-    // 消息（≈104 tokens）放不进尾巴 → keep_last=1（"continue"）；finish 再追加 final → 2 条。
+    // P0-2：保留窗口按预算 15% 封顶（budget=392 → 58 tokens），400 字符的旧 assistant
+    // 消息（≈134 tokens）放不进尾巴 → keep_last=1（"continue"）；finish 再追加 final → 2 条。
     assert_eq!(mem.len(), 2, "压缩应经 memory.summarize 落盘: {mem:?}");
     assert_eq!(mem[0].content.as_deref(), Some("continue"), "保留窗口 = 当前 user 消息");
 
@@ -3180,6 +3181,146 @@ async fn read_only_streak_injects_nudge_and_write_resets_it() {
     );
 }
 
+
+/// 只读硬上限（端到端）：软提醒可被模型无视，连续无产出调用达到 READ_ONLY_STOP_AFTER
+/// 后必须转入强制收敛轮（剥离工具、注入收敛指令、正常交付结论而非继续循环）。
+#[tokio::test]
+async fn read_only_streak_hard_stop_forces_convergence() {
+    let _env_guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _restore = EnvGuard(vec![
+        ("READ_ONLY_NUDGE_AFTER", std::env::var("READ_ONLY_NUDGE_AFTER").ok()),
+        ("READ_ONLY_STOP_AFTER", std::env::var("READ_ONLY_STOP_AFTER").ok()),
+        ("AGENT_TOOLS_ALLOW", std::env::var("AGENT_TOOLS_ALLOW").ok()),
+    ]);
+    std::env::set_var("READ_ONLY_NUDGE_AFTER", "2");
+    std::env::set_var("READ_ONLY_STOP_AFTER", "3");
+    std::env::remove_var("AGENT_TOOLS_ALLOW");
+
+    let mem_state = Arc::new(Mutex::new(Vec::<MemoryMsg>::new()));
+    let events = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let captured = Arc::new(Mutex::new(Vec::<Vec<Value>>::new()));
+    let saw_tools = Arc::new(Mutex::new(Vec::<bool>::new()));
+    let read_call = || tool_call_resp(json!([{"id": "r", "name": "read_file", "arguments": {"path": "a.rs"}}]));
+    let seq = Arc::new(Mutex::new(vec![
+        read_call(),
+        read_call(),
+        read_call(),
+        json!({"ok": true, "content": "结论：已完成只读分析。", "tool_calls": [], "model": "mock", "finish_reason": "stop"}),
+    ]));
+    let (captured2, saw2) = (captured.clone(), saw_tools.clone());
+    let llm = MockPlugin::simple("llm-adapter", &["llm.chat"], move |env| {
+        if let Some(msgs) = env.payload.get("messages").and_then(|m| m.as_array()) {
+            captured2.lock().unwrap().push(msgs.clone());
+        }
+        saw2.lock().unwrap().push(env.payload.get("tools").is_some());
+        let mut s = seq.lock().unwrap();
+        if s.len() > 1 {
+            s.remove(0)
+        } else {
+            s.first().cloned().unwrap_or_else(|| json!({"ok": false}))
+        }
+    });
+    let tools = MockPlugin::simple("tools", &["tools.exec"], |env| match env.payload.get("op").and_then(|v| v.as_str()) {
+        Some("list") => json!({"ok": true, "tools": [
+            {"name": "read_file", "description": "read", "parameters": {}}
+        ]}),
+        Some("call") => json!({"ok": true, "result": {"content": "hello"}}),
+        _ => json!({"ok": false}),
+    });
+    let kernel = boot(vec![
+        mock_memory_traced(mem_state.clone(), events.clone()),
+        llm,
+        tools,
+        mock_assets("BODY"),
+        agent_loop(8),
+    ])
+    .await;
+    let r = chat(&kernel, "分析一下").await;
+    assert_eq!(r["ok"], json!(true), "硬上限是软收敛，回合应正常交付: {r}");
+    assert_eq!(r["answer"], json!("结论：已完成只读分析。"));
+    let cap = captured.lock().unwrap();
+    let st = saw_tools.lock().unwrap();
+    assert_eq!(cap.len(), 4, "第 3 次只读后进入收敛轮，不再继续工具循环: {}", cap.len());
+    assert_eq!(&st[..3], &[true, true, true], "前三轮带工具");
+    assert_eq!(st[3], false, "收敛轮必须剥离工具");
+    assert!(
+        cap[3].iter().any(|m| m.get("content").and_then(Value::as_str).map(|c| c.contains("[policy:read_only_wrap_up]")).unwrap_or(false)),
+        "收敛轮必须注入只读硬上限指令: {:?}",
+        cap[3].last()
+    );
+    let evs = events.lock().unwrap();
+    assert!(
+        evs.iter().any(|e| e.get("type").and_then(Value::as_str) == Some("policy") && e.get("where").and_then(Value::as_str) == Some("read_only_wrap_up")),
+        "trace 应记录 read_only_wrap_up 策略事件"
+    );
+    let summary = evs.iter().find(|e| e.get("type").and_then(Value::as_str) == Some("chat_summary")).cloned().unwrap_or(Value::Null);
+    assert_eq!(summary["stopped_by"], json!("read_only"), "chat 摘要应标记 read_only: {summary}");
+}
+
+/// 单回合轮次软上限（端到端）：即使中间有写入会让只读计数复位，达到 TURN_ROUND_LIMIT
+/// 也必须转入强制收敛轮，而不是继续无限循环。
+#[tokio::test]
+async fn turn_round_limit_forces_convergence() {
+    let _env_guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _restore = EnvGuard(vec![
+        ("TURN_ROUND_LIMIT", std::env::var("TURN_ROUND_LIMIT").ok()),
+        ("READ_ONLY_NUDGE_AFTER", std::env::var("READ_ONLY_NUDGE_AFTER").ok()),
+        ("READ_ONLY_STOP_AFTER", std::env::var("READ_ONLY_STOP_AFTER").ok()),
+        ("AGENT_TOOLS_ALLOW", std::env::var("AGENT_TOOLS_ALLOW").ok()),
+    ]);
+    std::env::set_var("TURN_ROUND_LIMIT", "2");
+    std::env::set_var("READ_ONLY_NUDGE_AFTER", "0");
+    std::env::set_var("READ_ONLY_STOP_AFTER", "0");
+    std::env::remove_var("AGENT_TOOLS_ALLOW");
+
+    let mem_state = Arc::new(Mutex::new(Vec::<MemoryMsg>::new()));
+    let events = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let saw_tools = Arc::new(Mutex::new(Vec::<bool>::new()));
+    let read_call = || tool_call_resp(json!([{"id": "r", "name": "read_file", "arguments": {"path": "a.rs"}}]));
+    let seq = Arc::new(Mutex::new(vec![
+        read_call(),
+        read_call(),
+        json!({"ok": true, "content": "阶段结论：已收敛。", "tool_calls": [], "model": "mock", "finish_reason": "stop"}),
+    ]));
+    let saw2 = saw_tools.clone();
+    let llm = MockPlugin::simple("llm-adapter", &["llm.chat"], move |env| {
+        saw2.lock().unwrap().push(env.payload.get("tools").is_some());
+        let mut s = seq.lock().unwrap();
+        if s.len() > 1 {
+            s.remove(0)
+        } else {
+            s.first().cloned().unwrap_or_else(|| json!({"ok": false}))
+        }
+    });
+    let tools = MockPlugin::simple("tools", &["tools.exec"], |env| match env.payload.get("op").and_then(|v| v.as_str()) {
+        Some("list") => json!({"ok": true, "tools": [
+            {"name": "read_file", "description": "read", "parameters": {}}
+        ]}),
+        Some("call") => json!({"ok": true, "result": {"content": "hello"}}),
+        _ => json!({"ok": false}),
+    });
+    let kernel = boot(vec![
+        mock_memory_traced(mem_state.clone(), events.clone()),
+        llm,
+        tools,
+        mock_assets("BODY"),
+        agent_loop(8),
+    ])
+    .await;
+    let r = chat(&kernel, "分析一下").await;
+    assert_eq!(r["ok"], json!(true), "轮次软上限应正常收敛: {r}");
+    assert_eq!(r["answer"], json!("阶段结论：已收敛。"));
+    let st = saw_tools.lock().unwrap();
+    assert_eq!(st.len(), 3, "第 2 轮后进入收敛轮: {:?}", *st);
+    assert_eq!(&st[..], &[true, true, false], "收敛轮必须剥离工具");
+    let evs = events.lock().unwrap();
+    assert!(
+        evs.iter().any(|e| e.get("type").and_then(Value::as_str) == Some("policy") && e.get("where").and_then(Value::as_str) == Some("round_limit_wrap_up")),
+        "trace 应记录 round_limit_wrap_up 策略事件"
+    );
+    let summary = evs.iter().find(|e| e.get("type").and_then(Value::as_str) == Some("chat_summary")).cloned().unwrap_or(Value::Null);
+    assert_eq!(summary["stopped_by"], json!("round_limit"), "chat 摘要应标记 round_limit: {summary}");
+}
 
 /// P1 行为护栏（端到端）：模型只回一句「现在开始撰写方案稿。」且不调用工具 →
 /// 注入 act_nudge 续跑，第二次正常作答才算最终答复（实测 lane-5010-0 零产出收尾）。

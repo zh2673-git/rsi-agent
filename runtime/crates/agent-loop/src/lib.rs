@@ -875,16 +875,16 @@ mod tests {
 
     #[test]
     fn effective_result_limit_scales_by_tool() {
-        // X2 回归锚：web_read 实测 50% 的网页结果曾落在 1× 被腰斩 → 现与 read_file 同档 4×
+        // 信息密集型工具 2× 基线（full 原文已 offload 落盘，回喂节选不再撑爆上下文）
         use crate::config::AgentLoopConfig;
         use crate::tools_exec::effective_result_limit;
         let saved = std::env::var("TOOL_RESULT_LIMIT").ok();
         std::env::set_var("TOOL_RESULT_LIMIT", "8000");
         let cfg = AgentLoopConfig::from_env(10);
-        assert_eq!(effective_result_limit("read_file", &cfg), 32_000);
-        assert_eq!(effective_result_limit("web_read", &cfg), 32_000);
-        assert_eq!(effective_result_limit("grep", &cfg), 24_000);
-        assert_eq!(effective_result_limit("symbols_search", &cfg), 24_000);
+        assert_eq!(effective_result_limit("read_file", &cfg), 16_000);
+        assert_eq!(effective_result_limit("web_read", &cfg), 16_000);
+        assert_eq!(effective_result_limit("grep", &cfg), 16_000);
+        assert_eq!(effective_result_limit("symbols_search", &cfg), 16_000);
         assert_eq!(effective_result_limit("bash", &cfg), 8_000);
         // 0 = 禁用语义不变
         std::env::set_var("TOOL_RESULT_LIMIT", "0");

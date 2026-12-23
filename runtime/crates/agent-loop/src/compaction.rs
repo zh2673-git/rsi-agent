@@ -184,7 +184,7 @@ pub(super) fn truncate_to_tokens(s: &str, max_tokens: usize) -> String {
         } else {
             narrow += 1;
         }
-        if wide + (narrow + 3) / 4 > budget {
+        if wide + (narrow + 2) / 3 > budget {
             cut = idx;
             break;
         }

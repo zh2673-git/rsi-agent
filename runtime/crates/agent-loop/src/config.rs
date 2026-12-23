@@ -105,6 +105,19 @@ pub(crate) struct AgentLoopConfig {
     /// 缺省 30，0=禁用）。实测 b8：664 次 read_file / 72 分钟 0 写入，每 ~25 次调用被压缩重置；
     /// 软提醒不中止回合，之后按 2 倍退避再提醒（30/90/210/...）。
     pub read_only_nudge_after: usize,
+    /// 连续无产出工具调用硬上限（READ_ONLY_STOP_AFTER，缺省 120，0=禁用）。
+    ///
+    /// 与 `read_only_nudge_after` 的区别：提醒只是软提示，模型可以无视（实测一条 501 轮的
+    /// 只读扫描回合里出现了 1,543 次提醒请求、仍持续 501 轮）。达到本阈值后转入**强制收敛轮**：
+    /// 剥掉工具、只允许交最终结论/进度报告，成果保留、不丢工作。应大于提醒阈值（如 4×）。
+    pub read_only_stop_after: usize,
+    /// 单回合工具轮次软上限（TURN_ROUND_LIMIT，缺省 150，0=禁用）。
+    ///
+    /// 与 `max_rounds`（硬错误）不同：达到本阈值后转入强制收敛轮，保留成果、要求交最终报告。
+    /// 为什么需要独立于只读熔断：实测一条 501 轮的单回合并非全程只读（间隙有少量写入重置了
+    /// 只读计数），只读熔断无法截住它；按「回合轮次」兜底才能覆盖这类写入+扫描混合长回合。
+    /// 150 轮配合并发 batching 可覆盖约 600 次工具调用，足够绝大多数单回合任务。
+    pub turn_round_limit: usize,
     /// 工具结果回喂上限字符（TOOL_RESULT_LIMIT，0=禁用）。
     pub tool_result_limit: usize,
     /// 工具结果 offload 阈值字符（TOOL_OFFLOAD_CHARS，缺省 8000，0=关闭）。
@@ -135,10 +148,11 @@ pub(crate) struct AgentLoopConfig {
     /// （且只在 chat 开头判一次），条数与 token 量不同步——一条 8K 字符的工具结果
     /// 顶得上一百条短消息。
     ///
-    /// 缺省 96K（P1）：旧实现压缩后留 30 条 ≈ 120–150K tokens，64K 闸下实测每 ~25 次
-    /// 工具调用就压缩一次（b8：37 次 / 占 31% 墙钟 / 摘要雪球到 36K 字符）。模型窗口 1M，
-    /// 96K 把周期拉长约 2 倍，同时仍给每轮输入一个成本上界。
-    /// 压缩保留窗口按本预算的 15% 封顶（compaction.rs::KEEP_BUDGET_PCT）。
+    /// 缺省 64K（0.3.4 统一收紧）：① 估算改为 3 字符/token 后，64K 估算 ≈ 真实 ~60K，
+    /// 避开实测的「~50-58K 后缓存命中归零」断崖（12-23 实测 13-14 点 20.4M 输入全价）；
+    /// ② 旧工具结果折叠改为「总量受控」后压缩输入显著变小，不再出现 b8 那种
+    /// 「64K 下每 ~25 次调用压缩一次 / 37 次压缩占 31% 墙钟」；③ 保留窗口按预算 15% 封顶
+    /// （compaction.rs::KEEP_BUDGET_PCT）保证不会因尾巴过大反复触发。
     pub ctx_budget_tokens: usize,
     /// 流式旁路目录（AGENT_STREAM_DIR；None=无流式）。
     pub stream_dir: Option<std::path::PathBuf>,
@@ -293,6 +307,8 @@ impl AgentLoopConfig {
             compact_keep: env_num("COMPACT_KEEP", 10usize, "压缩保留条数"),
             compact_summary_tokens: env_num("COMPACT_SUMMARY_TOKENS", 2000usize, "压缩摘要硬上限 token"),
             read_only_nudge_after: env_num("READ_ONLY_NUDGE_AFTER", 30usize, "连续只读工具调用提醒阈值"),
+            read_only_stop_after: env_num("READ_ONLY_STOP_AFTER", 120usize, "连续只读工具调用强制收敛阈值"),
+            turn_round_limit: env_num("TURN_ROUND_LIMIT", 150usize, "单回合工具轮次软上限"),
             tool_result_limit: env_num("TOOL_RESULT_LIMIT", crate::DEFAULT_TOOL_RESULT_CHARS, "工具结果回喂上限"),
             tool_offload_chars: env_num("TOOL_OFFLOAD_CHARS", crate::DEFAULT_TOOL_OFFLOAD_CHARS, "工具结果 offload 阈值"),
             text_attach_limit: env_num("TEXT_ATTACH_LIMIT", crate::DEFAULT_TEXT_ATTACH_CHARS, "文本附件内嵌上限"),
@@ -305,7 +321,7 @@ impl AgentLoopConfig {
             retry_attempts: env_num("LLM_RETRY_ATTEMPTS", 1u32, "瞬态重试次数").min(6),
             retry_base_ms: env_num("LLM_RETRY_BASE_MS", 500u64, "重试退避基数毫秒"),
             context_window,
-            ctx_budget_tokens: env_num("CTX_BUDGET_TOKENS", 98304usize, "工作集 token 闸"),
+            ctx_budget_tokens: env_num("CTX_BUDGET_TOKENS", 65536usize, "工作集 token 闸"),
             stream_dir: std::env::var_os("AGENT_STREAM_DIR")
                 .map(std::path::PathBuf::from)
                 .filter(|p| !p.as_os_str().is_empty()),

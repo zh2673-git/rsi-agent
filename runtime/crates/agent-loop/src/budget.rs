@@ -56,6 +56,10 @@ pub(super) enum StopReason {
     Tokens,
     /// 墙钟到点（软）：不中止，转入「强制收敛轮」输出部分成果。
     Deadline,
+    /// 连续无产出（只读/扫描）工具调用达到硬上限（软收敛）：剥掉工具、要求交结论/进度。
+    ReadOnly,
+    /// 单回合轮次达到上限（软收敛）：避免有写入的长回合无限循环（实测 501 轮单回合）。
+    RoundLimit,
 }
 
 impl StopReason {
@@ -69,6 +73,8 @@ impl StopReason {
         match self {
             StopReason::Tokens => "tokens",
             StopReason::Deadline => "deadline",
+            StopReason::ReadOnly => "read_only",
+            StopReason::RoundLimit => "round_limit",
         }
     }
 }
@@ -81,6 +87,23 @@ pub(super) const WRAP_UP_DEADLINE: &str = "[policy:budget_wrap_up] 本次 chat �
 (2) 尚未完成的部分与原因；\n\
 (3) 下一步最小可执行的建议。\n\
 用户会据此续做，因此「如实报告进度」比「假装完成」重要。";
+
+/// 只读硬上限的收敛指令：模型已连续大量只读/扫描工具调用但无实际产出，工具已停用。
+pub(super) const WRAP_UP_READ_ONLY: &str = "[policy:read_only_wrap_up] 本轮已连续大量只读/扫描类\
+工具调用，但没有产生任何实际产出文件改动（.scratch 临时脚本不算），工具现已停用。\n\
+请立刻用纯文本交付最终结果，不要声称还要继续读取文件：\n\
+(1) 已确认的结论与依据（文件路径:行号 / 关键事实）；\n\
+(2) 尚未完成的部分、卡点与原因；\n\
+(3) 下一步最小可执行的行动建议。\n\
+如果任务本身就是只读分析，请直接给出完整结论；不要重复读同一份文件。";
+
+/// 单回合轮次上限的收敛指令：模型已用完单回合工具轮次预算，工具已停用。
+pub(super) const WRAP_UP_ROUND_LIMIT: &str = "[policy:round_limit_wrap_up] 本轮已达到单回合工具\
+轮次上限，工具现已停用；这是为避免一个回合无限循环消耗 token。\n\
+请立刻用纯文本交付当前成果，不要声称还要继续调用工具：\n\
+(1) 已经完成的部分（文件路径、已验证的结论）；\n\
+(2) 尚未完成的部分、卡点与原因；\n\
+(3) 下一步最小可执行的行动建议（剩余工作应由用户续开一回合，或在下一回合继续）。";
 
 /// 多轮累计用量：ReAct 一轮可能多次调用 LLM，用户要的是总消耗而非单轮。
 #[derive(Default)]

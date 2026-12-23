@@ -115,9 +115,9 @@ pub(super) fn effective_result_limit(tool: &str, cfg: &AgentLoopConfig) -> usize
         return 0;
     }
     let mult = match tool {
-        "read_file" => 4,                       // 2000 行级文件尽量一次读全
-        "web_read" => 4,                        // 网页正文一次读全；实测 50% 的网页结果被 1× 腰斩
-        "grep" | "symbols_search" => 3,         // 命中块 / 引用清单不被腰斩
+        "read_file" => 2,                       // 一次 ~16K 字符（约 500 行），更大文件走 offload + read_file 分页
+        "web_read" => 2,                        // 网页正文一次读全；仍保留 offload 原文
+        "grep" | "symbols_search" => 2,         // 命中块 / 引用清单不被腰斩
         _ => 1,
     };
     cfg.tool_result_limit * mult

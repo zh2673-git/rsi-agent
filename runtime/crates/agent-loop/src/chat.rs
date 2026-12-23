@@ -5,7 +5,7 @@
 //! P8 超限降级）、`max_rounds`（生效轮次上限）、用户消息装配（`build_user_msg` /
 //! `text_attach_limit` / `base64_decode_utf8`）与历史窗口（`apply_history_limit`）。
 
-use super::budget::{is_transient_kernel_err, is_transient_llm_error, ChatBudget, StopReason, UsageAcc, WRAP_UP_DEADLINE};
+use super::budget::{is_transient_kernel_err, is_transient_llm_error, ChatBudget, StopReason, UsageAcc, WRAP_UP_DEADLINE, WRAP_UP_READ_ONLY, WRAP_UP_ROUND_LIMIT};
 use super::call_agent::call_agent_spec;
 use super::config::AgentLoopConfig;
 use super::dispatch_agent::dispatch_agent_spec;
@@ -1771,12 +1771,19 @@ whole context), so a batch of 4 independent calls is ~4x cheaper than 4 sequenti
                     }),
                 )
                 .await;
+                let stop_hint = if cfg.read_only_stop_after > 0 {
+                    format!("连续 {stop_hint_num} 次将强制收敛（停用工具、只允许交最终结论）。", stop_hint_num = cfg.read_only_stop_after)
+                } else {
+                    String::new()
+                };
                 let reminder = MemoryMsg {
                     role: "user".into(),
                     content: Some(format!(
-                        "[系统] 已连续 {read_only_streak} 次工具调用（只读/扫描/查询等）没有产生实际产出文件的改动（.scratch 临时脚本不算）。\n\
+                        "[系统] 已连续 {read_only_streak} 次工具调用（只读/扫描/查询等）没有产生实际产出文件的改动（.scratch 临时脚本不算）。{stop_hint}\n\
 停止继续勘察，立即落一次实际写入（edit_file / write_file 或执行修改命令），或者直接回答「卡在哪个判断、需要什么」。\n\
-如果本任务本来就是只读分析，请直接给出结论；不要重复读同一文件——读文件不是进度，写文件才是。"
+如果本任务本来就是只读分析，请直接给出结论；不要重复读同一文件——读文件不是进度，写文件才是。\n\
+若确实必须继续读取：请把互不依赖的 read_file/grep 合并进同一轮（一次回复可并发多个 tool_call），\
+用 read_file/grep 读取片段，禁止用 bash python -c 反复逐段打印同一个文件（每次调用都会重发全部上下文）。"
                     )),
                     tool_calls: None,
                     tool_call_id: None,
@@ -1784,6 +1791,22 @@ whole context), so a batch of 4 independent calls is ~4x cheaper than 4 sequenti
                 };
                 self.observe(env, &req.session_id, &[reminder.clone()]).await;
                 messages.push(reminder);
+            }
+            // 只读硬上限：软提醒可被忽略（实测 501 轮只读扫描里注入了大量提醒仍在循环），
+            // 达到上限即转入强制收敛轮（剥离工具、保留成果，不再空转烧钱）。
+            if wrap_up.is_none()
+                && cfg.read_only_stop_after > 0
+                && read_only_streak >= cfg.read_only_stop_after
+            {
+                self.wrap_up_once(env, &req.session_id, &mut messages, &mut wrap_up, StopReason::ReadOnly).await;
+            }
+            // 单回合工具轮次软上限：覆盖「有少量写入重置只读计数、但整体无限循环」的长回合
+            // （实测一条 501 轮 / 全程仅 1 个 tool_call/轮 / 0 次实际文件改动）。
+            if wrap_up.is_none()
+                && cfg.turn_round_limit > 0
+                && rounds as usize >= cfg.turn_round_limit
+            {
+                self.wrap_up_once(env, &req.session_id, &mut messages, &mut wrap_up, StopReason::RoundLimit).await;
             }
             // 停车检查点②：工具波次完成后（不必等下一轮 LLM 调用才知道要停）
             if let Some(reason) = self.check_budget(&budget, &usage) {
@@ -1902,6 +1925,8 @@ whole context), so a batch of 4 independent calls is ~4x cheaper than 4 sequenti
         let msg = match reason {
             StopReason::Tokens => "chat 预算耗尽：token 超限",
             StopReason::Deadline => "chat 预算耗尽：时长超限",
+            StopReason::ReadOnly => "连续只读工具调用达到上限",
+            StopReason::RoundLimit => "单回合工具轮次达到上限",
         };
         self.trace(env, session_id, json!({"type": "error", "where": "budget", "message": msg})).await;
         // E7-C1：预算硬停也要交 chat_summary——「被掐断」的回合不该在效率画像里缺段。
@@ -1992,15 +2017,32 @@ whole context), so a batch of 4 independent calls is ~4x cheaper than 4 sequenti
             return;
         }
         *wrap_up = Some(reason);
+        let (where_, message, text) = match reason {
+            StopReason::ReadOnly => (
+                "read_only_wrap_up",
+                "连续无产出工具调用达到上限，转入强制收敛轮（剥离工具，保留成果）",
+                WRAP_UP_READ_ONLY,
+            ),
+            StopReason::RoundLimit => (
+                "round_limit_wrap_up",
+                "单回合轮次达到上限，转入强制收敛轮（剥离工具，保留成果）",
+                WRAP_UP_ROUND_LIMIT,
+            ),
+            _ => (
+                "budget_wrap_up",
+                "墙钟预算到点，转入强制收敛轮（成果保留）",
+                WRAP_UP_DEADLINE,
+            ),
+        };
         self.trace(
             env,
             session_id,
-            json!({"type": "policy", "where": "budget_wrap_up", "message": "墙钟预算到点，转入强制收敛轮（成果保留）"}),
+            json!({"type": "policy", "where": where_, "message": message}),
         )
         .await;
         let reminder = MemoryMsg {
             role: "user".into(),
-            content: Some(WRAP_UP_DEADLINE.into()),
+            content: Some(text.into()),
             tool_calls: None,
             tool_call_id: None,
             attachments: None,
@@ -2036,6 +2078,14 @@ whole context), so a batch of 4 independent calls is ~4x cheaper than 4 sequenti
             match reason {
                 StopReason::Tokens => "token 预算耗尽".to_string(),
                 StopReason::Deadline => format!("墙钟预算 {}s 到点", cfg.budget.map(|d| d.as_secs()).unwrap_or(0)),
+                StopReason::ReadOnly => format!(
+                    "连续只读/无产出工具调用达到上限（{} 次）",
+                    cfg.read_only_stop_after
+                ),
+                StopReason::RoundLimit => format!(
+                    "单回合工具轮次达到上限（{} 轮）",
+                    cfg.turn_round_limit
+                ),
             },
             rounds,
             steps.len(),

@@ -5,7 +5,7 @@
 //! 必须单一 ownership——不做独立插件（guest 不可互调 + 热路径过 gRPC 得不偿失）。
 //!
 //! 职责（纯函数策略，无独立生命周期/失败域）：
-//! - `estimate_tokens`：字符 → token 保守估算（CJK ≈ 1 token/字、其余 ≈ 4 字符/token，
+//! - `estimate_tokens`：字符 → token 保守估算（CJK ≈ 1 token/字、其余 ≈ 3 字符/token，
 //!   宁高估早触发，不追求 provider 精确口径）。
 //! - 压缩双闸：条数闸 **或** token 闸（估算工作集超发送预算）任一命中即压缩
 //!   （`maybe_compact` 消费；单条大结果在条数闸之前就能撑爆窗口）。
@@ -40,7 +40,9 @@ pub(crate) fn is_wide(ch: char) -> bool {
     )
 }
 
-/// token 保守估算：CJK/宽字符 ≈ 1 token/字，其余 ≈ 4 字符/token（宁高估早触发）。
+/// token 保守估算：CJK/宽字符 ≈ 1 token/字，其余 ≈ 3 字符/token（对齐代码/JSON 真实
+/// 分词密度；实测 4 字符/token 会把 98K 预算估成 ~120K 真实 prompt，触发缓存失效区）。
+/// 宁略高估早触发，不追求 provider 精确口径。
 pub fn estimate_tokens(s: &str) -> usize {
     let (mut wide, mut narrow) = (0usize, 0usize);
     for ch in s.chars() {
@@ -50,7 +52,7 @@ pub fn estimate_tokens(s: &str) -> usize {
             narrow += 1;
         }
     }
-    wide + (narrow + 3) / 4
+    wide + (narrow + 2) / 3
 }
 
 /// 单条消息估算：content + tool_calls（name + JSON 实参）+ 每条 4 token 结构余量。
@@ -69,20 +71,27 @@ pub fn estimate_messages(msgs: &[MemoryMsg]) -> usize {
     msgs.iter().map(estimate_msg).sum()
 }
 
-/// 旧工具结果折叠：最近 `TOOL_FOLD_KEEP_RECENT` 条工具结果保留全文；更早的若使工具结果
-/// 总量超过 `TOOL_RESULT_TOKEN_BUDGET`，就折叠成开头摘要 + 提示。
+/// 旧工具结果折叠：最近 `TOOL_FOLD_KEEP_RECENT` 条工具结果保留全文；更早的结果折叠：
+/// - 距最近折叠的 `TOOL_FOLD_DIGEST_KEEP` 条保留开头 `TOOL_FOLD_DIGEST_CHARS` 字符摘要；
+/// - 更早的只留一行存根（原长度 + 可选存盘路径），不再保留开头正文。
 ///
 /// 为什么需要它：长回合里 web_read / bash 的输出会在工作集堆到十几万 token，随后每一轮
 /// 都整段重发（cache_read/input 都涨），压缩摘要调用还会把这堆原始输出当新 prompt 全价
 /// 吞一遍（实测一次压缩调用 17 万 token input）。折叠是纯本地动作（不调 LLM、不动对话
 /// 正文、不触发压缩），只是把旧工具输出压成摘要；需要原文时仍可从 trace / 文件重读。
-/// 这比「调低 compact_trigger 频繁摘要」温和：不会让 agent 丢掉决策上下文后反复重读。
-pub const TOOL_FOLD_KEEP_RECENT: usize = 4;
-pub const TOOL_RESULT_TOKEN_BUDGET: usize = 24_000;
-pub const TOOL_FOLD_DIGEST_CHARS: usize = 400;
+///
+/// 为什么必须限制「折叠结果的总量」：旧实现只限制单条摘要 400 字、不限制折叠条数——
+/// 实测一个回合累积 217 条 bash 结果，折叠后 217×400 字 ≈ 5.5 万 token 仍在每次请求里
+/// 重发（且真实 token 比估算高 ~22%）。新规则让摘要总数与条数近似无关：最近几条留短头，
+/// 其余退化为一行存根（有 offload 路径就带路径）。
+pub const TOOL_FOLD_KEEP_RECENT: usize = 3;
+pub const TOOL_RESULT_TOKEN_BUDGET: usize = 12_000;
+pub const TOOL_FOLD_DIGEST_KEEP: usize = 4;
+pub const TOOL_FOLD_DIGEST_CHARS: usize = 240;
 const TOOL_FOLD_MARKER: &str = "…[旧工具结果已折叠：原 ";
 
-/// 就地折叠旧工具结果，返回被折叠的条数（幂等：已折叠的不会再次折叠）。
+/// 就地折叠旧工具结果，返回被改写条数（幂等：已符合新规整形式的不再改写）。
+/// 旧版本留下的 400 字摘要也会按本次规则重新规整（只保留 marker 之后的信息，或截短头）。
 pub fn fold_old_tool_results(msgs: &mut [MemoryMsg]) -> usize {
     let tool_idx: Vec<usize> = msgs
         .iter()
@@ -99,29 +108,46 @@ pub fn fold_old_tool_results(msgs: &mut [MemoryMsg]) -> usize {
         let c = msgs[i].content.as_deref().unwrap_or("");
         let est = estimate_tokens(c);
         let already = c.contains(TOOL_FOLD_MARKER);
-        if n < TOOL_FOLD_KEEP_RECENT || already || used + est <= TOOL_RESULT_TOKEN_BUDGET {
+        if n < TOOL_FOLD_KEEP_RECENT || (!already && used + est <= TOOL_RESULT_TOKEN_BUDGET) {
             used += est;
         } else {
             fold.push(i);
         }
     }
     let mut n_folded = 0;
-    for i in fold {
+    for (rank, i) in fold.into_iter().enumerate() {
         let c = msgs[i].content.clone().unwrap_or_default();
-        if estimate_tokens(&c) <= 120 {
+        let already = c.contains(TOOL_FOLD_MARKER);
+        if !already && estimate_tokens(&c) <= 120 {
             continue; // 本来就短，不值得折叠
         }
-        // 可寻址 offload：若该工具结果已完整落盘（标记在头部），折叠摘要里保留路径——
-        // 旧实现折叠后只剩「trace 或文件中可重读」，模型不知道去哪找；现在直接给路径。
-        let offload_path = super::offload::marker_path(&c).map(str::to_string);
-        let head: String = c.chars().take(TOOL_FOLD_DIGEST_CHARS).collect();
-        let total = c.chars().count();
-        let tail = match offload_path {
-            Some(p) => format!("{TOOL_FOLD_MARKER}{total} 字符，完整内容已存盘: {p}，可用 read_file 读回]"),
-            None => format!("{TOOL_FOLD_MARKER}{total} 字符，完整内容在 trace 或文件中可重读]"),
+        // 已有折叠标记 → 拆成「头部摘要」与「marker 之后」两段；新折叠 → 现造 marker。
+        // 可寻址 offload：若该工具结果已完整落盘（标记在头部），折叠摘要里保留路径。
+        let (head_full, marker) = match c.find(TOOL_FOLD_MARKER) {
+            Some(pos) => (c[..pos].to_string(), c[pos..].to_string()),
+            None => {
+                let total = c.chars().count();
+                let tail = match super::offload::marker_path(&c) {
+                    Some(p) => format!("{TOOL_FOLD_MARKER}{total} 字符，已存盘: {p}，可用 read_file 读回]"),
+                    None => format!("{TOOL_FOLD_MARKER}{total} 字符]"),
+                };
+                (c.chars().take(TOOL_FOLD_DIGEST_CHARS).collect(), tail)
+            }
         };
-        msgs[i].content = Some(format!("{head}{tail}"));
-        n_folded += 1;
+        let new_content = if rank < TOOL_FOLD_DIGEST_KEEP {
+            let head: String = head_full.trim_end().chars().take(TOOL_FOLD_DIGEST_CHARS).collect();
+            if head.is_empty() {
+                marker
+            } else {
+                format!("{head}{marker}")
+            }
+        } else {
+            marker // 更早的只留一行存根
+        };
+        if new_content != c {
+            msgs[i].content = Some(new_content);
+            n_folded += 1;
+        }
     }
     n_folded
 }
@@ -228,11 +254,11 @@ mod tests {
     #[test]
     fn estimate_tokens_ascii_cjk_and_mixed() {
         assert_eq!(estimate_tokens(""), 0);
-        assert_eq!(estimate_tokens("abcd"), 1); // 4 字符/token
-        assert_eq!(estimate_tokens("abcdefgh"), 2);
-        assert_eq!(estimate_tokens("abcde"), 2); // 除法向上取整（保守高估）
+        assert_eq!(estimate_tokens("abcd"), 2); // 3 字符/token（向上取整）
+        assert_eq!(estimate_tokens("abcdefgh"), 3);
+        assert_eq!(estimate_tokens("abcde"), 2); // 5/3 向上取整（保守高估）
         assert_eq!(estimate_tokens("中文字"), 3); // CJK 1 token/字
-        assert_eq!(estimate_tokens("中文abcd"), 3); // 2 + 1
+        assert_eq!(estimate_tokens("中文abcd"), 4); // 2 + 2
         // 全角标点按宽字符计
         assert_eq!(estimate_tokens("，。"), 2);
     }
@@ -296,6 +322,43 @@ mod tests {
         assert_eq!(msgs[0].content.as_deref(), Some("做任务"));
         // 幂等：再折一次没有新变化
         assert_eq!(fold_old_tool_results(&mut msgs), 0);
+    }
+
+    /// 折叠摘要总量必须有界：大量工具结果不能因「每条留 240 字头」线性膨胀
+    /// （实测 217 条 bash 结果旧规则 ~5.5 万 token）。最近几条留头，其余退化为存根。
+    #[test]
+    fn fold_old_tool_results_bounds_total_digest_tokens() {
+        let m = |role: &str, c: Option<String>| MemoryMsg {
+            role: role.into(),
+            content: c,
+            tool_calls: None,
+            tool_call_id: None,
+            attachments: None,
+        };
+        let big = "A".repeat(4000);
+        let mut msgs = vec![m("user", Some("做任务".into()))];
+        for i in 0..200 {
+            msgs.push(m("tool", Some(format!("{big} #{i}"))));
+        }
+        let folded = fold_old_tool_results(&mut msgs);
+        assert!(folded >= 180, "绝大多数旧结果应被折叠: {folded}");
+        let digest_tokens: usize = msgs
+            .iter()
+            .filter(|x| x.role == "tool" && x.content.as_deref().unwrap_or("").contains(TOOL_FOLD_MARKER))
+            .map(|x| estimate_tokens(x.content.as_deref().unwrap_or("")))
+            .sum();
+        assert!(digest_tokens < 6_000, "200 条结果的折叠总量必须受控（旧规则约 3 万）: {digest_tokens}");
+        // 最近 3 条仍保留全文
+        let tools: Vec<&MemoryMsg> = msgs.iter().filter(|x| x.role == "tool").collect();
+        for t in &tools[tools.len() - TOOL_FOLD_KEEP_RECENT..] {
+            assert!(t.content.as_deref().unwrap().starts_with("AAAA"), "最近结果不得折叠");
+        }
+        // 仅有前 4 个折叠结果保留摘要头，更早的只留一行存根
+        let headed = tools.iter().filter(|t| {
+            let c = t.content.as_deref().unwrap_or("");
+            c.contains(TOOL_FOLD_MARKER) && !c.starts_with(TOOL_FOLD_MARKER)
+        }).count();
+        assert_eq!(headed, TOOL_FOLD_DIGEST_KEEP, "只有最近 {TOOL_FOLD_DIGEST_KEEP} 个折叠结果保留摘要头");
     }
 
     #[test]
