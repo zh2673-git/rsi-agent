@@ -347,6 +347,8 @@ let lastSyncedModel = "";  // 最近一次按服务端已保存配置同步到�
 let modelPicked = false;   // 用户在面板上手动选过模型（自动同步不得冲掉未保存的选择）
 let syncing = false;       // 同步在飞标记（并发请求会把下拉框刷成两个来源的结果）
 let syncPending = "";      // 在飞期间又来一次同步请求 → 结束后补跑（用最新模型值）
+let catalogGen = 0;        // 目录来源代次：自动同步 / 表单预览 / 手动拉取谁最后发起谁的结果生效
+let previewTimer = null;   // 表单预览防抖（输入 api_key 时不逐键打上游）
 function ensureCustomOption(sel) {
   if (![...sel.options].some((o) => o.value === "__custom__")) {
     const oc = document.createElement("option");
@@ -355,15 +357,17 @@ function ensureCustomOption(sel) {
   }
 }
 // 目录状态行：kind = ""（隐藏）/ "ok" / "err"；err 附「重试」按钮（重跑自动同步）
-function modelCatalogStatus(kind, text) {
+function modelCatalogStatus(kind, text, retryFn) {
   const box = $("llm-model-sync");
   if (!box) return;
   if (!kind) { box.hidden = true; box.innerHTML = ""; return; }
   box.hidden = false;
-  box.innerHTML = `<span class="flash ${kind === "ok" ? "ok" : "err"}">${esc(text)}</span>` +
+  // kind：ok / err / hint（普通提示，无状态色，用于「填写 key 后自动拉取」「拉取中」）
+  const cls = kind === "ok" ? "ok" : (kind === "err" ? "err" : "");
+  box.innerHTML = `<span class="flash ${cls}">${esc(text)}</span>` +
     (kind === "err" ? ` <button type="button" class="btn ghost" id="llm-model-retry">重试</button>` : "");
   const rb = $("llm-model-retry");
-  if (rb) rb.onclick = () => autoSyncModels(lastSyncedModel);
+  if (rb) rb.onclick = () => (retryFn || (() => autoSyncModels(lastSyncedModel)))();
 }
 // 用目录重建下拉：cur 命中 → 选中；未命中 → 继续显示为自定义值（**不改成第一个模型**）
 function applyModelCatalog(models, meta, cur) {
@@ -616,7 +620,9 @@ async function fetchModels(silent) {
     }
     // 不带 ?provider=：读**服务端已保存**的那份配置，与自动同步同一口径，
     // 避免「保存的是 A、拉的是 UI 上的 B」两条源相冲。
+    const gen = ++catalogGen;
     const v = await api("GET", "/api/models");
+    if (gen !== catalogGen) return;
     if (v && v.ok && Array.isArray(v.models) && v.models.length) {
       // 当前模型不在新目录里时保留为自定义值——否则「拉取」会顺手把用户选的模型换成
       // 第一个，用户再点保存就悄悄换掉了模型。
@@ -644,9 +650,11 @@ async function autoSyncModels(savedModel) {
   if (cur) lastSyncedModel = cur;
   if (syncing) { syncPending = lastSyncedModel; return false; }  // 别并发发第二次（两源相冲）
   syncing = true;
+  const gen = ++catalogGen;
   modelCatalogStatus("", "");
   try {
     const v = await api("GET", "/api/models");
+    if (gen !== catalogGen) return false; // 期间有更新的预览/拉取，丢弃旧结果
     if (v && v.ok && Array.isArray(v.models) && v.models.length) {
       applyModelCatalog(v.models, v.models_meta, lastSyncedModel);
       modelCatalogStatus("ok", `已按已保存配置同步 ${v.models.length} 个模型`);
@@ -656,6 +664,7 @@ async function autoSyncModels(savedModel) {
     keepCurrentAsCustom(lastSyncedModel);
     return false;
   } catch (e) {
+    if (gen !== catalogGen) return false;
     modelCatalogStatus("err", "自动同步模型目录失败：" + e.message);
     keepCurrentAsCustom(lastSyncedModel);
     return false;
@@ -663,6 +672,58 @@ async function autoSyncModels(savedModel) {
     syncing = false;
     updateCtxHint();
     if (syncPending) { const p = syncPending; syncPending = ""; autoSyncModels(p); }
+  }
+}
+// ── 表单预览拉取模型（不保存配置）──────────────────────────────────────────
+// 与 autoSyncModels 分工：
+//  - autoSyncModels 读服务端**已保存**配置（打开设置 / 保存后回显），决定实际生效目录；
+//  - previewModels 按当前**未保存表单** post 到 /api/models（provider/base_url/api_key
+//    请求级覆盖，llm-adapter 不写 env/config），用户选完平台、填完 key 就能看到该平台模型备选。
+// 覆盖只进本次 models.list 请求，正在运行的对话仍用已保存配置，UI 预览不会改实际模型。
+function isLoopbackBase(base) {
+  return /^https?:\/\/(127\.0\.0\.1|localhost|::1|\[::1\])(:\d+)?/i.test(String(base || "").trim());
+}
+function schedulePreviewModels(delay) {
+  if (previewTimer) clearTimeout(previewTimer);
+  previewTimer = setTimeout(() => { previewTimer = null; previewModels(); }, delay == null ? 700 : delay);
+}
+async function previewModels() {
+  if ($("llm-provider").value !== "openai") return false;
+  const base = $("llm-base").value.trim();
+  if (!base) {
+    modelCatalogStatus("hint", "填写 base_url 与 api_key 后自动拉取该平台模型备选");
+    return false;
+  }
+  const key = $("llm-key").value.trim();
+  // 非本机回环的云平台必须有 key 才能列模型；先给提示，不空请求上游刷 401
+  if (!isLoopbackBase(base) && !key) {
+    modelCatalogStatus("hint", "填写 api_key 后自动拉取该平台模型备选");
+    return false;
+  }
+  const gen = ++catalogGen;
+  const body = { provider: "openai", base_url: base };
+  if (key) body.api_key = key;
+  modelCatalogStatus("hint", "正在拉取该平台模型目录…");
+  try {
+    const v = await api("POST", "/api/models", body);
+    if (gen !== catalogGen) return false; // 已被更新的请求取代
+    if (v && v.ok && Array.isArray(v.models) && v.models.length) {
+      applyModelCatalog(v.models, v.models_meta, curModelName());
+      const site = siteById($("llm-site").value);
+      const who = site ? (site.short || site.name) : base;
+      modelCatalogStatus("ok", `已从 ${who} 拉取 ${v.models.length} 个模型（保存后生效）`);
+      rgState.options = null;
+      if (rgState.loaded && isLoopbackBase(base)) rgLoad();
+      return true;
+    }
+    modelCatalogStatus("err", "该站点未返回模型列表：" + (v?.error?.message || "空"), () => previewModels());
+    return false;
+  } catch (e) {
+    if (gen !== catalogGen) return false;
+    modelCatalogStatus("err", "拉取该平台模型失败：" + e.message, () => previewModels());
+    return false;
+  } finally {
+    if (gen === catalogGen) updateCtxHint();
   }
 }
 // 失败兜底：当前模型继续以自定义值显示（不丢、不静默换成第一个）
@@ -688,12 +749,13 @@ function syncModelField() {
 }
 $("llm-model").addEventListener("change", () => { syncModelField(); updateCtxHint(); });
 $("llm-model-custom").addEventListener("input", updateCtxHint);
-$("llm-provider").addEventListener("change", async () => {
+$("llm-provider").addEventListener("change", () => {
     syncLlmFields();
-    const guide = $("llm-provider").selectedOptions[0]?.dataset.site;
-    if (!guide) return;
-    await loadPresets();
-    if (siteById(guide)) { $("llm-site").value = guide; applySite(guide); refreshUpstream(); }
+    if ($("llm-provider").value !== "openai") return;
+    // 切到 OpenAI 兼容族：按当前 base_url 反查站点（宫格高亮跟着走），并预览当前表单模型
+    const sid = curSiteId();
+    if (sid) { $("llm-site").value = sid; updateSiteLink(sid); renderVendorGrid(); }
+    schedulePreviewModels(0);
   });
 // L6 站点预设：一键切换 OpenAI 兼容站点（数据源 /api/presets → presets.py；保存 = configure 热应用，零重启）
 let sitePresets = [];
@@ -874,6 +936,8 @@ function bindVendorGrid() {
     applySite(id);
     renderVendorGrid();
     refreshUpstream();
+    // 选完平台立刻按当前表单（base_url + 记忆/预填 key）预览该平台模型备选
+    schedulePreviewModels(0);
   });
 }
 bindVendorGrid();
@@ -910,7 +974,21 @@ function updateSiteLink(id) {
   const p = siteById(id), link = $("llm-site-key-url");
   if (p && p.key_url) { link.href = p.key_url; link.hidden = false; } else link.hidden = true;
 }
-$("llm-site").addEventListener("change", () => { applySite($("llm-site").value); refreshUpstream(); });
+$("llm-site").addEventListener("change", () => {
+  applySite($("llm-site").value);
+  renderVendorGrid();
+  refreshUpstream();
+  schedulePreviewModels(0);
+});
+// api_key 填写后自动拉取该平台模型备选：失焦/回车立即拉，输入停顿 800ms 也拉（覆盖粘贴后不离开输入框）
+$("llm-key").addEventListener("input", () => schedulePreviewModels(800));
+$("llm-key").addEventListener("change", () => schedulePreviewModels(0));
+$("llm-base").addEventListener("change", () => {
+  const sid = curSiteId();
+  if (sid) { $("llm-site").value = sid; updateSiteLink(sid); renderVendorGrid(); }
+  refreshUpstream();
+  schedulePreviewModels(0);
+});
 // ── 上游本地网关（magpie）：状态灯 + 一键启动 + 积分行 ──
 // base_url 为本机回环时显示网关块；GET /api/upstream/status（探活 + /magpie/quotas），
 // POST /api/upstream/start 幂等 spawn magpie serve。非 magpie 站点无 quotas 端点 → 积分行自然隐藏。

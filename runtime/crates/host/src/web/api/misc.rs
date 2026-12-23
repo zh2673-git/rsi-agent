@@ -67,6 +67,32 @@ pub(crate) async fn get_models(stream: &mut TcpStream, kernel: &Kernel, query: &
     if !provider.is_empty() {
         op["provider"] = json!(provider);
     }
+    respond_models(stream, kernel, op).await
+}
+
+/// POST /api/models：请求体 {"provider"?, "base_url"?, "api_key"?}，用于「未保存表单预览模型列表」。
+/// 覆盖只进本次 models.list 请求（llm-adapter 只在 payload 内消费，不改 os.environ/config.json），
+/// 所以正在运行的对话仍用已保存配置，预览不会把当前生效模型悄悄换掉。
+pub(crate) async fn post_models(stream: &mut TcpStream, kernel: &Kernel, body: &[u8]) -> anyhow::Result<()> {
+    let req: Value = match serde_json::from_slice(body) {
+        Ok(v) => v,
+        Err(e) => return json_resp(stream, 400, bad_request(format!("body 非法 JSON: {e}"), None)).await,
+    };
+    let mut op = json!({"op": "models.list"});
+    for key in ["provider", "base_url", "api_key"] {
+        if let Some(v) = req
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            op[key] = json!(v);
+        }
+    }
+    respond_models(stream, kernel, op).await
+}
+
+async fn respond_models(stream: &mut TcpStream, kernel: &Kernel, op: Value) -> anyhow::Result<()> {
     match dispatch_or_err(kernel, "llm-adapter", op).await {
         Ok(v) => {
             let models = v.get("models").and_then(Value::as_array).cloned().unwrap_or_default();

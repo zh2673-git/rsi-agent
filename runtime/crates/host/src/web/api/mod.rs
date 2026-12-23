@@ -46,6 +46,8 @@ pub(super) use groups::{groups_create, groups_delete, groups_list, groups_show};
 pub(super) use trace::get_trace;
 // v0.2.17：调度台↔任务 agent 人话视图（交接单/回执正文 + 任务会话实时进度）。追加在末尾。
 pub(super) use dispatch_view::{get_dispatch_activity, get_dispatch_transcript};
+// 表单预览模型列表（POST /api/models）：追加在末尾，不破坏既有补丁锚点。
+pub(super) use misc::post_models;
 
 use super::bad_request;
 use serde_json::{json, Value};

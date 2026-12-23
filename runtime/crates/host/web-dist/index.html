@@ -180,8 +180,9 @@
         <div class="field"><label>provider</label>
           <select id="llm-provider">
             <option value="mock">mock（无外部依赖）</option>
-            <option value="openai" data-site="magpie">本地网关（127.0.0.1:3425，免 key）</option>
-            <option value="openai">openai 兼容（DeepSeek / Kimi 等）</option>
+            <!-- 只能有一个 value=openai：之前「本地网关」与「openai 兼容」是两个同值 option，
+                 赋值/回显永远命中排第一的本地网关，导致选了其它平台下拉仍显示本地网关。 -->
+            <option value="openai">openai 兼容（本地网关 / DeepSeek / Kimi 等，站点见下方）</option>
             <option value="anthropic">anthropic</option>
             <option value="ollama">ollama（本地）</option>
           </select>

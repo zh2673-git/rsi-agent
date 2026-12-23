@@ -449,9 +449,25 @@ def models(payload: dict) -> dict:
     import httpx
 
     ep = resolve_openai()
-    url = f"{ep['base_url']}/models"
+    # 表单预览覆盖：未保存的 base_url/api_key 只在本次请求内生效，不写 os.environ，
+    # 正在运行的对话仍用已保存配置。安全边界：显式给了不同 base_url 时，绝不携带
+    # env 里的旧 key（否则会把 A 平台的密钥发给 B 平台）。
+    base_override = payload.get("base_url")
+    if isinstance(base_override, str) and base_override.strip():
+        base_url = base_override.strip().rstrip("/")
+    else:
+        base_url = ep["base_url"]
+    key_override = payload.get("api_key")
+    if isinstance(key_override, str) and key_override.strip():
+        key = key_override.strip()
+        headers = {"Authorization": f"Bearer {key}"} if key.isascii() else {}
+    elif base_url == ep["base_url"]:
+        headers = ep["headers"]
+    else:
+        headers = {}
+    url = f"{base_url}/models"
     try:
-        resp = httpx.get(url, headers=ep["headers"], timeout=30.0)
+        resp = httpx.get(url, headers=headers, timeout=30.0)
     except Exception as exc:  # noqa: BLE001
         return err(f"拉取模型列表失败: {type(exc).__name__}: {exc}")
     if resp.status_code >= 400:

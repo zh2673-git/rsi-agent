@@ -331,6 +331,7 @@ async fn handle_conn(mut stream: TcpStream, kernel: Arc<Kernel>) -> anyhow::Resu
         ("POST", "/api/publish/config") => api::post_publish_config(&mut stream, &body).await,
         ("GET", "/api/config") => api::get_config(&mut stream, &kernel).await,
         ("GET", "/api/models") => api::get_models(&mut stream, &kernel, query).await,
+        ("POST", "/api/models") => api::post_models(&mut stream, &kernel, &body).await,
         ("GET", "/api/presets") => api::get_presets(&mut stream, &kernel).await,
         // P2：Magpie 路由组管理（列表 / 选项 / 详情 / 新建 / 改 / 删 / 恢复）。
         // 组状态只存在于 Magpie 自己的 providers.json，机器可读出口**只有 CLI**
