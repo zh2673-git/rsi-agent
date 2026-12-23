@@ -677,6 +677,7 @@ pub const AGENT_ENV_MAP: &[(&str, &str)] = &[
     ("compact_summary_tokens", "COMPACT_SUMMARY_TOKENS"),
     ("read_only_nudge_after", "READ_ONLY_NUDGE_AFTER"),
     ("tool_result_limit", "TOOL_RESULT_LIMIT"),
+    ("tool_offload_chars", "TOOL_OFFLOAD_CHARS"),
     ("budget_secs", "CHAT_BUDGET_SECS"),
     ("token_budget", "CHAT_TOKEN_BUDGET"),
     ("retry_attempts", "LLM_RETRY_ATTEMPTS"),

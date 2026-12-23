@@ -18,6 +18,7 @@ const AGENT_NUMERIC_KEYS: &[&str] = &[
     "compact_summary_tokens",
     "read_only_nudge_after",
     "tool_result_limit",
+    "tool_offload_chars",
     "budget_secs",
     "token_budget",
     "retry_attempts",
@@ -129,6 +130,7 @@ fn agent_config_view() -> Value {
         "compact_summary_tokens": env_num("COMPACT_SUMMARY_TOKENS", 2000),
         "read_only_nudge_after": env_num("READ_ONLY_NUDGE_AFTER", 30),
         "tool_result_limit": env_num("TOOL_RESULT_LIMIT", 8000),
+        "tool_offload_chars": env_num("TOOL_OFFLOAD_CHARS", 8000),
         "budget_secs": env_num("CHAT_BUDGET_SECS", 0),
         "token_budget": env_num("CHAT_TOKEN_BUDGET", 0),
         // 与 agent-loop 默认一致（retry_attempts=1）。

@@ -111,9 +111,16 @@ pub fn fold_old_tool_results(msgs: &mut [MemoryMsg]) -> usize {
         if estimate_tokens(&c) <= 120 {
             continue; // 本来就短，不值得折叠
         }
+        // 可寻址 offload：若该工具结果已完整落盘（标记在头部），折叠摘要里保留路径——
+        // 旧实现折叠后只剩「trace 或文件中可重读」，模型不知道去哪找；现在直接给路径。
+        let offload_path = super::offload::marker_path(&c).map(str::to_string);
         let head: String = c.chars().take(TOOL_FOLD_DIGEST_CHARS).collect();
         let total = c.chars().count();
-        msgs[i].content = Some(format!("{head}{TOOL_FOLD_MARKER}{total} 字符，完整内容在 trace 或文件中可重读]"));
+        let tail = match offload_path {
+            Some(p) => format!("{TOOL_FOLD_MARKER}{total} 字符，完整内容已存盘: {p}，可用 read_file 读回]"),
+            None => format!("{TOOL_FOLD_MARKER}{total} 字符，完整内容在 trace 或文件中可重读]"),
+        };
+        msgs[i].content = Some(format!("{head}{tail}"));
         n_folded += 1;
     }
     n_folded

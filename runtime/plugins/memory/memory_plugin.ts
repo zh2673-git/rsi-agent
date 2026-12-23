@@ -282,8 +282,33 @@ const eventFile = (id: string): string =>
   path.join(eventsDir(), `${id.replace(/[^A-Za-z0-9._-]/g, "_")}.jsonl`);
 const indexFile = (): string => path.join(dataDir(), "session.index.json");
 
+// P1 空间卫生：events sidecar 是 append-only，单个活跃会话可长到几十 MB。
+// 按大小轮转：超过 EVENT_ROTATE_BYTES（缺省 16MB）就把当前文件挪进 events/archive/
+// <safe>.<ts>.jsonl，新写入从空文件开始。events 只是摘要级召回源（recall 本来就只看
+// 最近 2000 行），轮转不影响会话工作集（sessions/<safe>.json 才是 LLM 视图）。
+// traces 的轮转涉及全局游标语义（turn start/end_cursor 是事件序号），不做在线轮转，
+// 由离线脚本 scripts/archive_traces.py 在确认会话不再活跃后归档。
+const EVENT_ROTATE_BYTES = (): number => {
+  const raw = Number(process.env.EVENT_ROTATE_BYTES ?? 16 * 1024 * 1024);
+  return Number.isFinite(raw) && raw > 0 ? raw : 16 * 1024 * 1024;
+};
+function rotateEventsIfNeeded(sessionId: string): void {
+  const file = eventFile(sessionId);
+  try {
+    const st = fs.statSync(file);
+    if (st.size < EVENT_ROTATE_BYTES()) return;
+    const dir = path.join(eventsDir(), "archive");
+    fs.mkdirSync(dir, { recursive: true });
+    const base = path.basename(file, ".jsonl");
+    fs.renameSync(file, path.join(dir, `${base}.${Date.now()}.jsonl`));
+  } catch {
+    /* 尚无 events 文件 / 轮转失败：不阻断追加（继续写当前文件即可） */
+  }
+}
+
 function appendSessionEvents(sessionId: string, rows: unknown[]): void {
   if (!rows.length) return;
+  rotateEventsIfNeeded(sessionId);
   const ts = Date.now();
   fs.appendFileSync(
     eventFile(sessionId),

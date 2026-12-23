@@ -474,7 +474,34 @@ impl AgentLoopPlugin {
         let mut attempt: u32 = 0;
         let mut degraded = false; // P8：本轮 chat 是否已做过超限降级（只做一次）
         loop {
+            let t0 = Instant::now();
             let res = self.plan(src, messages, tools, stream, cfg).await;
+            // 请求快照（P2）：每次 LLM 调用追加一行摘要（system/消息/工具 hash + 结果 + 耗时），
+            // 用于事后核对「模型当时到底收到了什么」；失败 attempt 同样留痕。
+            {
+                let (outcome, code) = match &res {
+                    Err(e) => ("error", Some(e.code().to_string())),
+                    Ok(r) if !r.ok => (
+                        "error",
+                        r.error
+                            .as_ref()
+                            .and_then(|e| e.get("code"))
+                            .and_then(Value::as_str)
+                            .map(str::to_string),
+                    ),
+                    Ok(_) => ("ok", None),
+                };
+                super::request_log::record(
+                    session_id,
+                    attempt,
+                    messages,
+                    tools,
+                    outcome,
+                    code.as_deref(),
+                    t0.elapsed().as_millis() as u64,
+                    degraded,
+                );
+            }
             if !degraded {
                 let overflow = matches!(&res, Ok(r) if
                     r.error.as_ref().and_then(|e| e.get("code")).and_then(Value::as_str) == Some("CONTEXT_OVERFLOW"));
@@ -802,18 +829,17 @@ impl AgentLoopPlugin {
                 super::memory_ctx::memory_context(),
             )
         };
-        let system = format!(
-            "{}{}{}{}{}",
-            self.resolve_system_prompt(env, &cfg).await,
-            skills_apx,
-            board_ctx,
-            profile_ctx,
-            memory_ctx
-        );
+        // P0 prompt caching：system 只留**稳定前缀**（基础提示词 + 技能附录），本机动态
+        // 状态（看板/画像/记忆时间轴）移到消息尾部单独注入（见下方 env_ctx）。
+        // 旧实现把它们拼进 system：画像多一条观察、看板多一件任务，system 前缀就变了，
+        // 上游前缀缓存整段失效——长会话里每一轮都按全价重算。
+        let system = format!("{}{}", self.resolve_system_prompt(env, &cfg).await, skills_apx);
+        // 动态环境上下文（非用户发言）：稍后作为一条 user 消息附在工作集尾部。
+        let env_ctx = format!("{}{}{}", board_ctx, profile_ctx, memory_ctx);
         let mut messages: Vec<MemoryMsg> = vec![MemoryMsg {
             role: "system".into(),
             content: Some(system),
-tool_calls: None,
+            tool_calls: None,
             tool_call_id: None,
             attachments: None,
         }];
@@ -947,6 +973,18 @@ whole context), so a batch of 4 independent calls is ~4x cheaper than 4 sequenti
                 tracing::warn!(target: ID, session = %req.session_id, "暂停回答落库失败，本轮继续但历史会缺这段");
             }
             messages.push(msg);
+        }
+        // P0 prompt caching：动态环境上下文附在消息尾部（非 system），标注「非用户发言」。
+        // 位置在历史/暂停回答之后：system + 历史的稳定前缀保持字节一致，上游缓存可命中；
+        // 动态段只在尾部，不打断前缀。内容与旧实现完全同源（override 态已清空）。
+        if !env_ctx.trim().is_empty() {
+            messages.push(MemoryMsg {
+                role: "user".into(),
+                content: Some(format!("[环境上下文（自动注入，非用户发言）]\n{env_ctx}")),
+                tool_calls: None,
+                tool_call_id: None,
+                attachments: None,
+            });
         }
 
         // 工具清单（每请求一次；失败视为无工具可用，模型直接作答）+ 保留名 task 声明
@@ -1589,13 +1627,19 @@ whole context), so a batch of 4 independent calls is ~4x cheaper than 4 sequenti
                     } else {
                         read_only_streak += 1;
                     }
+                    // 可寻址 offload：超阈值结果完整落盘（.rsi/offload/...），回喂节选 + 路径标记；
+                    // 回喂预算按工具分化（PLAN tools §十一）：信息密集型工具放宽。
+                    let feed = super::offload::offload_tool_result(
+                        &req.session_id,
+                        &tc.id,
+                        &tc.name,
+                        &result.to_string(),
+                        super::tools_exec::effective_result_limit(&tc.name, &cfg),
+                        cfg.tool_offload_chars,
+                    );
                     round_msgs.push(MemoryMsg {
                         role: "tool".into(),
-                        // 回喂预算按工具分化（PLAN tools §十一）：信息密集型工具放宽
-                        content: Some(truncate_chars(
-                            &result.to_string(),
-                            super::tools_exec::effective_result_limit(&tc.name, &cfg),
-                        )),
+                        content: Some(feed),
                         tool_calls: None,
                         tool_call_id: Some(tc.id.clone()),
                         attachments: None,

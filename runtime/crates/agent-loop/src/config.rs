@@ -69,6 +69,18 @@ pub(crate) fn rsi_home() -> Option<std::path::PathBuf> {
         .map(|p| p.to_path_buf())
 }
 
+/// 当前工作区根（`WORKSPACE_ROOT` env，缺省 cwd）。
+///
+/// 与 `rsi_home()` 严格区分：后者是**代码根**（`scripts/board.py` 所在，能力锚点），
+/// 本函数是**用户项目目录**（工具读写、offload 落盘、请求快照所在）。
+pub(crate) fn workspace_root() -> std::path::PathBuf {
+    std::env::var_os("WORKSPACE_ROOT")
+        .map(std::path::PathBuf::from)
+        .filter(|p| !p.as_os_str().is_empty())
+        .or_else(|| std::env::current_dir().ok())
+        .unwrap_or_else(|| std::path::PathBuf::from("."))
+}
+
 /// 会消费 `num_ctx` 的本地窗口型 provider（显存受限，常需调小窗口换速度）。
 const LOCAL_WINDOW_PROVIDERS: [&str; 1] = ["ollama"];
 
@@ -95,6 +107,12 @@ pub(crate) struct AgentLoopConfig {
     pub read_only_nudge_after: usize,
     /// 工具结果回喂上限字符（TOOL_RESULT_LIMIT，0=禁用）。
     pub tool_result_limit: usize,
+    /// 工具结果 offload 阈值字符（TOOL_OFFLOAD_CHARS，缺省 8000，0=关闭）。
+    ///
+    /// 超过阈值的工具结果完整落盘到 `.rsi/offload/<session>/<call_id>.txt`，回喂文本
+    /// 只留节选并在开头标注存盘路径——模型需要原文时用 `read_file` 按路径读回。
+    /// 与 `tool_result_limit` 的区别：后者是「截断丢弃」，这里是「截断但可寻址」。
+    pub tool_offload_chars: usize,
     /// 文本附件内嵌上限字符（TEXT_ATTACH_LIMIT，0=禁用）。
     pub text_attach_limit: usize,
     /// 单次 chat 墙钟预算（CHAT_BUDGET_SECS，None=禁用）。
@@ -276,6 +294,7 @@ impl AgentLoopConfig {
             compact_summary_tokens: env_num("COMPACT_SUMMARY_TOKENS", 2000usize, "压缩摘要硬上限 token"),
             read_only_nudge_after: env_num("READ_ONLY_NUDGE_AFTER", 30usize, "连续只读工具调用提醒阈值"),
             tool_result_limit: env_num("TOOL_RESULT_LIMIT", crate::DEFAULT_TOOL_RESULT_CHARS, "工具结果回喂上限"),
+            tool_offload_chars: env_num("TOOL_OFFLOAD_CHARS", crate::DEFAULT_TOOL_OFFLOAD_CHARS, "工具结果 offload 阈值"),
             text_attach_limit: env_num("TEXT_ATTACH_LIMIT", crate::DEFAULT_TEXT_ATTACH_CHARS, "文本附件内嵌上限"),
             // 缺省 0 = 不设墙钟上限：agent 该不该停由「任务是否做完」决定，不由秒表决定。
             // 需要硬上限的用户在 config.json / 设置面板显式填秒数（>0 才生效）。

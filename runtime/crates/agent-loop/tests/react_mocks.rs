@@ -1042,6 +1042,12 @@ async fn oversized_tool_result_is_truncated_in_context() {
     // P3 回归（PLAN R2）：工具结果全文回喂会撑爆上下文。默认 TOOL_RESULT_LIMIT=8000，
     // 20K 字符的结果应被截断且模型能感知截断（带标记），截断发生在入 memory 之前。
     let _env_guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner()); // 隐式依赖 env 缺省（TOOL_RESULT_LIMIT=8000）
+    // offload 落盘锚定 WORKSPACE_ROOT：指向临时目录，避免污染测试进程 cwd（crate 目录）。
+    let tmp = std::env::temp_dir().join(format!("rsi-oversized-offload-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+    let saved_ws = std::env::var_os("WORKSPACE_ROOT");
+    std::env::set_var("WORKSPACE_ROOT", &tmp);
     let big = "x".repeat(20_000);
     let mem_state = Arc::new(Mutex::new(Vec::<MemoryMsg>::new()));
     let captured = Arc::new(Mutex::new(Vec::<Vec<Value>>::new()));
@@ -1068,12 +1074,26 @@ async fn oversized_tool_result_is_truncated_in_context() {
     let content = tool_msg["content"].as_str().expect("tool content str");
     assert!(content.len() < 20_000, "tool result must be truncated: len={}", content.len());
     assert!(content.contains("truncated"), "model must be told about truncation: {content}");
-    assert!(content.len() < 8_200, "should be near the 8000-char limit: len={}", content.len());
+    // 可寻址 offload：头部带存盘标记，正文仍是 ~8000 节选（标记另占 ~200 字符）。
+    assert!(content.contains("完整输出已存盘"), "大结果必须带存盘路径标记: {content}");
+    assert!(content.len() < 8_500, "should be near the 8000-char limit + marker: len={}", content.len());
+    let rel = content
+        .strip_prefix("[完整输出已存盘: ")
+        .and_then(|rest| rest.split('（').next())
+        .expect("标记应含存盘路径");
+    let full = std::fs::read_to_string(tmp.join(rel)).expect("按路径应能读回完整输出");
+    assert!(full.len() >= 20_000, "落盘必须是完整原文，len={}", full.len());
 
     // 截断发生在入 memory 之前（memory 即上下文来源，全文不入库）
     let mem = mem_state.lock().unwrap();
     let mem_tool = mem.iter().find(|m| m.role == "tool").expect("tool msg in memory");
     assert!(mem_tool.content.as_deref().unwrap_or("").contains("truncated"), "memory stores truncated result");
+    drop(mem);
+    match saved_ws {
+        Some(v) => std::env::set_var("WORKSPACE_ROOT", v),
+        None => std::env::remove_var("WORKSPACE_ROOT"),
+    }
+    let _ = std::fs::remove_dir_all(&tmp);
 }
 
 #[tokio::test]

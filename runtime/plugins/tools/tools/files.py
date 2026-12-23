@@ -27,6 +27,7 @@ import uuid
 from pathlib import Path
 
 from . import ToolError, optional_int, require, worker_root, workspace_root
+from . import permissions
 
 _MAX_READ_BYTES = 256 * 1024
 _MAX_LINE_CHARS = 2000
@@ -159,6 +160,9 @@ def _guard_write(real: Path, path_str: str) -> Path:
             code="CORE_PROTECTED",
             field="path",
         )
+    # 声明式权限规则（TOOL_PERMISSIONS / config.json tools.permissions / AGENT_PERMISSIONS）：
+    # 叠加在核心黑名单之后——黑名单是「默认不可写运行体」，规则是「按角色/子代理再收窄」。
+    permissions.check_write(_display(real))
     return real
 
 

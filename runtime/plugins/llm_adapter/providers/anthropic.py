@@ -53,8 +53,25 @@ def chat(payload: dict) -> dict:
     # returns empty content. LLM_MAX_TOKENS overrides it; unset keeps 4096.
     cap = _max_tokens(payload)
     body: dict = {"model": model, "max_tokens": cap or 4096, "messages": messages}
+    # Prompt caching（显式断点）：Anthropic 需显式声明 cache_control。两个断点——
+    # ① system 末尾（稳定前缀：基础提示词 + 技能附录；动态看板/画像已由 agent-loop
+    #    移到消息尾部，不再污染 system 前缀）；② 最后一条消息的最后一个 content block
+    #    （覆盖完整历史，下一轮追加的新内容只需重算尾部）。
+    # LLM_PROMPT_CACHE=off 可关闭（老代理/网关不认 cache_control 时用）。
+    cache_on = os.environ.get("LLM_PROMPT_CACHE", "1").strip().lower() not in ("0", "off", "false", "no")
     if system_parts:
-        body["system"] = "\n".join(system_parts)
+        sys_text = "\n".join(system_parts)
+        if cache_on:
+            body["system"] = [{"type": "text", "text": sys_text, "cache_control": {"type": "ephemeral"}}]
+        else:
+            body["system"] = sys_text
+    if cache_on and messages:
+        last = messages[-1]
+        content = last.get("content")
+        if isinstance(content, str) and content:
+            last["content"] = [{"type": "text", "text": content, "cache_control": {"type": "ephemeral"}}]
+        elif isinstance(content, list) and content and isinstance(content[-1], dict):
+            content[-1] = {**content[-1], "cache_control": {"type": "ephemeral"}}
     tools = payload.get("tools")
     if tools:
         body["tools"] = [{"name": t["name"], "description": t.get("description", ""), "input_schema": t.get("parameters", {})} for t in tools]

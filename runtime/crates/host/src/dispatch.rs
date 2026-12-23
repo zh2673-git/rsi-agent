@@ -1433,10 +1433,23 @@ pub(crate) fn start(host: Option<Arc<dyn HostApi>>, delivery_id: String, plan: D
         });
         set_status(&delivery_id, status, error, answer);
         // 回执：先取快照（此时状态已落定，elapsed 也停了），再写 trace + 唤醒。
-        let item = snapshot(Some(&origin_session), KEEP_FINISHED)
+        let mut item = snapshot(Some(&origin_session), KEEP_FINISHED)
             .into_iter()
             .find(|v| v.get("delivery_id").and_then(Value::as_str) == Some(delivery_id.as_str()))
             .unwrap_or_else(|| json!({ "delivery_id": delivery_id }));
+        // P2 回执结构化校验：对照 RECEIPT_FORMAT_HINT 的五个小节检查回执正文，
+        // 标注 schema_ok / missing_sections（只标注、不阻断投递——缺失时在唤醒文本里提示）。
+        // 只对 done 的模型回执校验：failed/timeout 的正文是错误消息，不是回执，不标注。
+        let (schema_ok, missing_sections) = if matches!(status, Status::Done) {
+            let (ok, miss) = validate_receipt(&receipt_text);
+            (Some(ok), miss)
+        } else {
+            (None, Vec::new())
+        };
+        if let Some(obj) = item.as_object_mut() {
+            obj.insert("schema_ok".into(), json!(schema_ok));
+            obj.insert("missing_sections".into(), json!(missing_sections));
+        }
         // v0.2.17：回执正文落人话账（调度台/看板经 transcript API 或 board.py 回读全文）。
         append_transcript(json!({
             "ts": now_ms(),
@@ -1449,6 +1462,8 @@ pub(crate) fn start(host: Option<Arc<dyn HostApi>>, delivery_id: String, plan: D
             "status": status.as_str(),
             "elapsed_ms": item.get("elapsed_ms").cloned().unwrap_or(Value::Null),
             "error": item.get("error").cloned().unwrap_or(Value::Null),
+            "schema_ok": schema_ok,
+            "missing_sections": missing_sections,
             "text": receipt_text,
         }));
         if let Some(h) = host {
@@ -1471,6 +1486,9 @@ fn receipt_event(item: &Value) -> Value {
         "error": item.get("error").cloned().unwrap_or(Value::Null),
         // K1：新增字段，缺 task_id 即 null（向后兼容老 item）。
         "task_id": item.get("task_id").cloned().unwrap_or(Value::Null),
+        // P2 回执结构化校验标注（老 item 无该字段 → null，前端可忽略）。
+        "schema_ok": item.get("schema_ok").cloned().unwrap_or(Value::Null),
+        "missing_sections": item.get("missing_sections").cloned().unwrap_or(Value::Null),
     })
 }
 
@@ -1570,6 +1588,27 @@ pub(crate) const RECEIPT_FORMAT_HINT: &str = "\n\n---\n\
 4) 对照最初需求逐条：做到什么 / 没做到什么；\n\
 5) 建议下一步：需要返工/续做时给出可续的说明。";
 
+/// P2 回执结构化校验：对照 `RECEIPT_FORMAT_HINT` 的五个小节做宽松关键词检查。
+///
+/// 只做标注（`schema_ok` / `missing_sections`），不阻断投递——回执是自然语言，
+/// 强校验会把「写了但换个说法」的合格回执也拦掉；缺失小节在唤醒文本里提示调度台
+/// 追问补齐即可。关键词取每节最有辨识度的词，避免「建议」等泛词误判。
+pub(crate) fn validate_receipt(text: &str) -> (bool, Vec<&'static str>) {
+    const SECTIONS: &[(&str, &[&str])] = &[
+        ("结论", &["结论"]),
+        ("证据", &["证据"]),
+        ("产物", &["产物"]),
+        ("对照最初需求", &["对照最初需求", "对照需求", "对照"]),
+        ("建议下一步", &["建议下一步", "下一步"]),
+    ];
+    let missing: Vec<&'static str> = SECTIONS
+        .iter()
+        .filter(|(_, keys)| !keys.iter().any(|k| text.contains(k)))
+        .map(|(name, _)| *name)
+        .collect();
+    (missing.is_empty(), missing)
+}
+
 /// ② 交接状态机 → 下一步建议动作（规则数据化第一步）。
 ///
 /// 由 `status` 推导：落进 handoff-state 的 `reported` detail，随 outbox 的 wake payload
@@ -1638,6 +1677,20 @@ fn wake_text(item: &Value) -> String {
         let brief = brief.replace(['\r', '\n'], " ");
         if !brief.trim().is_empty() {
             text.push_str(&format!("｜回执摘要：{}", brief.trim()));
+        }
+    }
+    // P2 回执结构校验：缺失小节时提示调度台追问补齐（不阻断投递）。
+    if item.get("schema_ok").and_then(Value::as_bool) == Some(false) {
+        let missing: Vec<String> = item
+            .get("missing_sections")
+            .and_then(Value::as_array)
+            .map(|arr| arr.iter().filter_map(Value::as_str).map(str::to_string).collect())
+            .unwrap_or_default();
+        if !missing.is_empty() {
+            text.push_str(&format!(
+                "｜回执结构校验：缺少小节 {}（可按需追问补齐后再汇总）",
+                missing.join("、")
+            ));
         }
     }
     // ② 规则数据化：建议动作来自状态机（item.next_action 优先，缺省按 status 推导），
@@ -2170,6 +2223,41 @@ mod tests {
         let bare = receipt_event(&json!({ "delivery_id": "dlv-10" }));
         assert_eq!(bare["task_id"], Value::Null, "缺字段必须是 null");
         assert_eq!(bare["error"], Value::Null);
+    }
+
+    /// P2 回执结构化校验：五节齐全 → ok；缺节 → 列出缺失小节（宽松关键词）。
+    #[test]
+    fn validate_receipt_checks_five_sections() {
+        let full = "1) 结论：成了\n2) 证据：pytest 5 passed\n3) 产物：outputs/x.md\n\
+4) 对照最初需求逐条：全部做到\n5) 建议下一步：无";
+        let (ok, missing) = validate_receipt(full);
+        assert!(ok, "五节齐全应通过，缺: {missing:?}");
+        assert!(missing.is_empty());
+
+        let partial = "结论：没成\n证据：未验证";
+        let (ok2, missing2) = validate_receipt(partial);
+        assert!(!ok2);
+        assert!(missing2.contains(&"产物"));
+        assert!(missing2.contains(&"对照最初需求"));
+        assert!(missing2.contains(&"建议下一步"));
+        assert!(!missing2.contains(&"结论"));
+    }
+
+    /// P2：回执缺小节时唤醒文本带提示；schema_ok 未标注（老 item）时不追加噪声。
+    #[test]
+    fn wake_text_hints_missing_sections_only_when_marked() {
+        let item = json!({
+            "delivery_id": "dlv-2", "agent": "worker-a", "session_id": "to-worker-a",
+            "status": "done", "elapsed_ms": 1_000,
+            "schema_ok": false, "missing_sections": ["产物", "建议下一步"],
+        });
+        let t = wake_text(&item);
+        assert!(t.contains("回执结构校验：缺少小节 产物、建议下一步"), "{t}");
+        let legacy = json!({
+            "delivery_id": "dlv-3", "agent": "worker-a", "session_id": "to-worker-a",
+            "status": "done", "elapsed_ms": 1_000,
+        });
+        assert!(!wake_text(&legacy).contains("回执结构校验"), "老 item 不追加");
     }
 
     /// v0.2.17：唤醒文本仍是**一行**（不许换行），但带一段 ≤200 字的回执摘要 +

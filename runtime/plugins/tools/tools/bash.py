@@ -35,6 +35,7 @@ import uuid
 from pathlib import Path
 
 from . import ToolError, optional_int, require, worker_root, workspace_root
+from . import permissions
 from .files import _NOISE_DIRS, _UNDO_MAX_BYTES, _snapshot_change
 
 _MAX_TIMEOUT_MS = 240_000
@@ -845,6 +846,9 @@ def _run_bash(args: dict) -> dict:
     # write_file 挡不住「bash 写文件」。env BASH_COMMAND_ALLOW 与 tools_allow 同三态：
     # 未配/空串=不限制（存量行为不变），"-"=禁一切，逗号列表=命令前缀白名单。
     _guard_command_allow(command)
+    # 声明式权限规则（TOOL_PERMISSIONS / config.json tools.permissions / AGENT_PERMISSIONS）：
+    # deny 优先、allow 收窄；与上面的前缀白名单叠加，任一拒绝即拒绝（fail-closed）。
+    permissions.check_bash(command)
     if bool(args.get("background")):
         timeout_ms = optional_int(args, "timeout_ms", _BG_TIMEOUT_MS, 1_000, _BG_MAX_TIMEOUT_MS)
         return _start_background(command, timeout_ms)

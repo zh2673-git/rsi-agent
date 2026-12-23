@@ -34,6 +34,8 @@ mod board_ctx; // C 轮：任务看板上下文装载（@引用 + 在办任务�
 mod profile_ctx; // D 轮：习惯画像装载（.rsi/profile.json 的有界摘要，只读；写口是 scripts/profile.py）
 mod memory_ctx; // G 轮：记忆 L2 时间轴（.rsi/memory/L3/index.json 的元数据，只读；写口是 scripts/memory_consolidate.py）
 mod chat;
+mod offload; // 可寻址 offload：大工具结果完整落盘 + 回喂节选带路径标记
+mod request_log; // 请求快照日志：每次 LLM 调用的 system/消息/工具 hash 与结果
 mod compaction;
 mod heartbeat; // ③ 回合级心跳：活性（updated_ms）+ 进展（step/progress_ms）
 mod config;
@@ -226,6 +228,10 @@ fn llm_step_deadline() -> Duration {
 /// 工具结果回喂上限（字符数，PLAN R2）：防止单条大结果撑爆上下文与 memory。
 /// 0 = 禁用截断。可用 `TOOL_RESULT_LIMIT` 覆盖。
 const DEFAULT_TOOL_RESULT_CHARS: usize = 8000;
+
+/// 工具结果 offload 阈值（字符，TOOL_OFFLOAD_CHARS 可覆盖）：超过则完整落盘到
+/// `.rsi/offload/<session>/<call_id>.txt`，回喂节选并在头部标注路径。0 = 关闭。
+const DEFAULT_TOOL_OFFLOAD_CHARS: usize = 8000;
 
 /// 文本附件内嵌上限（字符，R3）：文本文件不进结构化 attachments（仅图片多模态），
 /// 而是拼入 user content——一次内嵌、后续轮次随历史自然参与上下文。

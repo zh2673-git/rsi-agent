@@ -382,10 +382,45 @@ class BoardLock:
         return False
 
 
+def archive_keep() -> int:
+    """archived_tasks 在 board.json 内保留的条数（BOARD_ARCHIVE_KEEP，缺省 80，0=不轮转）。"""
+    try:
+        return max(0, int(os.environ.get("BOARD_ARCHIVE_KEEP", "80")))
+    except (TypeError, ValueError):
+        return 80
+
+
+def _trim_archive(board: dict) -> int:
+    """归档轮转：archived_tasks 超出保留数的最旧条目追加到 `.rsi/board-archive.jsonl`。
+
+    为什么：board.json 是单文件全量读写，archived 曾达 403 条（1.8MB）——每次 list/save
+    都要整份解析与重写，是 hot spot。已归档任务只是冷账，挪到 append-only jsonl 后
+    board.json 保持有界；归档账仍可 grep/人工查看（不丢数据）。
+    返回移出的条数。
+    """
+    keep = archive_keep()
+    arch = board.get("archived_tasks") or []
+    if keep <= 0 or len(arch) <= keep:
+        return 0
+    cut = len(arch) - keep
+    moved, kept = arch[:cut], arch[cut:]
+    try:
+        p = board_path().parent / "board-archive.jsonl"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        with p.open("a", encoding="utf-8") as f:
+            for t in moved:
+                f.write(json.dumps(t, ensure_ascii=False) + "\n")
+    except OSError:
+        return 0  # 写归档账失败就不动 board.json，避免数据只在一处丢
+    board["archived_tasks"] = kept
+    return len(moved)
+
+
 def save(board: dict) -> Path:
     """原子写盘。**调用方必须已持有 board.lock**（见 `BoardLock` / `locked()`）。"""
     p = board_path()
     p.parent.mkdir(parents=True, exist_ok=True)
+    _trim_archive(board)
     board["version"] = 1
     board["updated_at"] = now_iso()
     board.pop("corrupt", None)
