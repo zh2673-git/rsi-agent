@@ -27,7 +27,7 @@
     "history_limit": 0,
     "compact_trigger": 0,
     "compact_keep": 10,
-    "ctx_budget_tokens": 65536,
+    "ctx_budget_tokens": 98304,
     "compact_summary_tokens": 1500,
     "read_only_nudge_after": 30,
     "read_only_stop_after": 120,

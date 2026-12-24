@@ -439,7 +439,7 @@
       <div class="field"><label>history_limit（发给 LLM 的历史窗口条数；0=不限）</label><input id="agent-history-limit" type="number" min="0"></div>
       <div class="field"><label>compact_trigger（历史超过此条数触发压缩；0=禁用（推荐 0，只按 token 预算触发））</label><input id="agent-compact-trigger" type="number" min="0"></div>
       <div class="field"><label>compact_keep（压缩后保留最近条数，推荐 10）</label><input id="agent-compact-keep" type="number" min="0"></div>
-      <div class="field"><label>ctx_budget_tokens（工作集 token 预算，超预算才触发压缩；0=禁用；推荐 65536）</label><input id="agent-ctx-budget-tokens" type="number" min="0"></div>
+      <div class="field"><label>ctx_budget_tokens（工作集 token 预算，超预算才触发压缩；0=禁用；推荐 98304）</label><input id="agent-ctx-budget-tokens" type="number" min="0"></div>
       <div class="field"><label>compact_summary_tokens（压缩摘要输出硬上限 token；0=不截断；推荐 1500）</label><input id="agent-compact-summary-tokens" type="number" min="0"></div>
       <div class="field"><label>tool_result_limit（单条工具结果回喂字符上限；0=禁用；推荐 8000）</label><input id="agent-tool-result-limit" type="number" min="0"></div>
       <div class="field"><label>tool_offload_chars（工具结果超过此字符数落盘并按路径可读回；0=关闭；推荐 8000）</label><input id="agent-tool-offload-chars" type="number" min="0"></div>

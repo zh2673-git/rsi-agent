@@ -323,7 +323,10 @@ impl AgentLoopConfig {
             retry_attempts: env_num("LLM_RETRY_ATTEMPTS", 1u32, "瞬态重试次数").min(6),
             retry_base_ms: env_num("LLM_RETRY_BASE_MS", 500u64, "重试退避基数毫秒"),
             context_window,
-            ctx_budget_tokens: env_num("CTX_BUDGET_TOKENS", 65536usize, "工作集 token 闸"),
+            // 0.3.9：默认 96K。实测 64K 在 66K/76K 就触发压缩，而缓存命中的 cache_read
+            // 单价极低（约为非缓存 input 的 2%），提前压缩反而付出摘要调用 + 前缀重建冷启动；
+            // 96K 下普通任务可全程不压缩，真正超长会话才压一次。
+            ctx_budget_tokens: env_num("CTX_BUDGET_TOKENS", 98304usize, "工作集 token 闸"),
             stream_dir: std::env::var_os("AGENT_STREAM_DIR")
                 .map(std::path::PathBuf::from)
                 .filter(|p| !p.as_os_str().is_empty()),

@@ -89,7 +89,7 @@ window.RSI_SETTINGS = [
       { anchor: "agent-history-limit", label: "history_limit 历史窗口", aliases: ["历史", "窗口", "条数"], kind: "" },
       { anchor: "agent-compact-trigger", label: "compact_trigger 压缩触发", aliases: ["压缩", "触发", "摘要"], kind: "" },
       { anchor: "agent-compact-keep", label: "compact_keep 压缩保留", aliases: ["保留", "压缩保留"], kind: "" },
-      { anchor: "agent-ctx-budget-tokens", label: "ctx_budget_tokens 工作集预算", aliases: ["上下文预算", "工作集", "token预算", "64K"], kind: "" },
+      { anchor: "agent-ctx-budget-tokens", label: "ctx_budget_tokens 工作集预算", aliases: ["上下文预算", "工作集", "token预算", "64K", "96K"], kind: "" },
       { anchor: "agent-compact-summary-tokens", label: "compact_summary_tokens 摘要上限", aliases: ["摘要", "压缩摘要", "上限"], kind: "" },
       { anchor: "agent-tool-result-limit", label: "tool_result_limit 工具结果上限", aliases: ["工具结果", "回喂", "上限", "字符"], kind: "" },
       { anchor: "agent-tool-offload-chars", label: "tool_offload_chars 结果落盘阈值", aliases: ["落盘", "offload", "大结果"], kind: "" },

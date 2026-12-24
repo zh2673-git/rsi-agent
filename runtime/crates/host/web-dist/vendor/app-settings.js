@@ -1864,7 +1864,7 @@ $("tools-save").onclick = async () => {
 const AGENT_RECOMMENDED_DEFAULTS = {
   "agent-max-rounds": 2000, "agent-output-dir": "outputs", "agent-budget-secs": 0, "agent-token-budget": 0,
   "agent-history-limit": 0, "agent-compact-trigger": 0, "agent-compact-keep": 10,
-  "agent-ctx-budget-tokens": 65536, "agent-compact-summary-tokens": 1500,
+  "agent-ctx-budget-tokens": 98304, "agent-compact-summary-tokens": 1500,
   "agent-tool-result-limit": 8000, "agent-tool-offload-chars": 8000, "agent-text-attach-limit": 24000,
   "agent-retry-attempts": 1, "agent-retry-base-ms": 500, "agent-llm-context-tokens": 0,
   "agent-read-only-nudge-after": 30, "agent-read-only-stop-after": 120, "agent-turn-round-limit": 150,

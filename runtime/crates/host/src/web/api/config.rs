@@ -133,7 +133,7 @@ fn agent_config_view() -> Value {
         "history_limit": env_num("HISTORY_LIMIT", 0),
         "compact_trigger": env_num("COMPACT_TRIGGER", 0),
         "compact_keep": env_num("COMPACT_KEEP", 10),
-        "ctx_budget_tokens": env_num("CTX_BUDGET_TOKENS", 65536),
+        "ctx_budget_tokens": env_num("CTX_BUDGET_TOKENS", 98304),
         "compact_summary_tokens": env_num("COMPACT_SUMMARY_TOKENS", 1500),
         "read_only_nudge_after": env_num("READ_ONLY_NUDGE_AFTER", 30),
         "read_only_stop_after": env_num("READ_ONLY_STOP_AFTER", 120),
@@ -940,7 +940,7 @@ mod tests {
             std::env::remove_var(k);
         }
         let v = agent_config_view();
-        assert_eq!(v["ctx_budget_tokens"], json!(65536));
+        assert_eq!(v["ctx_budget_tokens"], json!(98304));
         assert_eq!(v["compact_summary_tokens"], json!(1500));
         assert_eq!(v["tool_offload_chars"], json!(8000));
         assert_eq!(v["text_attach_limit"], json!(24000));
@@ -953,7 +953,7 @@ mod tests {
         assert_eq!(v["max_total_inflight"], json!(32));
 
         let n = apply_agent_to_env(&json!({
-            "ctx_budget_tokens": 65536,
+            "ctx_budget_tokens": 98304,
             "compact_summary_tokens": 1500,
             "tool_offload_chars": 8000,
             "text_attach_limit": 24000,
@@ -967,7 +967,7 @@ mod tests {
         }))
         .expect("全部新键应可热应用");
         assert_eq!(n, 11);
-        assert_eq!(std::env::var("CTX_BUDGET_TOKENS").unwrap(), "65536");
+        assert_eq!(std::env::var("CTX_BUDGET_TOKENS").unwrap(), "98304");
         assert_eq!(std::env::var("AGENT_MAX_INFLIGHT").unwrap(), "8");
         assert_eq!(std::env::var("AGENT_MAX_CALL_DEPTH").unwrap(), "2");
         assert_eq!(std::env::var("CTX_HANDOFF_LIMIT").unwrap(), "3");

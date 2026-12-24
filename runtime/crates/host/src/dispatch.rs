@@ -1510,7 +1510,10 @@ fn receipt_target_session(origin_session: &str, item: &Value) -> String {
 ///
 /// ① 耐久投递（outbox）：两步各写一条 outbox item 落盘（`.rsi/outbox.jsonl`），
 /// 立即尝试一次，失败由后台 worker 指数退避重试、重启后重放；两步都带 `dedupe_key`
-/// （`<delivery_id>:body` / `<delivery_id>:wake`），重发不产生第二条气泡/第二次唤醒。
+/// （`<delivery_id>:<status>:body` / `<delivery_id>:<status>:wake`），重发不产生第二条气泡/第二次唤醒。
+/// 0.3.9：key 必须带 status——主宿主重启恢复可能先把同一 delivery 标 failed 并投递一次，
+/// 真正完成的 done 若仍用 `<delivery_id>:wake` 会被 outbox/queue 去重吞掉（实测导致
+/// 调度台永远收不到“已完成”唤醒，用户只能再发“好了吗”）。
 /// 两步都送达后由 outbox 回调 `record_delivered`，交接状态机推进到 `delivered`。
 pub(crate) async fn notify_origin(host: &Arc<dyn HostApi>, origin_session: &str, item: &Value) {
     let delivery_id = item
@@ -1537,12 +1540,14 @@ pub(crate) async fn notify_origin(host: &Arc<dyn HostApi>, origin_session: &str,
     }
     // ① 正文 → 对接会话（P1-A：不再是发起方会话）。
     let body_session = receipt_target_session(origin_session, item);
-    let body_key = format!("{delivery_id}:body");
+    let status = item.get("status").and_then(Value::as_str).unwrap_or("unknown");
+    // 0.3.9：dedupe/outbox 键带上状态，避免「恢复阶段的 failed 回执」吞掉后续「done 回执」。
+    let body_key = format!("{delivery_id}:{status}:body");
     let mut ev = receipt_event(item);
     ev["dedupe_key"] = json!(body_key);
     crate::outbox::enqueue(
         &delivery_id,
-        "body",
+        &format!("{status}:body"),
         &body_session,
         "memory",
         json!({
@@ -1552,11 +1557,10 @@ pub(crate) async fn notify_origin(host: &Arc<dyn HostApi>, origin_session: &str,
         }),
     );
     // ② 唤醒：发起方会话的队列里只有一行指针（正文在上面那条 trace 里）。
-    let wake_key = format!("{delivery_id}:wake");
-    let status = item.get("status").and_then(Value::as_str).unwrap_or("");
+    let wake_key = format!("{delivery_id}:{status}:wake");
     crate::outbox::enqueue(
         &delivery_id,
-        "wake",
+        &format!("{status}:wake"),
         origin_session,
         "agent-loop",
         json!({
@@ -2565,6 +2569,12 @@ mod tests {
         assert!(full.ends_with(&states), "状态必须是完整序列的后缀（压缩只丢历史）: {states:?}");
     }
 
+    /// notify_origin 两个用例都会 flush 共享 outbox；并行跑会互相代发对方的条目，必须串行。
+    fn outbox_test_guard() -> std::sync::MutexGuard<'static, ()> {
+        static LOCK: Mutex<()> = Mutex::new(());
+        LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     struct FakeHost {
         calls: Mutex<Vec<(String, Value)>>,
     }
@@ -2591,6 +2601,7 @@ mod tests {
     /// 两步 sent 后交接状态推进到 delivered。
     #[tokio::test]
     async fn notify_origin_enqueues_dedupes_and_marks_delivered() {
+        let _guard = outbox_test_guard();
         let id = format!("dlv-no-{}", now_ms());
         let fake = Arc::new(FakeHost { calls: Mutex::new(Vec::new()) });
         let host: Arc<dyn HostApi> = fake.clone();
@@ -2608,12 +2619,13 @@ mod tests {
             calls
                 .iter()
                 .filter(|(_, p)| {
-                    p.get("dedupe_key").and_then(Value::as_str) == Some(format!("{id}:wake").as_str())
+                    p.get("dedupe_key").and_then(Value::as_str)
+                        == Some(format!("{id}:done:wake").as_str())
                         || p.get("events")
                             .and_then(|e| e.get(0))
                             .and_then(|e| e.get("dedupe_key"))
                             .and_then(Value::as_str)
-                            == Some(format!("{id}:body").as_str())
+                            == Some(format!("{id}:done:body").as_str())
                 })
                 .cloned()
                 .collect()
@@ -2623,10 +2635,10 @@ mod tests {
         assert_eq!(calls.len(), 2, "两步各调一次: {calls:?}");
         assert_eq!(calls[0].0, "memory");
         assert_eq!(calls[0].1["op"], json!("trace.append"));
-        assert_eq!(calls[0].1["events"][0]["dedupe_key"], json!(format!("{id}:body")));
+        assert_eq!(calls[0].1["events"][0]["dedupe_key"], json!(format!("{id}:done:body")));
         assert_eq!(calls[1].0, "agent-loop");
         assert_eq!(calls[1].1["op"], json!("queue/enqueue"));
-        assert_eq!(calls[1].1["dedupe_key"], json!(format!("{id}:wake")));
+        assert_eq!(calls[1].1["dedupe_key"], json!(format!("{id}:done:wake")));
 
         // 重放（同 delivery）：outbox 项已 sent → 不再发送第二次。
         notify_origin(&host, "s-origin-no", &item).await;
@@ -2640,6 +2652,59 @@ mod tests {
             .last()
             .and_then(|v| v.get("state").and_then(Value::as_str).map(str::to_string));
         assert_eq!(latest.as_deref(), Some("delivered"));
+    }
+
+    /// 0.3.9：同一 delivery 先 failed（重启恢复）后 done（实际跑完）时，两次回执/唤醒都必须投递，
+    /// 不能因为 dedupe_key 相同被吞掉。
+    #[tokio::test]
+    async fn notify_origin_keeps_done_after_failed() {
+        let _guard = outbox_test_guard();
+        let id = format!("dlv-fail-done-{}", now_ms());
+        let fake = Arc::new(FakeHost { calls: Mutex::new(Vec::new()) });
+        let host: Arc<dyn HostApi> = fake.clone();
+        let base = json!({
+            "delivery_id": id,
+            "agent": "worker-a",
+            "session_id": "s-body-fd",
+            "status": "failed",
+            "elapsed_ms": 800,
+            "answer_preview": "主宿主重启导致投递中断",
+            "error": "K505",
+            "task_id": "T-20261224-09",
+        });
+        notify_origin(&host, "s-origin-fd", &base).await;
+        let mut done = base.clone();
+        done["status"] = json!("done");
+        done["answer_preview"] = json!("答完了");
+        done["error"] = Value::Null;
+        notify_origin(&host, "s-origin-fd", &done).await;
+        let calls = fake.calls.lock().unwrap().clone();
+        let keys: Vec<String> = calls
+            .iter()
+            .filter_map(|(_, p)| {
+                p.get("dedupe_key")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+                    .or_else(|| {
+                        p.get("events")
+                            .and_then(|e| e.get(0))
+                            .and_then(|e| e.get("dedupe_key"))
+                            .and_then(Value::as_str)
+                            .map(str::to_string)
+                    })
+            })
+            .filter(|k| k.starts_with(&id))
+            .collect();
+        assert_eq!(
+            keys,
+            vec![
+                format!("{id}:failed:body"),
+                format!("{id}:failed:wake"),
+                format!("{id}:done:body"),
+                format!("{id}:done:wake"),
+            ],
+            "failed 与 done 必须各有独立 dedupe key: {calls:?}"
+        );
     }
 
     /// ② 补账：reported + outbox 两步都已 sent（送达后、delivered 落盘前崩溃）→ 补写 delivered。
