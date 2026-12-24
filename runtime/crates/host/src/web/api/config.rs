@@ -21,6 +21,11 @@ const AGENT_NUMERIC_KEYS: &[&str] = &[
     "turn_round_limit",
     "tool_result_limit",
     "tool_offload_chars",
+    "text_attach_limit",
+    "max_call_depth",
+    "ctx_handoff_limit",
+    "max_inflight",
+    "max_total_inflight",
     "budget_secs",
     "token_budget",
     "retry_attempts",
@@ -135,6 +140,11 @@ fn agent_config_view() -> Value {
         "turn_round_limit": env_num("TURN_ROUND_LIMIT", 150),
         "tool_result_limit": env_num("TOOL_RESULT_LIMIT", 8000),
         "tool_offload_chars": env_num("TOOL_OFFLOAD_CHARS", 8000),
+        "text_attach_limit": env_num("TEXT_ATTACH_LIMIT", 24000),
+        "max_call_depth": env_num("AGENT_MAX_CALL_DEPTH", 2),
+        "ctx_handoff_limit": env_num("CTX_HANDOFF_LIMIT", 3),
+        "max_inflight": env_num("AGENT_MAX_INFLIGHT", 8),
+        "max_total_inflight": env_num("AGENT_MAX_TOTAL_INFLIGHT", 32),
         "budget_secs": env_num("CHAT_BUDGET_SECS", 0),
         "token_budget": env_num("CHAT_TOKEN_BUDGET", 0),
         // 与 agent-loop 默认一致（retry_attempts=1）。
@@ -898,6 +908,72 @@ mod tests {
         // 数值键传垃圾 → 400 语义
         let bad = serde_json::json!({"max_rounds": "abc"});
         assert!(apply_agent_to_env(&bad).is_err());
+
+        for (k, v) in saved {
+            match v {
+                Some(val) => std::env::set_var(k, val),
+                None => std::env::remove_var(k),
+            }
+        }
+    }
+
+    #[test]
+    fn all_agent_runtime_knobs_view_defaults_and_hot_apply() {
+        // 前端 Agent 页全量暴露：回显默认值 + 热通道写入 env。
+        let _guard = crate::config::env_lock();
+        let keys = [
+            "CTX_BUDGET_TOKENS",
+            "COMPACT_SUMMARY_TOKENS",
+            "TOOL_OFFLOAD_CHARS",
+            "TEXT_ATTACH_LIMIT",
+            "READ_ONLY_NUDGE_AFTER",
+            "READ_ONLY_STOP_AFTER",
+            "TURN_ROUND_LIMIT",
+            "AGENT_MAX_CALL_DEPTH",
+            "CTX_HANDOFF_LIMIT",
+            "AGENT_MAX_INFLIGHT",
+            "AGENT_MAX_TOTAL_INFLIGHT",
+        ];
+        let saved: Vec<(String, Option<String>)> =
+            keys.iter().map(|k| (k.to_string(), std::env::var(k).ok())).collect();
+        for k in keys {
+            std::env::remove_var(k);
+        }
+        let v = agent_config_view();
+        assert_eq!(v["ctx_budget_tokens"], json!(65536));
+        assert_eq!(v["compact_summary_tokens"], json!(1500));
+        assert_eq!(v["tool_offload_chars"], json!(8000));
+        assert_eq!(v["text_attach_limit"], json!(24000));
+        assert_eq!(v["read_only_nudge_after"], json!(30));
+        assert_eq!(v["read_only_stop_after"], json!(120));
+        assert_eq!(v["turn_round_limit"], json!(150));
+        assert_eq!(v["max_call_depth"], json!(2));
+        assert_eq!(v["ctx_handoff_limit"], json!(3));
+        assert_eq!(v["max_inflight"], json!(8));
+        assert_eq!(v["max_total_inflight"], json!(32));
+
+        let n = apply_agent_to_env(&json!({
+            "ctx_budget_tokens": 65536,
+            "compact_summary_tokens": 1500,
+            "tool_offload_chars": 8000,
+            "text_attach_limit": 24000,
+            "read_only_nudge_after": 30,
+            "read_only_stop_after": 120,
+            "turn_round_limit": 150,
+            "max_call_depth": 2,
+            "ctx_handoff_limit": 3,
+            "max_inflight": 8,
+            "max_total_inflight": 32,
+        }))
+        .expect("全部新键应可热应用");
+        assert_eq!(n, 11);
+        assert_eq!(std::env::var("CTX_BUDGET_TOKENS").unwrap(), "65536");
+        assert_eq!(std::env::var("AGENT_MAX_INFLIGHT").unwrap(), "8");
+        assert_eq!(std::env::var("AGENT_MAX_CALL_DEPTH").unwrap(), "2");
+        assert_eq!(std::env::var("CTX_HANDOFF_LIMIT").unwrap(), "3");
+        assert_eq!(std::env::var("TEXT_ATTACH_LIMIT").unwrap(), "24000");
+        assert!(apply_agent_to_env(&json!({"max_inflight": "abc"})).is_err());
+        assert!(apply_agent_to_env(&json!({"max_total_inflight": "abc"})).is_err());
 
         for (k, v) in saved {
             match v {

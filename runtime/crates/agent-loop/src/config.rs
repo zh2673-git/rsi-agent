@@ -373,7 +373,7 @@ impl AgentLoopConfig {
     }
 
     /// **工作集 token 闸**（压缩用）：本地窗口型 provider 用「窗口 × 0.7」；
-    /// 云端 provider 用 `CTX_BUDGET_TOKENS`（缺省 96K，0=禁用）。
+    /// 云端 provider 用 `CTX_BUDGET_TOKENS`（缺省 64K，0=禁用）。
     ///
     /// 与 `ctx_budget()` 分开是刻意的：后者驱动 `tighten_for_context`——超了就
     /// **减半窗口并可能直接报错中止**（发送前的硬收紧），对云端放开风险太大。

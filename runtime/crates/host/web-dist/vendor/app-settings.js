@@ -173,11 +173,19 @@ async function loadConfig() {
     for (const [id, v] of [
       ["agent-max-rounds", a.max_rounds], ["agent-output-dir", a.output_dir ?? "outputs"], ["agent-budget-secs", a.budget_secs], ["agent-token-budget", a.token_budget],
       ["agent-history-limit", a.history_limit], ["agent-compact-trigger", a.compact_trigger], ["agent-compact-keep", a.compact_keep],
-      ["agent-tool-result-limit", a.tool_result_limit], ["agent-retry-attempts", a.retry_attempts], ["agent-retry-base-ms", a.retry_base_ms],
+      ["agent-ctx-budget-tokens", a.ctx_budget_tokens], ["agent-compact-summary-tokens", a.compact_summary_tokens],
+      ["agent-tool-result-limit", a.tool_result_limit], ["agent-tool-offload-chars", a.tool_offload_chars], ["agent-text-attach-limit", a.text_attach_limit],
+      ["agent-retry-attempts", a.retry_attempts], ["agent-retry-base-ms", a.retry_base_ms],
       ["agent-llm-context-tokens", a.llm_context_tokens],
-      ["agent-no-progress-repeat-limit", a.no_progress_repeat_limit],
+      ["agent-read-only-nudge-after", a.read_only_nudge_after], ["agent-read-only-stop-after", a.read_only_stop_after],
+      ["agent-turn-round-limit", a.turn_round_limit], ["agent-no-progress-repeat-limit", a.no_progress_repeat_limit],
+      ["agent-max-call-depth", a.max_call_depth], ["agent-ctx-handoff-limit", a.ctx_handoff_limit],
+      ["agent-max-inflight", a.max_inflight], ["agent-max-total-inflight", a.max_total_inflight],
     ]) $(id).value = v ?? "";
     $("agent-system-prompt").value = a.system_prompt ?? "";
+    if ($("agent-role")) $("agent-role").value = a.role ?? "";
+    if ($("agent-system-prompt-file")) $("agent-system-prompt-file").value = a.system_prompt_file ?? "";
+    if ($("agent-appendix")) $("agent-appendix").value = a.appendix === "off" ? "off" : "";
     if ($("agent-mode")) $("agent-mode").value = a.mode || "dispatch";
     document.body.dataset.mode = a.mode || "dispatch";
     // IM 通道回显（external_channels.im）：凭据只回 key_set + key_tail，留空 = 不修改
@@ -1852,6 +1860,24 @@ $("tools-save").onclick = async () => {
   } catch (e) { flash("tools-flash", false, e.message); }
 };
 
+// Agent 推荐默认值（与后端代码默认对齐；只填表，不自动保存）
+const AGENT_RECOMMENDED_DEFAULTS = {
+  "agent-max-rounds": 2000, "agent-output-dir": "outputs", "agent-budget-secs": 0, "agent-token-budget": 0,
+  "agent-history-limit": 0, "agent-compact-trigger": 0, "agent-compact-keep": 10,
+  "agent-ctx-budget-tokens": 65536, "agent-compact-summary-tokens": 1500,
+  "agent-tool-result-limit": 8000, "agent-tool-offload-chars": 8000, "agent-text-attach-limit": 24000,
+  "agent-retry-attempts": 1, "agent-retry-base-ms": 500, "agent-llm-context-tokens": 0,
+  "agent-read-only-nudge-after": 30, "agent-read-only-stop-after": 120, "agent-turn-round-limit": 150,
+  "agent-no-progress-repeat-limit": 4, "agent-max-call-depth": 2, "agent-ctx-handoff-limit": 3,
+  "agent-max-inflight": 8, "agent-max-total-inflight": 32,
+};
+if ($("agent-defaults")) $("agent-defaults").onclick = () => {
+  for (const [id, v] of Object.entries(AGENT_RECOMMENDED_DEFAULTS)) {
+    if ($(id)) $(id).value = v;
+  }
+  flash("agent-flash", true, "已填入推荐默认值，点「保存」生效");
+};
+
 // P5/E1 Agent 参数：空字段 = 不修改；system_prompt 总是提交（允许清空回内置链）
 $("agent-save").onclick = async () => {
   const agent = {};
@@ -1859,14 +1885,22 @@ $("agent-save").onclick = async () => {
   for (const [k, id] of [
     ["max_rounds", "agent-max-rounds"], ["output_dir", "agent-output-dir"], ["budget_secs", "agent-budget-secs"], ["token_budget", "agent-token-budget"],
     ["history_limit", "agent-history-limit"], ["compact_trigger", "agent-compact-trigger"], ["compact_keep", "agent-compact-keep"],
-    ["tool_result_limit", "agent-tool-result-limit"], ["retry_attempts", "agent-retry-attempts"], ["retry_base_ms", "agent-retry-base-ms"],
+    ["ctx_budget_tokens", "agent-ctx-budget-tokens"], ["compact_summary_tokens", "agent-compact-summary-tokens"],
+    ["tool_result_limit", "agent-tool-result-limit"], ["tool_offload_chars", "agent-tool-offload-chars"], ["text_attach_limit", "agent-text-attach-limit"],
+    ["retry_attempts", "agent-retry-attempts"], ["retry_base_ms", "agent-retry-base-ms"],
     ["llm_context_tokens", "agent-llm-context-tokens"],
-    ["no_progress_repeat_limit", "agent-no-progress-repeat-limit"],
+    ["read_only_nudge_after", "agent-read-only-nudge-after"], ["read_only_stop_after", "agent-read-only-stop-after"],
+    ["turn_round_limit", "agent-turn-round-limit"], ["no_progress_repeat_limit", "agent-no-progress-repeat-limit"],
+    ["max_call_depth", "agent-max-call-depth"], ["ctx_handoff_limit", "agent-ctx-handoff-limit"],
+    ["max_inflight", "agent-max-inflight"], ["max_total_inflight", "agent-max-total-inflight"],
   ]) {
     const raw = $(id).value.trim();
     if (raw !== "") agent[k] = Number(raw);
   }
   agent.system_prompt = $("agent-system-prompt").value;
+  if ($("agent-role")) agent.role = $("agent-role").value.trim();
+  if ($("agent-system-prompt-file")) agent.system_prompt_file = $("agent-system-prompt-file").value.trim();
+  if ($("agent-appendix")) agent.appendix = $("agent-appendix").value;
   try {
     await api("PUT", "/api/config", { agent });
     flash("agent-flash", true, "已保存，下轮对话生效");

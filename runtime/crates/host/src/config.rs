@@ -689,7 +689,11 @@ pub const AGENT_ENV_MAP: &[(&str, &str)] = &[
     // Q 轮 Phase 3：并发槽位可配置（缺省仍为 8 / 32，assemble 单测断言不变）。
     ("max_inflight", "AGENT_MAX_INFLIGHT"),
     ("max_total_inflight", "AGENT_MAX_TOTAL_INFLIGHT"),
-    // P4c：无进展同参重复熔断阈值（缺省 0=禁用；>=4 启用）。设置面板走此映射落 env。
+    // 前端 Agent 页全量暴露：此前只存在于 agent-loop 的 env，面板改不了。
+    ("text_attach_limit", "TEXT_ATTACH_LIMIT"),
+    ("max_call_depth", "AGENT_MAX_CALL_DEPTH"),
+    ("ctx_handoff_limit", "CTX_HANDOFF_LIMIT"),
+    // P4c：无进展同参重复熔断阈值（缺省 4；0=禁用）。设置面板走此映射落 env。
     ("no_progress_repeat_limit", "NO_PROGRESS_REPEAT_LIMIT"),
     // 多专业 agent（P1）：人格与附录开关是**标量**，可以走这张表。
     // `skills_allow` / `tools_allow` 是数组，**不得**进这里（见 AGENT_LIST_ENV_MAP 的注释）。

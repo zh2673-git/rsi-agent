@@ -1576,7 +1576,13 @@ test), then give the final answer — do not re-read everything you already read
                 attachments: None,
             };
             let mut round_msgs = vec![assistant_msg];
-            let wave = self.manifest.max_inflight.unwrap_or(8).max(1);
+            // 波宽优先读运行时 env（前端保存后热生效）；未设/非法回退 manifest 缺省 8。
+            let wave = std::env::var("AGENT_MAX_INFLIGHT")
+                .ok()
+                .and_then(|v| v.trim().parse::<usize>().ok())
+                .filter(|n| (2..=128).contains(n))
+                .unwrap_or_else(|| self.manifest.max_inflight.unwrap_or(8))
+                .max(1);
             for group in resp.tool_calls.chunks(wave) {
                 // 停车检查点②'：波次间取消。工具执行可能很长（bash 等到命令超时 / 技能
                 // 工具 60s / web_search 引擎链），若只在轮末检查，「点了停止后台还在跑」
