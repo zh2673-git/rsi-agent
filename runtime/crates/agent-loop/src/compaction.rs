@@ -326,12 +326,16 @@ impl AgentLoopPlugin {
     }
 
     /// 上下文压缩（Phase 2-2，dsh：压缩是独立可选能力，不焊进 Loop 状态机）：
-    /// 历史超过 COMPACT_TRIGGER（默认 40；0=禁用）**或**估算 token 超工作集预算
+    /// 历史超过 COMPACT_TRIGGER（默认 0=禁用）**或**估算 token 超工作集预算
     /// （workset_budget）时，把保留窗口之外的旧史交 LLM 摘要，经 memory `summarize`
     /// 持久化，并就地替换本轮工作集。保留窗口按「至少一个完整工具组 + 最多占预算 15%」
     /// 选择（P0-2/P1）。摘要输出经 `cap_summary` 硬截断（P1），失败（llm 失败/空摘要/
     /// 无效摘要/memory 拒绝）→ 降级确定性裁剪（P0-3），主流程不受影响。
     /// trace 记录 gate / tokens / duration / summary_tokens（P0-5/P1）。
+    ///
+    /// P0 prompt caching（0.3.6）：默认关闭条数闸（只按 token 预算触发）——条数闸不看
+    /// 实际 token，长会话里常在远低于预算时触发摘要，无谓重写历史前缀、打断缓存命中。
+    /// 未触发压缩时原样返回历史，不做任何就地改写。
     pub(super) async fn maybe_compact(
         &self,
         src: &Envelope,
@@ -339,9 +343,6 @@ impl AgentLoopPlugin {
         mut history: Vec<MemoryMsg>,
         cfg: &AgentLoopConfig,
     ) -> Vec<MemoryMsg> {
-        // 先折叠旧工具结果（本地动作，不调 LLM）：① 摘要调用不再把十几万 token 原始
-        // 工具输出整段当新 prompt 全价吞；② 折叠后若已回到预算内且条数未超，就不必摘要。
-        context::fold_old_tool_results(&mut history);
         let trigger = cfg.compact_trigger;
         // 双闸（PLAN P7/R6）：条数闸 **或** token 闸任一命中即压缩——
         // 单条大结果在条数闸（40 条）之前就能撑爆 LLM 窗口。
@@ -358,6 +359,10 @@ impl AgentLoopPlugin {
         let Some(gate) = gate_name(count_gate, token_gate) else {
             return history;
         };
+        // P0 prompt caching：只在**真正要压缩**时才折叠旧工具结果（纯本地、不调 LLM）——
+        // 压缩本就会重写旧史，折叠只是让摘要输入更小；若在未触发压缩时也折叠，会让
+        // 每次 chat 开局都改写历史前缀，上游缓存整段失效。
+        context::fold_old_tool_results(&mut history);
         let started = Instant::now();
         let len = history.len();
         // P0-2：保留条数按配置与预算份额共同决定；P0-1：切点对齐完整 assistant/tool 组。
@@ -399,7 +404,11 @@ impl AgentLoopPlugin {
         // （压缩的重试不进主链 metrics——口径为用户可见回合的 LLM 调用）
         let mut compaction_retries = 0u32;
         let summary = match self
-            .plan_with_retry(src, session_id, &mut sum_msgs, None, None, cfg, &mut compaction_retries)
+            .plan_with_retry(
+                src, session_id, &mut sum_msgs, None, None, cfg, &mut compaction_retries,
+                // P1：摘要调用显式限制输出 token（0=不限制），避免模型写上万 token。
+                Some(cfg.compact_summary_tokens), None,
+            )
             .await
         {
             Ok(r) if r.ok => r.content.unwrap_or_default(),

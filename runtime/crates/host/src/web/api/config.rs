@@ -126,10 +126,10 @@ fn agent_config_view() -> Value {
         "max_rounds": env_num("MAX_ROUNDS", 8),
         "system_prompt": std::env::var("AGENT_SYSTEM_PROMPT").unwrap_or_default(),
         "history_limit": env_num("HISTORY_LIMIT", 0),
-        "compact_trigger": env_num("COMPACT_TRIGGER", 40),
+        "compact_trigger": env_num("COMPACT_TRIGGER", 0),
         "compact_keep": env_num("COMPACT_KEEP", 10),
         "ctx_budget_tokens": env_num("CTX_BUDGET_TOKENS", 65536),
-        "compact_summary_tokens": env_num("COMPACT_SUMMARY_TOKENS", 2000),
+        "compact_summary_tokens": env_num("COMPACT_SUMMARY_TOKENS", 1500),
         "read_only_nudge_after": env_num("READ_ONLY_NUDGE_AFTER", 30),
         "read_only_stop_after": env_num("READ_ONLY_STOP_AFTER", 120),
         "turn_round_limit": env_num("TURN_ROUND_LIMIT", 150),
@@ -141,7 +141,7 @@ fn agent_config_view() -> Value {
         "retry_attempts": env_num("LLM_RETRY_ATTEMPTS", 1),
         "retry_base_ms": env_num("LLM_RETRY_BASE_MS", 500),
         "llm_context_tokens": env_num("LLM_CONTEXT_TOKENS", 0),
-        "no_progress_repeat_limit": env_num("NO_PROGRESS_REPEAT_LIMIT", 0),
+        "no_progress_repeat_limit": env_num("NO_PROGRESS_REPEAT_LIMIT", 4),
         // 多专业 agent（P1）：人格与能力收窄视图。空字符串 → null，语义与名单一致。
         // 工作模式（0.3.0）：dispatch = 调度台 + 任务 agent；solo = 单 agent 直接干活。
         // env 未设时按当前 PROMPT / tools_allow 是否带调度特征推断，保证回显与行为一致。

@@ -169,7 +169,7 @@ pub struct ChatReq {
     /// 不压缩、不裁剪，工作集只有 system + 当前用户消息）。缺省 None 向后兼容所有调用方。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_mode: Option<String>,
-    /// 0.3.2 宿主注入的极简调度状态（在办任务 + 最近回执），追加到 system 尾部。
+    /// 0.3.2 宿主注入的极简调度状态（在办任务 + 最近回执），随动态环境段附加在请求尾部。
     /// 不落库、不进 trace；只在 dispatch 模式且仅本轮时由 host 提供，避免调度台「失忆」。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_note: Option<String>,

@@ -1998,8 +1998,8 @@ fn big_history() -> Arc<Mutex<Vec<MemoryMsg>>> {
 async fn token_gate_triggers_compaction() {
     // P7 回归（PLAN R6）：压缩双闸——token 闸（估算超 LLM_CONTEXT_TOKENS×0.7）独立于
     // 条数闸生效（修复前只有条数闸，单条大结果在 40 条之前就能撑爆窗口）。
-    // 预算 392（560×0.7）：压缩前历史估算 536 > 392 触发；压缩后工作集估算 ≈367 ≤ 392
-    // 不再收紧（含 system 264 + 压缩标记 96 + 当前 user 7），标记能进入正文上下文。
+    // 预算 504（720×0.7）：压缩前历史估算 >504 触发；压缩后工作集估算 ≈484 ≤ 504
+    // 不再收紧（含 system ≈381（含批处理纪律段）+ 压缩标记 96 + 当前 user 7），标记能进入正文上下文。
     let _env_guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let saved = [
         // L7：窗口值仅本地窗口型 provider 生效——闸类测试一律预置 LLM_PROVIDER=ollama
@@ -2012,7 +2012,7 @@ async fn token_gate_triggers_compaction() {
         ("AGENT_SKILLS_APPENDIX", std::env::var("AGENT_SKILLS_APPENDIX").ok()),
     ];
     std::env::set_var("LLM_PROVIDER", "ollama");
-    std::env::set_var("LLM_CONTEXT_TOKENS", "560");
+    std::env::set_var("LLM_CONTEXT_TOKENS", "720");
     std::env::set_var("COMPACT_TRIGGER", "100"); // 条数闸不触发（5 条历史 ≪ 100）
     std::env::set_var("COMPACT_KEEP", "2");
     std::env::remove_var("HISTORY_LIMIT");
@@ -3351,4 +3351,186 @@ async fn announcement_without_tool_call_gets_act_nudge() {
         "第二次请求应包含 act_nudge 提醒: {:?}",
         cap[1].last()
     );
+}
+
+/// P0 prompt caching（0.3.6）：system 前缀跨用户轮次必须**字节一致**（不再按用户文本
+/// 切换技能附录 brief/full）；动态环境上下文（含 context_note）只在每次请求尾部临时
+/// 追加，不进入持久历史，下一轮请求里不得残留上一轮的动态段。
+#[tokio::test]
+async fn system_prefix_stable_across_turns_and_env_tail_transient() {
+    let _env_guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _restore = EnvGuard(vec![
+        ("AGENT_SYSTEM_PROMPT", std::env::var("AGENT_SYSTEM_PROMPT").ok()),
+        ("AGENT_SKILLS_APPENDIX", std::env::var("AGENT_SKILLS_APPENDIX").ok()),
+        ("LLM_CONTEXT_TOKENS", std::env::var("LLM_CONTEXT_TOKENS").ok()),
+        ("CTX_BUDGET_TOKENS", std::env::var("CTX_BUDGET_TOKENS").ok()),
+        ("COMPACT_TRIGGER", std::env::var("COMPACT_TRIGGER").ok()),
+        ("HISTORY_LIMIT", std::env::var("HISTORY_LIMIT").ok()),
+    ]);
+    std::env::set_var("AGENT_SYSTEM_PROMPT", "SYS");
+    std::env::remove_var("AGENT_SKILLS_APPENDIX");
+
+    let captured = Arc::new(Mutex::new(Vec::<Vec<Value>>::new()));
+    let llm_script = vec![
+        json!({"ok": true, "content": "ok1", "tool_calls": [], "model": "mock", "finish_reason": "stop"}),
+        json!({"ok": true, "content": "ok2", "tool_calls": [], "model": "mock", "finish_reason": "stop"}),
+    ];
+    let mem_state = Arc::new(Mutex::new(Vec::<MemoryMsg>::new()));
+    let kernel = boot(vec![
+        mock_memory(mem_state),
+        mock_llm_capturing(llm_script, captured.clone()),
+        mock_tools(json!({"ok": true})),
+        mock_assets("BODY"),
+        agent_loop(8),
+    ])
+    .await;
+
+    let send = |text: &str, note: &str| {
+        let k = kernel.clone();
+        let payload = json!({
+            "op": "chat", "session_id": "s1", "user_text": text, "context_note": note
+        });
+        async move {
+            k.dispatch(Envelope::new(PluginId::new("agent-loop"), payload)).await.expect("dispatch chat")
+        }
+    };
+    let r1 = send("在吗", "NOTE-A").await;
+    assert_eq!(r1["ok"], json!(true), "{r1}");
+    let r2 = send("帮我实现一个技能", "NOTE-B").await;
+    assert_eq!(r2["ok"], json!(true), "{r2}");
+
+    let cap = captured.lock().unwrap();
+    assert_eq!(cap.len(), 2, "两轮各一次 LLM 调用: {}", cap.len());
+    assert_eq!(cap[0][0]["content"], cap[1][0]["content"], "system 前缀跨轮必须字节一致");
+    // 动态环境段只在本轮请求尾部出现
+    let tail1 = cap[0].last().and_then(|m| m["content"].as_str()).unwrap_or("");
+    assert!(tail1.contains("[环境上下文") && tail1.contains("NOTE-A"), "首轮尾部应含动态段: {tail1}");
+    assert!(
+        cap[1].iter().all(|m| m["content"].as_str().map(|c| !c.contains("NOTE-A")).unwrap_or(true)),
+        "上一轮动态段不得残留在下一轮请求历史里: {:?}",
+        cap[1]
+    );
+    let tail2 = cap[1].last().and_then(|m| m["content"].as_str()).unwrap_or("");
+    assert!(tail2.contains("NOTE-B"), "次轮尾部应含本轮动态段: {tail2}");
+    assert!(
+        !cap[1][0]["content"].as_str().unwrap_or("").contains("NOTE-B"),
+        "context_note 不得进 system（否则前缀每轮漂移）"
+    );
+    assert_eq!(cap[1][1], cap[0][1], "历史中的首条 user 消息保持原样（前缀连续）");
+}
+
+/// P0 prompt caching（0.3.6）：轮内历史只追加——旧工具结果不再被逐轮就地折叠
+/// （旧实现每轮改写更早的 tool 消息，使历史前缀漂移、缓存反复失效）。
+#[tokio::test]
+async fn round_history_is_append_only_and_old_tool_results_not_folded() {
+    let _env_guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _restore = EnvGuard(vec![
+        ("AGENT_SYSTEM_PROMPT", std::env::var("AGENT_SYSTEM_PROMPT").ok()),
+        ("AGENT_SKILLS_APPENDIX", std::env::var("AGENT_SKILLS_APPENDIX").ok()),
+        ("TOOL_RESULT_LIMIT", std::env::var("TOOL_RESULT_LIMIT").ok()),
+        ("CTX_BUDGET_TOKENS", std::env::var("CTX_BUDGET_TOKENS").ok()),
+        ("COMPACT_TRIGGER", std::env::var("COMPACT_TRIGGER").ok()),
+        ("HISTORY_LIMIT", std::env::var("HISTORY_LIMIT").ok()),
+    ]);
+    std::env::set_var("AGENT_SYSTEM_PROMPT", "SYS");
+    std::env::remove_var("AGENT_SKILLS_APPENDIX");
+    std::env::remove_var("TOOL_RESULT_LIMIT");
+    std::env::remove_var("CTX_BUDGET_TOKENS");
+    std::env::remove_var("HISTORY_LIMIT");
+
+    let big = "L".repeat(800);
+    let big2 = big.clone();
+    let captured = Arc::new(Mutex::new(Vec::<Vec<Value>>::new()));
+    let calls = json!([
+        {"id": "c1", "name": "calculator", "arguments": {"n": 1}},
+        {"id": "c2", "name": "calculator", "arguments": {"n": 2}},
+        {"id": "c3", "name": "calculator", "arguments": {"n": 3}},
+        {"id": "c4", "name": "calculator", "arguments": {"n": 4}}
+    ]);
+    let llm_script = vec![
+        tool_call_resp(calls),
+        json!({"ok": true, "content": "done", "tool_calls": [], "model": "mock", "finish_reason": "stop"}),
+    ];
+    let tools = MockPlugin::simple("tools", &["tools.exec"], move |env| match env.payload.get("op").and_then(|v| v.as_str()) {
+        Some("list") => json!({"ok": true, "tools": [{"name": "calculator", "description": "math", "parameters": {}}]}),
+        Some("call") => json!({"ok": true, "result": big2}),
+        _ => json!({"ok": false}),
+    });
+    let kernel = boot(vec![
+        mock_memory(Arc::new(Mutex::new(vec![]))),
+        mock_llm_capturing(llm_script, captured.clone()),
+        tools,
+        agent_loop(8),
+    ])
+    .await;
+    let r = chat(&kernel, "do it").await;
+    assert_eq!(r["ok"], json!(true), "{r}");
+
+    let cap = captured.lock().unwrap();
+    assert_eq!(cap.len(), 2, "r1 + r2 两次 LLM 调用: {}", cap.len());
+    assert_eq!(cap[0][0], cap[1][0], "system 字节在轮内保持一致");
+    assert_eq!(cap[0][1], cap[1][1], "首条 user 消息在轮内保持不变（前缀只追加）");
+    let tool_msgs: Vec<&str> = cap[1]
+        .iter()
+        .filter(|m| m["role"] == json!("tool"))
+        .filter_map(|m| m["content"].as_str())
+        .collect();
+    assert_eq!(tool_msgs.len(), 4, "4 个工具结果都应回喂");
+    assert!(
+        tool_msgs.iter().all(|c| !c.contains("旧工具结果已折叠")),
+        "旧工具结果不得被逐轮就地折叠: {tool_msgs:?}"
+    );
+    assert!(tool_msgs[0].contains(&big), "最旧工具结果应保持全文");
+}
+
+/// P2 同回合去重：同一只读工具 + 完全相同参数在同一回合重复调用时复用首次结果，
+/// 不重复执行工具（第二轮不再真正调用 tools.exec 的 call）。
+#[tokio::test]
+async fn same_turn_duplicate_readonly_tool_reuses_cached_result() {
+    let _env_guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _restore = EnvGuard(vec![
+        ("AGENT_SYSTEM_PROMPT", std::env::var("AGENT_SYSTEM_PROMPT").ok()),
+        ("AGENT_SKILLS_APPENDIX", std::env::var("AGENT_SKILLS_APPENDIX").ok()),
+        ("NO_PROGRESS_REPEAT_LIMIT", std::env::var("NO_PROGRESS_REPEAT_LIMIT").ok()),
+        ("CTX_BUDGET_TOKENS", std::env::var("CTX_BUDGET_TOKENS").ok()),
+    ]);
+    std::env::set_var("AGENT_SYSTEM_PROMPT", "SYS");
+    std::env::remove_var("AGENT_SKILLS_APPENDIX");
+    std::env::remove_var("NO_PROGRESS_REPEAT_LIMIT");
+
+    let call_count = Arc::new(AtomicUsize::new(0));
+    let cc = call_count.clone();
+    let captured = Arc::new(Mutex::new(Vec::<Vec<Value>>::new()));
+    let llm_script = vec![
+        tool_call_resp(json!([{"id": "c1", "name": "read_file", "arguments": {"path": "a.rs"}}])),
+        tool_call_resp(json!([{"id": "c2", "name": "read_file", "arguments": {"path": "a.rs"}}])),
+        json!({"ok": true, "content": "done", "tool_calls": [], "model": "mock", "finish_reason": "stop"}),
+    ];
+    let tools = MockPlugin::simple("tools", &["tools.exec"], move |env| match env.payload.get("op").and_then(|v| v.as_str()) {
+        Some("list") => json!({"ok": true, "tools": [{"name": "read_file", "description": "read", "parameters": {}}]}),
+        Some("call") => {
+            cc.fetch_add(1, Ordering::SeqCst);
+            json!({"ok": true, "result": {"content": "CACHED-BODY"}})
+        }
+        _ => json!({"ok": false}),
+    });
+    let kernel = boot(vec![
+        mock_memory(Arc::new(Mutex::new(vec![]))),
+        mock_llm_capturing(llm_script, captured.clone()),
+        tools,
+        agent_loop(8),
+    ])
+    .await;
+    let r = chat(&kernel, "read it twice").await;
+    assert_eq!(r["ok"], json!(true), "{r}");
+    assert_eq!(call_count.load(Ordering::SeqCst), 1, "重复的只读调用只应真正执行一次");
+    let cap = captured.lock().unwrap();
+    assert_eq!(cap.len(), 3, "两轮工具 + 一轮收尾: {}", cap.len());
+    let tool_msgs: Vec<&str> = cap[2]
+        .iter()
+        .filter(|m| m["role"] == json!("tool"))
+        .filter_map(|m| m["content"].as_str())
+        .collect();
+    assert_eq!(tool_msgs.len(), 2, "两次调用都要回喂结果");
+    assert!(tool_msgs.iter().all(|c| c.contains("CACHED-BODY")), "{tool_msgs:?}");
 }

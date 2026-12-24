@@ -85,6 +85,12 @@ pub(super) fn apply_history_limit(history_limit: usize, mut msgs: Vec<MemoryMsg>
 /// 实测 lane-5010-0：66 轮 / 90 次工具调用 / 17 分钟后，最后一条正文只有
 /// 「现在开始撰写方案稿。」（reasoning 28K 字符里已把六节方案想完），回合结束、文件没落盘。
 /// 命中则注入一次提醒续跑，而不是把它当最终答复收尾。
+/// P2 同回合去重：只对确定性只读工具生效——同一回合内相同参数重复调用时复用首次结果，
+/// 不重复执行子进程/文件读取。写类工具绝不缓存（重复写可能就是模型有意的修改）。
+fn is_turn_dedupable_tool(name: &str) -> bool {
+    matches!(name, "read_file" | "list_dir" | "grep" | "symbols_search" | "web_read")
+}
+
 pub(super) fn looks_like_action_announcement(answer: &str) -> bool {
     let t = answer.trim();
     if t.is_empty() || t.chars().count() > 200 {
@@ -415,8 +421,16 @@ impl AgentLoopPlugin {
         tools: Option<&[ToolSpec]>,
         stream: Option<(&str, &str)>,
         cfg: &AgentLoopConfig,
+        max_tokens: Option<usize>,
     ) -> Result<LlmChatResp, KernelError> {
         let mut payload = json!({"op": "chat", "messages": messages});
+        // P1 压缩摘要限流：只对摘要调用设置输出上限，避免摘要把思考/正文写成上万 token
+        // （实测单次摘要均值 6.9K tokens，是长会话的重要开销）。普通对话不设，仍由网关自定。
+        if let Some(m) = max_tokens {
+            if m > 0 {
+                payload["max_tokens"] = json!(m);
+            }
+        }
         // L2+L3：`LLM_CONTEXT_TOKENS` 语义为「上下文窗口」——随 payload 透传 num_ctx，
         // ollama native 映射 options.num_ctx（本地估算闸与服务端窗口对齐，一处配置两侧生效）。
         // L7：仅本地窗口型 provider 生效（config::from_env 内部判定 LLM_PROVIDER，
@@ -468,6 +482,8 @@ impl AgentLoopPlugin {
         stream: Option<(&str, &str)>,
         cfg: &AgentLoopConfig,
         retries: &mut u32,
+        max_tokens: Option<usize>,
+        env_tail: Option<&MemoryMsg>,
     ) -> Result<LlmChatResp, KernelError> {
         let attempts = cfg.retry_attempts;
         let base = cfg.retry_base_ms;
@@ -475,7 +491,16 @@ impl AgentLoopPlugin {
         let mut degraded = false; // P8：本轮 chat 是否已做过超限降级（只做一次）
         loop {
             let t0 = Instant::now();
-            let res = self.plan(src, messages, tools, stream, cfg).await;
+            // P0 prompt caching（0.3.6）：动态环境上下文只在**本次请求**的尾部追加，
+            // 不写回 messages / memory。旧实现把它推进工作集并随轮次留在历史中间，
+            // 下一轮它从中间消失 → 前缀从该位置起逐字节失配，缓存整段失效。
+            let composed: Option<Vec<MemoryMsg>> = env_tail.map(|tail| {
+                let mut v = messages.clone();
+                v.push(tail.clone());
+                v
+            });
+            let request: &[MemoryMsg] = composed.as_deref().unwrap_or(messages.as_slice());
+            let res = self.plan(src, request, tools, stream, cfg, max_tokens).await;
             // 请求快照（P2）：每次 LLM 调用追加一行摘要（system/消息/工具 hash + 结果 + 耗时），
             // 用于事后核对「模型当时到底收到了什么」；失败 attempt 同样留痕。
             {
@@ -494,7 +519,7 @@ impl AgentLoopPlugin {
                 super::request_log::record(
                     session_id,
                     attempt,
-                    messages,
+                    request,
                     tools,
                     outcome,
                     code.as_deref(),
@@ -834,8 +859,25 @@ impl AgentLoopPlugin {
         // 旧实现把它们拼进 system：画像多一条观察、看板多一件任务，system 前缀就变了，
         // 上游前缀缓存整段失效——长会话里每一轮都按全价重算。
         let system = format!("{}{}", self.resolve_system_prompt(env, &cfg).await, skills_apx);
-        // 动态环境上下文（非用户发言）：稍后作为一条 user 消息附在工作集尾部。
-        let env_ctx = format!("{}{}{}", board_ctx, profile_ctx, memory_ctx);
+        // 动态环境上下文（非用户发言）：只在每次 LLM 请求尾部临时追加（env_tail），
+        // 不写进 messages / memory——保证下一轮前缀从 system 起字节连续。
+        let mut env_ctx = format!("{}{}{}", board_ctx, profile_ctx, memory_ctx);
+        // 0.3.2：宿主注入的极简调度状态（在办任务 + 最近回执）。它本轮可能变化，
+        // 故同样放尾部临时消息，不放 system（否则 system 前缀随每轮调度状态漂移）。
+        if let Some(note) = req.context_note.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            env_ctx.push_str(&format!("\n### 调度状态（宿主注入，仅本轮）\n{note}\n"));
+        }
+        let env_tail: Option<MemoryMsg> = if env_ctx.trim().is_empty() {
+            None
+        } else {
+            Some(MemoryMsg {
+                role: "user".into(),
+                content: Some(format!("[环境上下文（自动注入，非用户发言）]\n{env_ctx}")),
+                tool_calls: None,
+                tool_call_id: None,
+                attachments: None,
+            })
+        };
         let mut messages: Vec<MemoryMsg> = vec![MemoryMsg {
             role: "system".into(),
             content: Some(system),
@@ -856,8 +898,8 @@ impl AgentLoopPlugin {
         if let Some(sec) = req.handoff.as_deref().and_then(handoff_section) {
             append_to_system(&mut messages, &sec);
         }
-        // 同波次多工具调用纪律（P1-D）：实测今日 3518 次工具调用 / 2397 轮 = **1.47 调用/轮**，
-        // 而内核的波次并发上限是 4（chat.rs 的 wave，`join_all` 真并发）——**内核不缺能力，
+        // 同波次多工具调用纪律（P1-D/P2）：实测 3518 次工具调用 / 2397 轮 = **1.47 调用/轮**，
+        // 而内核波次并发上限为 8（chat.rs 的 wave，`join_all` 真并发）——**内核不缺能力，
         // 缺的是提示**：此前整条提示词从未告诉模型「一次回复可以发多个 tool_call」，
         // 模型于是习惯性一次只发一个，每轮多烧一次 LLM 请求（每请求固定成本
         // ≈ 170K tokens 的 cache_read，占当日 credits 的 77.1%）。
@@ -873,23 +915,20 @@ impl AgentLoopPlugin {
         append_to_system(
             &mut messages,
             "\n### Tool-call batching (this is how you stay cheap)\n\
-Your next reply may contain **multiple tool calls at once** — they run concurrently (up to 4 per wave).\n\
+Your next reply may contain **multiple tool calls at once** — they run concurrently in one wave.\n\
 Merge independent calls into one reply: different files, different directories, different reads that\n\
 do not depend on each other, different searches. Only serialize when one call's result is another\n\
 call's input (same file written twice, a path discovered by a previous call).\n\
 Results of one wave come back **in the order you submitted them**, so parallel calls never garble\n\
 each other — there is no reason to send one call per reply.\n\
 Sending one call per reply costs one extra model request every time (each request re-sends the\n\
-whole context), so a batch of 4 independent calls is ~4x cheaper than 4 sequential replies.\n",
+whole context), so a batch of 4 independent calls is ~4x cheaper than 4 sequential replies.\n\
+Do NOT repeat an identical tool call you already made in this turn: if a call failed, change its\n\
+arguments or state the blocker; if you already have enough evidence, stop exploring and answer.\n\
+Before you finish, verify with at most one quick call (read back the edited file / run the focused\n\
+test), then give the final answer — do not re-read everything you already read.\n",
         );
-        // 0.3.2：宿主注入的极简调度状态（在办任务 + 最近回执）。放在 system 尾部（recency），
-        // 不落库、不进 trace；只在 dispatch 模式且仅本轮时由 host 提供。
-        if let Some(note) = req.context_note.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            append_to_system(
-                &mut messages,
-                &format!("\n### 调度状态（宿主注入，仅本轮）\n{note}\n"),
-            );
-        }
+        // 0.3.2：宿主注入的极简调度状态已并入上方 env_tail（仅本轮、不落库、不进 trace）。
         // 0.3.2 上下文控制：仅本轮 = 不读会话历史、不压缩、不裁剪，工作集只有 system +
         // 当前用户消息（已在上方 observe 落库；本轮只是不把它读回来）。持久层的全量历史
         // 不受影响，下一轮切回完整上下文照常可用。
@@ -974,18 +1013,8 @@ whole context), so a batch of 4 independent calls is ~4x cheaper than 4 sequenti
             }
             messages.push(msg);
         }
-        // P0 prompt caching：动态环境上下文附在消息尾部（非 system），标注「非用户发言」。
-        // 位置在历史/暂停回答之后：system + 历史的稳定前缀保持字节一致，上游缓存可命中；
-        // 动态段只在尾部，不打断前缀。内容与旧实现完全同源（override 态已清空）。
-        if !env_ctx.trim().is_empty() {
-            messages.push(MemoryMsg {
-                role: "user".into(),
-                content: Some(format!("[环境上下文（自动注入，非用户发言）]\n{env_ctx}")),
-                tool_calls: None,
-                tool_call_id: None,
-                attachments: None,
-            });
-        }
+        // P0 prompt caching：动态环境上下文不进入 messages（也不落库），由 plan_with_retry
+        // 在每次请求尾部临时追加（env_tail）——见上方 env_tail 定义。
 
         // 工具清单（每请求一次；失败视为无工具可用，模型直接作答）+ 保留名 task 声明
         let mut tools: Vec<ToolSpec> = match self.call(env, CAP_TOOLS, json!({"op": "list"}), tools_deadline()).await {
@@ -1055,11 +1084,14 @@ whole context), so a batch of 4 independent calls is ~4x cheaper than 4 sequenti
         // 会漏出清单（「装了却看不见」是本仓库踩过的老坑）。
         // 为什么只挡 MCP：技能工具通常 1-3 件且刚 load_skill 就期待可见；MCP 才是
         // 「多而少用」的形态。默认策略在 tools guest 侧声明（见 tools_plugin.py）。
-        let deferred_names: Vec<String> = tools
+        let mut deferred_names: Vec<String> = tools
             .iter()
             .filter(|t| t.deferred == Some(true))
             .map(|t| t.name.clone())
             .collect();
+        // P0 prompt caching：工具清单（含 deferred 行）必须按名字稳定排序——
+        // 顺序变化会改变 tools schema 与 system 尾部摘要的字节，直接击穿前缀缓存。
+        deferred_names.sort();
         let mut visible: Vec<ToolSpec> = tools
             .iter()
             .filter(|t| t.deferred != Some(true))
@@ -1103,6 +1135,9 @@ whole context), so a batch of 4 independent calls is ~4x cheaper than 4 sequenti
                 );
             }
         }
+        // P0：下发清单按名字排序，保证跨轮/跨会话字节一致（缓存前缀稳定）。
+        tools.sort_by(|a, b| a.name.cmp(&b.name));
+        visible.sort_by(|a, b| a.name.cmp(&b.name));
         // G 轮：本轮是否命中 ask_user（问题文本 + 那条调用的 id）。None = 正常跑。
         let mut paused_by_ask: Option<(String, String)> = None;
 
@@ -1143,9 +1178,12 @@ whole context), so a batch of 4 independent calls is ~4x cheaper than 4 sequenti
         let mut last_answer: String = String::new();
         // P4c 无进展熔断：记上一次工具调用的 (工具名, 参数 JSON) 与连续重复次数。
         // 只统计「同一工具 + 同参数」**连续**重复——工具或参数任一变化即清零，
-        // 因此「换着参数重试」不会被误判。阈值 cfg.no_progress_repeat_limit（缺省 0=禁用）。
+        // 因此「换着参数重试」不会被误判。阈值 cfg.no_progress_repeat_limit（缺省 4）。
         let mut last_tool_sig: Option<(String, Value)> = None;
         let mut repeat_streak: usize = 0;
+        // P2 同回合工具去重：只读工具重复调用直接复用首次成功结果（省重复 I/O）。
+        let mut turn_tool_cache: std::collections::HashMap<(String, String), Value> =
+            std::collections::HashMap::new();
         // P1 只读循环护栏：连续只读工具调用计数 + 下次提醒阈值 + 退避步长（写入成功即清零）。
         // 实测 b8：664 次 read_file / 72 分钟 0 写入；b9 交接单加了「前 5 次调用必须写入」
         // 后 3 秒即写。提醒按 30 / 90 / 210 / 450… 退避，避免每轮刷屏。
@@ -1240,7 +1278,10 @@ whole context), so a batch of 4 independent calls is ~4x cheaper than 4 sequenti
                 h.beat_llm();
             }
             let resp = match self
-                .plan_with_retry(env, &req.session_id, &mut messages, round_tools, stream, &cfg, &mut retries)
+                .plan_with_retry(
+                    env, &req.session_id, &mut messages, round_tools, stream, &cfg, &mut retries,
+                    None, env_tail.as_ref(),
+                )
                 .await
             {
                 Ok(r) => r,
@@ -1535,7 +1576,7 @@ whole context), so a batch of 4 independent calls is ~4x cheaper than 4 sequenti
                 attachments: None,
             };
             let mut round_msgs = vec![assistant_msg];
-            let wave = self.manifest.max_inflight.unwrap_or(4).max(1);
+            let wave = self.manifest.max_inflight.unwrap_or(8).max(1);
             for group in resp.tool_calls.chunks(wave) {
                 // 停车检查点②'：波次间取消。工具执行可能很长（bash 等到命令超时 / 技能
                 // 工具 60s / web_search 引擎链），若只在轮末检查，「点了停止后台还在跑」
@@ -1545,15 +1586,22 @@ whole context), so a batch of 4 independent calls is ~4x cheaper than 4 sequenti
                     return v;
                 }
                 let execs = group.iter().map(|tc| {
+                    // P2 同回合去重：只读工具 + 相同参数命中缓存则直接复用（ms=0）。
+                    let cache_key = (tc.name.clone(), tc.arguments.to_string());
+                    let cached = if is_turn_dedupable_tool(&tc.name) {
+                        turn_tool_cache.get(&cache_key).cloned()
+                    } else {
+                        None
+                    };
                     // P4b：按 tool_call id 取本批切分后的额度快照（非本批 task 调用为空）。
-                    self.act_exec(
-                        env,
-                        &req.session_id,
-                        req.depth,
-                        tc,
-                        budget_snaps.get(&tc.id).cloned(),
-                        &deferred_names,
-                    )
+                    let snap = budget_snaps.get(&tc.id).cloned();
+                    let deferred_ref = &deferred_names;
+                    async move {
+                        if let Some(v) = cached {
+                            return (v, 0u64);
+                        }
+                        self.act_exec(env, &req.session_id, req.depth, tc, snap, deferred_ref).await
+                    }
                 });
                 let done = futures::future::join_all(execs).await;
                 let mut newly: HashSet<String> = HashSet::new();
@@ -1596,6 +1644,10 @@ whole context), so a batch of 4 independent calls is ~4x cheaper than 4 sequenti
                         }
                     }
                     steps.push(StepRecord { round: rounds, tool: tc.name.clone(), ms });
+                    // P2 同回合去重：成功的只读结果写入本回合缓存（失败不缓存，允许重试）。
+                    if is_turn_dedupable_tool(&tc.name) && result.get("ok") == Some(&json!(true)) {
+                        turn_tool_cache.insert((tc.name.clone(), tc.arguments.to_string()), result.clone());
+                    }
                     if tc.name == "todo" {
                         // 验收清单落 todo = 「清单已建立」，contract_first 后续轮次放行。
                         acceptance_seen = true;
@@ -1705,6 +1757,8 @@ whole context), so a batch of 4 independent calls is ~4x cheaper than 4 sequenti
                         visible.push(spec);
                     }
                 }
+                // P0：新增技能/报名工具后重新排序，保持清单顺序确定。
+                visible.sort_by(|a, b| a.name.cmp(&b.name));
             }
             // LOOP-P2/A2：每轮工具/观察结果必须落持久层，否则下一轮 perceive 的历史缺这段；
             // 连续失败 ≥3 才熔断（容忍偶发抖动），已产出内容仍在 trace 与前端可见。
@@ -1729,9 +1783,9 @@ whole context), so a batch of 4 independent calls is ~4x cheaper than 4 sequenti
             // P3 降开销：估算一次、复用。workset_budget 只算一次；压缩后（可能已缩短）
             // 只需再判一次决定是否裁剪尾部——trim_workset_by_tokens 内部本就会再估一次
             // （幂等：未超预算直接返回），故这里省掉一遍冗余估算。
-            // 旧工具结果折叠（纯本地、不调 LLM）：长回合里工具输出堆到十几万 token 时，
-            // 保留最近 K 条全文、更早的折成摘要，避免每轮整段重发、也避免压缩摘要调用被撑爆。
-            context::fold_old_tool_results(&mut messages);
+            // P0 prompt caching：轮内不再就地折叠旧工具结果（旧实现在此处改写更早的
+            // tool 消息 → 历史前缀每轮漂移，上游缓存反复失效）。历史保持只追加；
+            // 真正超工作集预算时由下方 maybe_compact 统一做 checkpoint（摘要旧史）。
             let workset_budget = cfg.workset_budget();
             if workset_budget > 0 && context::estimate_messages(&messages) > workset_budget {
                 // P3 降开销：把工作集整体 move 进压缩（std::mem::take），省掉进入前的
@@ -1858,7 +1912,10 @@ whole context), so a batch of 4 independent calls is ~4x cheaper than 4 sequenti
             }
         };
         let resp = match self
-            .plan_with_retry(env, &req.session_id, &mut messages, None, stream, &cfg, &mut retries)
+            .plan_with_retry(
+                env, &req.session_id, &mut messages, None, stream, &cfg, &mut retries,
+                None, env_tail.as_ref(),
+            )
             .await
         {
             Ok(r) => r,

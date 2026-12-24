@@ -97,7 +97,7 @@ pub(crate) struct AgentLoopConfig {
     /// 实际保留窗口由 compaction.rs::choose_keep 决定：至少覆盖最近一个完整工具组，
     /// 且按尾部 token 估算不超过工作集预算的 15%（budget=0 时只按条数）。
     pub compact_keep: usize,
-    /// 压缩摘要硬上限 token（COMPACT_SUMMARY_TOKENS，缺省 2000，0=不截断）。
+    /// 压缩摘要硬上限 token（COMPACT_SUMMARY_TOKENS，缺省 1500，0=不截断）。
     /// 实测 P0 版 prompt 的「1500-2500 tokens」约束不住模型（均值 6,966 / 最长 10,550），
     /// 必须由代码截断（compaction.rs::cap_summary 按小节权重保留 PENDING 优先）。
     pub compact_summary_tokens: usize,
@@ -209,9 +209,9 @@ pub(crate) struct AgentLoopConfig {
     /// 具名提示词模板（PROMPT，经 assets 解析）。
     pub prompt_template: Option<String>,
     /// 无进展熔断：同一工具**同参数连续重复**达到此次数即熔断（NO_PROGRESS_REPEAT_LIMIT，
-    /// 缺省 0=禁用）。只统计连续重复（工具或参数一变即清零），不惩罚「换参重试」。
-    /// 缺省禁用是刻意的：短脚本用例会合法地重复同一调用（如 max_rounds 每轮同一个
-    /// calculator），阈值过低会把它们误判成无进展。要启用请显式给 >=4。
+    /// 缺省 4，0=禁用）。只统计连续重复（工具或参数一变即清零），不惩罚「换参重试」。
+    /// P2 提速：默认启用 4——同一调用连发 4 次说明模型卡在空转，继续跑只烧钱；
+    /// 阈值 <=3 会误伤合法短脚本（如每轮同参 calculator），故取 4。
     pub no_progress_repeat_limit: usize,
     /// 上下文自动交接（handoff）次数上限（CTX_HANDOFF_LIMIT，缺省 3，0=禁用）。
     ///
@@ -303,9 +303,11 @@ impl AgentLoopConfig {
         Self {
             max_rounds: env_num("MAX_ROUNDS", base_max_rounds.max(1), "最大轮数"),
             history_limit: env_num("HISTORY_LIMIT", 0usize, "单次发送条数上限"),
-            compact_trigger: env_num("COMPACT_TRIGGER", 40usize, "压缩触发条数"),
+            // P0 prompt caching（0.3.6）：条数闸缺省禁用（0）——只按 token 预算触发压缩，
+            // 避免长会话在远低于预算时因条数重写历史前缀、打断前缀缓存。
+            compact_trigger: env_num("COMPACT_TRIGGER", 0usize, "压缩触发条数"),
             compact_keep: env_num("COMPACT_KEEP", 10usize, "压缩保留条数"),
-            compact_summary_tokens: env_num("COMPACT_SUMMARY_TOKENS", 2000usize, "压缩摘要硬上限 token"),
+            compact_summary_tokens: env_num("COMPACT_SUMMARY_TOKENS", 1500usize, "压缩摘要硬上限 token"),
             read_only_nudge_after: env_num("READ_ONLY_NUDGE_AFTER", 30usize, "连续只读工具调用提醒阈值"),
             read_only_stop_after: env_num("READ_ONLY_STOP_AFTER", 120usize, "连续只读工具调用强制收敛阈值"),
             turn_round_limit: env_num("TURN_ROUND_LIMIT", 150usize, "单回合工具轮次软上限"),
@@ -342,7 +344,7 @@ impl AgentLoopConfig {
                 .map(|v| matches!(v.to_ascii_lowercase().as_str(), "off" | "0" | "false" | "no"))
                 .unwrap_or(false),
             prompt_template: env_trim("PROMPT"),
-            no_progress_repeat_limit: env_num("NO_PROGRESS_REPEAT_LIMIT", 0usize, "无进展同参重复阈值"),
+            no_progress_repeat_limit: env_num("NO_PROGRESS_REPEAT_LIMIT", 4usize, "无进展同参重复阈值"),
             ctx_handoff_limit: env_num("CTX_HANDOFF_LIMIT", 3usize, "上下文自动交接次数上限"),
         }
     }
@@ -465,13 +467,13 @@ mod tests {
         let saved = std::env::var("NO_PROGRESS_REPEAT_LIMIT").ok();
 
         std::env::remove_var("NO_PROGRESS_REPEAT_LIMIT");
-        assert_eq!(AgentLoopConfig::from_env(8).no_progress_repeat_limit, 0, "缺省禁用");
+        assert_eq!(AgentLoopConfig::from_env(8).no_progress_repeat_limit, 4, "缺省 4（P2 启用）");
 
         std::env::set_var("NO_PROGRESS_REPEAT_LIMIT", "5");
         assert_eq!(AgentLoopConfig::from_env(8).no_progress_repeat_limit, 5, "正整数生效");
 
         std::env::set_var("NO_PROGRESS_REPEAT_LIMIT", "not-a-number");
-        assert_eq!(AgentLoopConfig::from_env(8).no_progress_repeat_limit, 0, "非法值回退缺省");
+        assert_eq!(AgentLoopConfig::from_env(8).no_progress_repeat_limit, 4, "非法值回退缺省");
 
         match saved {
             Some(v) => std::env::set_var("NO_PROGRESS_REPEAT_LIMIT", v),

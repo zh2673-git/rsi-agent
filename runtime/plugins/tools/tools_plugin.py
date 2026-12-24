@@ -318,6 +318,8 @@ class ToolsPlugin:
         if op == "list":
             show_all = bool(payload.get("all"))
             pool = _pool()
+            # P0 prompt caching：按 name 稳定排序（dict 插入顺序随装载过程变化会让
+            # tools schema 字节漂移，直接击穿上游前缀缓存）。
             tools = [
                 {
                     "name": name,
@@ -327,7 +329,7 @@ class ToolsPlugin:
                     **({"obs": spec["obs"]} if spec.get("obs") else {}),
                     **({"enabled": name in _ENABLED} if show_all else {}),
                 }
-                for name, spec in pool.items()
+                for name, spec in sorted(pool.items())
                 if show_all or name in _ENABLED
             ]
             # §八 MCP 第三池：已启用工具常驻 list（全会话可见，agent-loop 清单注入零改动）；
@@ -338,7 +340,7 @@ class ToolsPlugin:
             # 依据：外部 server 常一次挂十几件工具，而单轮真用得上的通常 1-2 件，
             # 其余 schema 随每轮请求重发是纯 token 税（且与任务难度无关）。
             # 技能工具不标：数量少（1-3 件）且刚 load_skill 就期待可见，藏起来会变成新坑。
-            for name, e in _MCP_TOOLS.items():
+            for name, e in sorted(_MCP_TOOLS.items()):
                 if show_all or name in _ENABLED:
                     tools.append(
                         {

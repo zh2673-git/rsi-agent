@@ -3,8 +3,8 @@
 //! 为什么需要：`chat.jsonl` + 压缩摘要重建不出「模型当时到底收到了什么」——动态 system
 //! 每轮变化、压缩后原文只剩 digest、失败 attempt 不留痕（deepseek-harness 的事件溯源
 //! 会话日志正是对照物）。这里用最小代价补上可核对性：
-//! - 每行记录本次请求的 system 字符数/hash、消息条数与角色分布、token 估算、工具清单
-//!   hash、最后一条用户消息预览、结果（ok/error 码）与耗时；
+//! - 每行记录本次请求的 system 字符数/hash、前缀 hash（去掉末尾新增消息）、消息条数与
+//!   角色分布、token 估算、工具清单 hash、最后一条用户消息预览、结果（ok/error 码）与耗时；
 //! - 不落全文（体积可控），hash 用于回答「两次请求是不是同一份前缀」；
 //! - 单文件超 8MB 轮转到 `.1`（保留上一份），不无限增长。
 
@@ -81,6 +81,13 @@ pub(crate) fn record(
         .and_then(|m| m.content.as_deref())
         .unwrap_or("");
     let last_user_preview: String = last_user.chars().take(120).collect();
+    // P0 观测：prefix_hash = 去掉最后一条消息后的前缀 hash（下一轮请求若沿用同一前缀，
+    // 该 hash 应保持一致——用于验证「缓存前缀稳定」是否真的生效）。
+    let prefix_serialized = if messages.len() > 1 {
+        serde_json::to_string(&messages[..messages.len() - 1]).unwrap_or_default()
+    } else {
+        String::new()
+    };
     let (tools_count, tools_hash) = match tools {
         Some(list) if !list.is_empty() => {
             let serialized = serde_json::to_string(list).unwrap_or_default();
@@ -95,6 +102,7 @@ pub(crate) fn record(
         "degraded": degraded,
         "system_chars": system.chars().count(),
         "system_hash": hash_hex(system),
+        "prefix_hash": hash_hex(&prefix_serialized),
         "messages_count": messages.len(),
         "roles": roles,
         "est_tokens": super::context::estimate_messages(messages),
@@ -169,6 +177,7 @@ mod tests {
         assert_eq!(v["roles"]["user"], json!(1));
         assert_eq!(v["outcome"], json!("ok"));
         assert!(v["system_hash"].as_str().unwrap().len() == 16);
+        assert!(v["prefix_hash"].as_str().unwrap().len() == 16, "前缀 hash 必须记录");
         assert!(v["last_user_preview"].as_str().unwrap().contains("你好"));
 
         match saved {

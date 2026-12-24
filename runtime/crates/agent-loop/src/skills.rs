@@ -175,12 +175,16 @@ impl AgentLoopPlugin {
     ///
     /// B2 按需注入：`want_skill_build` 由调用方按**本轮用户文本**判定（见
     /// `user_wants_skill_build`）。为假时只注入极短授权段；为真时才注入完整打包教程。
+    /// P0 prompt caching（0.3.6）：附录必须**字节稳定**——不再按本轮用户文本
+    /// 在 brief / full 之间切换（那会让 system 前缀随用户提问变化，上游 KV 缓存
+    /// 整段失效），固定注入完整规范；随用户文本变化的看板引用等动态输入已移到
+    /// 请求尾部的临时环境消息（见 chat.rs env_tail）。
     pub(super) async fn skills_appendix(
         &self,
         src: &Envelope,
         cfg: &AgentLoopConfig,
-        want_skill_build: bool,
-        want_task_plan: bool,
+        _want_skill_build: bool,
+        _want_task_plan: bool,
     ) -> String {
         // 附录由**独立开关** `AGENT_SKILLS_APPENDIX=off` 关闭，不再靠「设了
         // `AGENT_SYSTEM_PROMPT`」间接关闭。
@@ -249,6 +253,13 @@ impl AgentLoopPlugin {
             }
             skills = kept;
         }
+        // P0 排序确定化：技能列表顺序若随扫描/注册表实现漂移，system 字节会变，
+        // 前缀缓存随之失效。按 name 升序是稳定且可测试的口径。
+        skills.sort_by(|a, b| {
+            let an = a.get("name").and_then(Value::as_str).unwrap_or("");
+            let bn = b.get("name").and_then(Value::as_str).unwrap_or("");
+            an.cmp(bn)
+        });
         if !skills.is_empty() {
             lines.push("## Available skills".into());
             lines.push(
@@ -264,26 +275,26 @@ impl AgentLoopPlugin {
                 }
             }
         }
-        if let Some(section) = Self::self_extension_section(&skills_root, want_skill_build) {
+        if let Some(section) = Self::self_extension_section(&skills_root, true) {
             lines.push(section);
         }
         // 任务看板（单会话形态）：把「人的思维模式」落成可执行纪律——先想清怎么做（plan）、
         // 成立什么部门（skills）、用多少人力（model/effort）、需要什么物力（tools）、
         // 好坏标准（acceptance），再动手。按需注入（同 B2 理由），通道写死 bash 调 CLI。
-        let board = Self::task_board_section(want_task_plan);
+        let board = Self::task_board_section(true);
         if !board.is_empty() {
             lines.push(board);
         }
         // C 轮：看板通道升级（@引用自动装载 / resolve / digest / layout / checks 评价纪律）。
         // 与 task_board_section 分两段：B 轮那段是长字符串字面量，改它等于重写整块提示词；
         // 新增能力单独成段，锚点稳且可独立回退。
-        let board_ops = super::board_ctx::board_ops_hint(want_task_plan, super::board_ctx::has_board_cli());
+        let board_ops = super::board_ctx::board_ops_hint(true, super::board_ctx::has_board_cli());
         if !board_ops.is_empty() {
             lines.push(board_ops);
         }
         // D 轮：习惯画像通道（同「新增能力单独成段」纪律）。按需注入：问「是不是交代
         // 一件成规模的事」时不谈画像——画像写的是跨会话结论，与当轮任务规划无关。
-        let profile_ops = super::profile_ctx::profile_ops_hint(want_task_plan);
+        let profile_ops = super::profile_ctx::profile_ops_hint(true);
         if !profile_ops.is_empty() {
             lines.push(profile_ops);
         }
