@@ -29,6 +29,24 @@ use std::time::Instant;
 /// 每 ~25 次工具调用就再次触发压缩；降到 15% 把余量留给下一轮工作。
 const KEEP_BUDGET_PCT: usize = 15;
 
+/// 摘要调用给「思考 tokens」预留的余量（0.3.8）。
+///
+/// 思考模型把 reasoning 也计入 API 的 max_tokens：实测 reasoning 会吃掉 1,399~1,501
+/// tokens，若只传 `compact_summary_tokens=1500`，会出现两种退化：
+/// ① reasoning 耗尽上限 → 无正文 → invalid summary → 走确定性兜底；
+/// ② 正文只剩约 125 tokens，摘要几乎失去作用。
+/// API 侧传「正文上限 + 2500」留足思考空间；正文仍由 `cap_summary` 截到 1500。
+const COMPACT_REASONING_HEADROOM_TOKENS: usize = 2500;
+
+/// 摘要调用的 API `max_tokens`（0=不限制 → None）。
+pub(super) fn summary_call_max_tokens(summary_cap: usize) -> Option<usize> {
+    if summary_cap == 0 {
+        None
+    } else {
+        Some(summary_cap.saturating_add(COMPACT_REASONING_HEADROOM_TOKENS))
+    }
+}
+
 /// 摘要 system prompt（P1 反雪球版）。
 ///
 /// 为什么改：P0 版写了「carry forward verbatim / never drop」，模型据此把旧摘要
@@ -278,7 +296,7 @@ fn fallback_marker(reason: &str) -> MemoryMsg {
         role: "user".into(),
         content: Some(format!(
             "[Context compaction] 旧史摘要生成失败（{brief}），已按确定性裁剪只保留最近消息；\
-未摘要的旧史仍完整保存在 memory 持久层。请基于保留的最近消息与后续消息继续任务，\
+旧史原文仍归档在 memory 会话事件流。请基于保留的最近消息与后续消息继续任务，\
 必要时用工具重新读取关键文件，不要凭记忆断言被裁剪的内容。"
         )),
         tool_calls: None,
@@ -406,8 +424,9 @@ impl AgentLoopPlugin {
         let summary = match self
             .plan_with_retry(
                 src, session_id, &mut sum_msgs, None, None, cfg, &mut compaction_retries,
-                // P1：摘要调用显式限制输出 token（0=不限制），避免模型写上万 token。
-                Some(cfg.compact_summary_tokens), None,
+                // P1/0.3.8：正文上限 + 思考余量（只传正文上限会被 reasoning 吃光，
+                // 实测导致 invalid summary 或只剩 125 tokens 摘要）。
+                summary_call_max_tokens(cfg.compact_summary_tokens), None,
             )
             .await
         {
@@ -539,7 +558,41 @@ impl AgentLoopPlugin {
         let out = fallback_trim(history, split, budget, reason);
         let tokens_after = context::estimate_messages(&out);
         let kept = out.iter().filter(|m| m.role != "system").count();
-        tracing::info!(target: ID, "compaction fallback (gate={gate}): kept {kept} messages, {tokens_before} -> {tokens_after} tokens");
+        // 0.3.8：兜底也必须同步 memory 持久层。旧实现只在本地裁剪，持久层仍是全量旧史，
+        // 下一轮 get 回来又超预算 → 每轮开头重复压缩 + 重建前缀（实测连续两轮首请求 0% 命中）。
+        // keep_last 减 1 是去掉兜底刚插入的合成标记；真实保留消息数与 out 尾部一致。
+        let kept_for_persist = kept.saturating_sub(1);
+        let brief = crate::tools_exec::truncate_chars(reason, 160);
+        let fb_summary = format!(
+            "旧史摘要生成失败（{brief}），已按确定性裁剪只保留最近消息；\
+旧史原文仍归档在 memory 会话事件流，必要时用工具重新读取关键文件，不要凭记忆断言被裁剪的内容。"
+        );
+        let persisted = match self
+            .call(
+                src,
+                CAP_MEMORY,
+                json!({
+                    "op": "summarize",
+                    "session_id": session_id,
+                    "summary": fb_summary,
+                    "keep_last": kept_for_persist,
+                    "gate": gate,
+                }),
+                MEM_DEADLINE,
+            )
+            .await
+        {
+            Ok(v) if v.get("ok") == Some(&json!(true)) => true,
+            Ok(v) => {
+                tracing::warn!(target: ID, "compaction fallback memory.summarize rejected: {v}");
+                false
+            }
+            Err(e) => {
+                tracing::warn!(target: ID, "compaction fallback memory.summarize failed: {e}");
+                false
+            }
+        };
+        tracing::info!(target: ID, "compaction fallback (gate={gate}): kept {kept} messages, persisted={persisted}, {tokens_before} -> {tokens_after} tokens");
         self.trace(
             src,
             session_id,
@@ -547,7 +600,8 @@ impl AgentLoopPlugin {
                 "type": "compaction",
                 "gate": gate,
                 "fallback": true,
-                "reason": crate::tools_exec::truncate_chars(reason, 160),
+                "persisted": persisted,
+                "reason": brief,
                 "summarized": split,
                 "kept": kept,
                 "tokens_before": tokens_before,
@@ -649,6 +703,13 @@ mod tests {
         ];
         let k3 = choose_keep(&h3, 10, 400);
         assert_eq!(k3, 3, "不得拆散完整工具组: {k3}");
+    }
+
+    /// 0.3.8：摘要调用必须给思考模型留 reasoning 余量（否则 1500 被思考吃光）。
+    #[test]
+    fn summary_call_max_tokens_reserves_reasoning_headroom() {
+        assert_eq!(summary_call_max_tokens(1500), Some(4000), "正文 1500 + 思考余量 2500");
+        assert_eq!(summary_call_max_tokens(0), None, "0=不限制");
     }
 
     /// P0-3：摘要失败兜底必须产出有界工作集（含唯一 system + 失败标记 + 尾部），

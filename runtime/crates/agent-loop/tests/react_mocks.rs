@@ -1176,6 +1176,59 @@ async fn history_limit_does_not_block_compaction() {
     }
 }
 
+/// 0.3.8：摘要失败兜底也必须调用 memory.summarize 持久裁剪，否则下一轮重新读回全量旧史，
+/// 每轮开头都重复压缩 + 重建前缀。
+#[tokio::test]
+async fn invalid_summary_fallback_persists_trimmed_history() {
+    let _env_guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let saved = [
+        ("LLM_PROVIDER", std::env::var("LLM_PROVIDER").ok()),
+        ("LLM_CONTEXT_TOKENS", std::env::var("LLM_CONTEXT_TOKENS").ok()),
+        ("COMPACT_TRIGGER", std::env::var("COMPACT_TRIGGER").ok()),
+        ("COMPACT_KEEP", std::env::var("COMPACT_KEEP").ok()),
+        ("HISTORY_LIMIT", std::env::var("HISTORY_LIMIT").ok()),
+        ("AGENT_SYSTEM_PROMPT", std::env::var("AGENT_SYSTEM_PROMPT").ok()),
+        ("AGENT_SKILLS_APPENDIX", std::env::var("AGENT_SKILLS_APPENDIX").ok()),
+    ];
+    std::env::set_var("LLM_PROVIDER", "ollama");
+    std::env::set_var("LLM_CONTEXT_TOKENS", "720");
+    std::env::set_var("COMPACT_TRIGGER", "100");
+    std::env::set_var("COMPACT_KEEP", "2");
+    std::env::remove_var("HISTORY_LIMIT");
+    std::env::set_var("AGENT_SYSTEM_PROMPT", "SYS");
+    std::env::set_var("AGENT_SKILLS_APPENDIX", "off");
+
+    let mem_state = big_history();
+    let captured = Arc::new(Mutex::new(Vec::<Vec<Value>>::new()));
+    let llm_script = vec![
+        // ① 摘要调用返回空串 → invalid summary → 确定性兜底
+        json!({"ok": true, "content": "", "tool_calls": [], "model": "mock", "finish_reason": "stop"}),
+        // ② 正文调用收敛
+        json!({"ok": true, "content": "final", "tool_calls": [], "model": "mock", "finish_reason": "stop"}),
+    ];
+    let kernel = boot(vec![
+        mock_memory(mem_state.clone()),
+        mock_llm_capturing(llm_script, captured.clone()),
+        mock_tools(json!({"ok": true})),
+        agent_loop(8),
+    ])
+    .await;
+    let r = chat(&kernel, "continue").await;
+    assert_eq!(r["ok"], json!(true), "{r}");
+    assert_eq!(r["answer"], json!("final"));
+    let mem = mem_state.lock().unwrap();
+    assert_eq!(mem.len(), 2, "兜底也必须持久化裁剪旧史（否则下轮重复压缩）: {mem:?}");
+    assert_eq!(mem[0].content.as_deref(), Some("continue"), "保留窗口 = 当前 user 消息");
+    assert_eq!(mem[1].content.as_deref(), Some("final"));
+
+    for (k, v) in saved {
+        match v {
+            Some(val) => std::env::set_var(k, val),
+            None => std::env::remove_var(k),
+        }
+    }
+}
+
 #[tokio::test]
 async fn batched_tool_calls_run_concurrently() {
     // P4 回归（PLAN T2）：同一轮的多个 tool_calls 应并发执行（串行实现下在途峰值恒为 1）。
