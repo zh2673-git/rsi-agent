@@ -216,6 +216,8 @@ function streeTick() {
 // ── 主区多窗格：chat(#stream) + 分隔条(#pane-split) + 停靠预览(#dock) ─────────
 let dockSeq = 0;
 let dockLastPath = "";
+let dockModeOverride = null; // "preview" | "src"（HTML 预览/源码、Markdown 渲染/源码切换）
+let dockImgFit = true;       // 图片默认适应宽度，点「100%」看原尺寸
 // 原浮层预览（app-files.js 的函数声明）先记下来：停靠栏关着时仍走它（Monaco 也在那条链上）。
 let dockPrevPreview = (typeof previewTextFile === "function") ? previewTextFile : null;
 
@@ -225,25 +227,121 @@ function dockSetOpen(open) {
   d.hidden = !open;
   sp.hidden = !open;
   if (btn) btn.classList.toggle("on", !!open);
+  // 收起即清空容器：同时停止正在播放的视频/音频与沙箱 iframe 脚本，不残留声音。
+  if (!open) {
+    dockSeq++;
+    const body = $("dock-body");
+    if (body) body.innerHTML = "";
+  }
+}
+
+const DOCK_IMG_EXTS = ["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "ico", "avif"];
+const DOCK_VIDEO_EXTS = ["mp4", "webm", "mov", "m4v", "mkv", "avi", "ogv"];
+const DOCK_AUDIO_EXTS = ["mp3", "wav", "ogg", "oga", "m4a", "flac", "aac", "opus"];
+const DOCK_BIN_EXTS = ["zip", "gz", "tgz", "tar", "rar", "7z", "bz2", "xz", "zst", "docx", "doc", "xlsx", "xls", "pptx", "ppt",
+  "exe", "dll", "msi", "so", "dylib", "bin", "dat", "pak", "whl", "pyc", "class", "jar", "woff", "woff2", "ttf", "otf", "epub"];
+
+function dockExt(path) {
+  const name = String(path || "").split(/[\\/]/).pop() || "";
+  return name.includes(".") ? name.split(".").pop().toLowerCase() : "";
+}
+
+function dockSetTools(btns) {
+  const box = $("dock-tools");
+  if (!box) return;
+  box.innerHTML = (btns || []).map((b) =>
+    `<button type="button" class="btn ghost dock-tool${b.primary ? " on" : ""}" data-dact="${b.act}" title="${escAttr(b.title || b.label)}">${esc(b.label)}</button>`
+  ).join("");
+}
+
+function dockShowFallback(path, name, hint) {
+  const body = $("dock-body");
+  if (body) body.innerHTML = `<div class="dock-fallback">
+    <div class="dock-fb-ico">${ICO.file || ICO.fileText}</div>
+    <div class="dock-fb-name">${esc(name)}</div>
+    <p class="hint">${esc(hint || "该格式不适合内联预览，可下载后用本地应用打开。")}</p>
+    <div class="row" style="justify-content:center"><a class="btn" href="${escAttr(filesUrl(path, true))}" download>下载文件</a></div>
+  </div>`;
 }
 
 function dockShowFile(path) {
   const d = $("dock");
   if (!d || d.hidden || !path) return;
   const seq = ++dockSeq;
+  if (path !== dockLastPath) {
+    dockModeOverride = null;
+    dockImgFit = true;
+  }
   dockLastPath = path;
   const titleEl = $("dock-title"), body = $("dock-body");
-  if (titleEl) titleEl.textContent = path;
+  const name = path.split(/[\\/]/).pop() || path;
+  const ext = dockExt(path);
+  if (titleEl) { titleEl.textContent = path; titleEl.title = path; }
+  // 切换文件先清掉旧 DOM（同时停掉上一段视频/音频）
+  if (body) body.innerHTML = "";
+
+  const newTabBtn = { act: "newtab", label: "新标签", title: "在新标签页中打开（完整运行/原生渲染）" };
+  const dlBtn = { act: "dl", label: "下载", title: "下载原文件" };
+
+  // 1) 图片：直接 <img>（/files 同源带正确 image/* MIME），支持适应宽度 / 原尺寸切换
+  if (DOCK_IMG_EXTS.includes(ext)) {
+    dockSetTools([{ act: "zoom", label: dockImgFit ? "100%" : "适应宽度", title: "切换适应宽度 / 原始尺寸" }, newTabBtn, dlBtn]);
+    if (body) body.innerHTML = `<div class="dock-imgwrap${dockImgFit ? " fit" : ""}"><img src="${escAttr(filesUrl(path))}" alt="${escAttr(name)}" title="点击切换缩放"></div>`;
+    return;
+  }
+  // 2) 视频：/files 已支持 video/* MIME + HTTP Range（206），原生 controls 可拖动进度
+  if (DOCK_VIDEO_EXTS.includes(ext)) {
+    dockSetTools([newTabBtn, dlBtn]);
+    if (body) body.innerHTML = `<div class="dock-media"><video controls preload="metadata" playsinline src="${escAttr(filesUrl(path))}"></video><p class="hint">若画面不播放，多为浏览器不支持该封装/编码（如 H.265 或部分 MKV），可点「新标签」或下载后播放。</p></div>`;
+    return;
+  }
+  // 3) 音频
+  if (DOCK_AUDIO_EXTS.includes(ext)) {
+    dockSetTools([newTabBtn, dlBtn]);
+    if (body) body.innerHTML = `<div class="dock-audio"><div class="dock-fb-name">${esc(name)}</div><audio controls preload="metadata" src="${escAttr(filesUrl(path))}"></audio></div>`;
+    return;
+  }
+  // 4) PDF：浏览器内置 PDF 阅读器
+  if (ext === "pdf") {
+    dockSetTools([newTabBtn, dlBtn]);
+    if (body) body.innerHTML = `<iframe class="dock-frame" src="${escAttr(filesUrl(path))}" title="PDF 预览"></iframe>`;
+    return;
+  }
+  // 5) HTML：默认沙箱 iframe 并排实时渲染（不带 allow-same-origin → 独立源隔离本地 API），
+  //    可切「源码」看 HTML 源码；相对 css/js/img 资源靠真实 URL /files/... 自然解析。
+  if (ext === "html" || ext === "htm") {
+    const srcMode = dockModeOverride === "src";
+    dockSetTools([{ act: "mode", label: srcMode ? "预览效果" : "源码", title: "切换 HTML 实时渲染 / 源代码" }, newTabBtn, dlBtn]);
+    if (!srcMode) {
+      if (body) body.innerHTML = `<iframe class="dock-frame" src="${escAttr(filesUrl(path))}" sandbox="allow-scripts allow-forms allow-modals allow-popups" referrerpolicy="no-referrer" title="HTML 预览"></iframe>`;
+      return;
+    }
+  }
+  // 6) Markdown / 文本 / 代码：抓取文本后渲染；已知二进制格式直接给下载兜底卡
+  if (DOCK_BIN_EXTS.includes(ext)) {
+    dockSetTools([newTabBtn, dlBtn]);
+    dockShowFallback(path, name, "压缩包 / Office / 可执行文件不支持浏览器内直接预览。");
+    return;
+  }
+  const isHtml = ext === "html" || ext === "htm";
+  const isMd = ext === "md" || ext === "markdown";
+  dockSetTools((isHtml || isMd ? [{ act: "mode", label: dockModeOverride === "src" ? "预览" : "源码", title: "切换渲染视图 / 源代码" }] : []).concat([newTabBtn, dlBtn]));
   if (body) body.innerHTML = '<div class="stree-empty">加载中…</div>';
   fetch(filesUrl(path)).then((r) => {
-    if (!r.ok) throw new Error("HTTP " + r.status);
+    if (!r.ok) return r.json().then((j) => { throw new Error((j && j.error && j.error.message) || ("HTTP " + r.status)); }, () => { throw new Error("HTTP " + r.status); });
     return r.text();
   }).then((text) => {
-    if (seq !== dockSeq) return; // 慢响应作废
-    const ext = (path.includes(".") ? path.split(".").pop() : "").toLowerCase();
-    if (!body) return;
-    // 停靠栏只做纯文本 / Markdown：Monaco 自动布局会跟拖拽抢重排，代码高亮仍留给浮层
-    body.innerHTML = (ext === "md" || ext === "markdown") ? md(text) : `<pre>${esc(text)}</pre>`;
+    if (seq !== dockSeq || !body) return; // 慢响应作废
+    // 未知扩展名兜底嗅探：前 8KB 含 NUL 视为二进制，不给一屏乱码
+    const head = text.slice(0, 8192);
+    if (!isHtml && !isMd && (head.includes("\u0000"))) {
+      dockShowFallback(path, name, "检测为二进制文件，不支持文本预览。");
+      return;
+    }
+    let shown = text;
+    let cutNote = "";
+    if (text.length > 2_000_000) { shown = text.slice(0, 2_000_000); cutNote = '<p class="hint">文件过大，仅显示前 200 万字符；完整内容请下载查看。</p>'; }
+    body.innerHTML = (isMd && dockModeOverride !== "src") ? `<div class="dock-md">${md(shown)}</div>${cutNote}` : `${cutNote}<pre class="dock-code">${esc(shown)}</pre>`;
     body.scrollTop = 0;
   }).catch((e) => {
     if (seq !== dockSeq) return;
@@ -253,6 +351,13 @@ function dockShowFile(path) {
   });
 }
 
+// 供 openWsFile / 产物卡 / 文件变更抽屉 / 外部调用：一键打开并排栏并预览指定文件
+window.dockOpenFile = function (path) {
+  dockSetOpen(true);
+  dockShowFile(path);
+};
+window.dockShowFile = dockShowFile;
+
 function dockToggle() {
   const d = $("dock");
   if (!d) return;
@@ -261,7 +366,7 @@ function dockToggle() {
     if (dockLastPath) dockShowFile(dockLastPath);
     else {
       const body = $("dock-body");
-      if (body) body.innerHTML = '<div class="stree-empty">点文件树或产物卡里的文本文件，就在这栏预览；拖左侧分隔条改宽度。</div>';
+      if (body) body.innerHTML = '<div class="stree-empty">点文件树、AI 产物卡或变更记录里的文件（图片 / HTML / 视频 / 音频 / PDF / Markdown / 代码），就在这一栏并排预览；拖左侧分隔条改宽度。</div>';
     }
   } else {
     dockSetOpen(false);
@@ -323,9 +428,35 @@ if (dockPrevPreview) {
 })();
 
 (function initSessionsAndDock() {
-  const btn = $("btn-dock"), close = $("dock-close");
+  const btn = $("btn-dock"), close = $("dock-close"), tools = $("dock-tools");
   if (btn) btn.onclick = dockToggle;
   if (close) close.onclick = () => dockSetOpen(false);
+  if (tools) tools.onclick = (e) => {
+    const b = e.target.closest ? e.target.closest("[data-dact]") : null;
+    if (!b || !dockLastPath) return;
+    const act = b.dataset.dact;
+    if (act === "mode") {
+      dockModeOverride = (dockModeOverride === "src") ? "preview" : "src";
+      dockShowFile(dockLastPath);
+    } else if (act === "zoom") {
+      dockImgFit = !dockImgFit;
+      dockShowFile(dockLastPath);
+    } else if (act === "newtab") {
+      window.open(filesUrl(dockLastPath), "_blank", "noopener");
+    } else if (act === "dl") {
+      window.open(filesUrl(dockLastPath, true), "_blank", "noopener");
+    }
+  };
+  const bodyEl = $("dock-body");
+  if (bodyEl) bodyEl.addEventListener("click", (e) => {
+    // 图片区点空白或图片本身切换缩放（链接除外）
+    if (e.target && e.target.tagName === "IMG" && dockLastPath && DOCK_IMG_EXTS.includes(dockExt(dockLastPath))) {
+      dockImgFit = !dockImgFit;
+      const wrap = bodyEl.querySelector(".dock-imgwrap");
+      if (wrap) wrap.classList.toggle("fit", dockImgFit);
+      dockSetTools([{ act: "zoom", label: dockImgFit ? "100%" : "适应宽度" }, { act: "newtab", label: "新标签" }, { act: "dl", label: "下载" }]);
+    }
+  });
   dockBindSplit();
   refreshSessionTree();
   setInterval(streeTick, STREE_TICK_MS);

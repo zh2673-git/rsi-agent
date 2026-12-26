@@ -36,6 +36,15 @@
      将来要恢复观感，把这一段和 script 标签加回来即可。 -->
 <aside class="sidebar" id="sidebar">
   <div class="brand"><span class="logo"><svg viewBox='0 0 100 100' aria-hidden='true'><path d='M33 74V28h19a16 16 0 0 1 0 32H33M45 60l26 16' transform='translate(-1.5 -1.5)'/></svg></span><span>rsi-agent</span><span class="inst-badge" id="inst-badge" hidden></span></div>
+  <!-- 借鉴 Orca 左侧快捷入口（App Rail 式紧凑图标行，常驻于 #board-sections 外，不被 20s 看板刷新清掉）：
+       把项目窗口、文件、技能、手机远程控制、跨目录授权这些已有能力浮到左栏表面。 -->
+  <div class="sbrail" id="sbrail" aria-label="快捷功能">
+    <button type="button" data-sb="project" title="项目与多窗口：绑定另一个工作区 / 打开已有实例"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/></svg><span>项目</span></button>
+    <button type="button" data-sb="files" title="工作区文件树（点击文件在右侧并排预览）"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span>文件</span></button>
+    <button type="button" data-sb="skills" title="技能管理：新建 / 安装 / 编辑技能"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/></svg><span>技能</span></button>
+    <button type="button" data-sb="mobile" title="手机远程控制：QQ / 钉钉 IM 机器人通道"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/></svg><span>手机</span></button>
+    <button type="button" data-sb="dirs" title="跨目录授权：允许文件工具直接读写工作区外的目录（不必绕道 bash）"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 11v5M9.5 13.5h5"/></svg><span>目录</span></button>
+  </div>
 
   <!-- C 轮：左栏改为布局驱动的章节装配（任务 / 指标 / 灵感，顺序由 kind 钉死）。
        章节清单来自 .rsi/board.json 的 layout.sections（scripts/board.py layout 可读写），
@@ -78,6 +87,7 @@
     <aside class="dock" id="dock" hidden aria-label="停靠预览">
       <div class="dock-head">
         <span class="dock-title" id="dock-title">预览</span>
+        <span class="dock-tools" id="dock-tools"></span>
         <button class="btn ghost dock-close" id="dock-close" title="收起停靠栏，回到单栏">关闭</button>
       </div>
       <div class="dock-body" id="dock-body"></div>
@@ -90,6 +100,14 @@
     </div>
     <div class="atts" id="atts" hidden></div>
     <div class="composer-bar" id="composer-bar">
+      <div class="cmodel-wrap" id="cmodel-wrap">
+        <button type="button" class="cmodel-pill" id="cmodel-btn" title="切换模型：直接选择供应商站点与对应模型，保存即热生效（下轮对话使用）">
+          <span class="cmodel-logo" id="cmodel-logo"></span>
+          <span class="cmodel-name" id="cmodel-name">加载模型…</span>
+          <svg class="cmodel-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+        </button>
+        <div class="cmodel-pop" id="cmodel-pop" hidden></div>
+      </div>
       <label class="cbar-pill" title="工作模式：调度 = 调度台 + 任务 agent；Solo = 单 agent 直接干活。切换后下轮生效">
         <span class="cbar-k">模式</span>
         <select id="composer-mode" aria-label="工作模式">
@@ -300,6 +318,15 @@
     </div>
     <div id="tab-tools" hidden>
       <p class="hint">勾选启用工具（整体替换白名单，保存即热生效）；点击条目展开配置详情，再点收起。三池组头可整体收起/展开；「MCP 外接」各服务组内含工具勾选与 API Key 配置。</p>
+      <!-- 跨目录授权（tools.extra_dirs）：允许 read_file/write_file/edit_file/list_dir/grep/symbols 直接读写授权目录 -->
+      <div class="xdirs-box" id="xdirs-box">
+        <div class="row" style="justify-content:space-between; margin-bottom:6px">
+          <b style="font-size:13px">跨目录授权（tools.extra_dirs）</b>
+          <button type="button" class="btn ghost" id="tools-extra-add">+ 添加目录…</button>
+        </div>
+        <p class="hint" style="margin:0 0 8px">主工作区之外的目录授权后，<code>read_file / write_file / edit_file / list_dir / grep</code> 直接读写（传该目录内的绝对路径即可），不再被 <code>PATH_OUTSIDE_WORKSPACE</code> 挡住而绕道 bash。<code>.git</code>、核心运行体与子代理写限制仍然生效；保存即热生效并落盘 config.json。</p>
+        <div id="tools-extra-list" class="chips" style="flex-wrap:wrap"></div>
+      </div>
       <div id="tools-list"></div>
       <div class="row"><button class="btn" id="tools-save">保存</button><button class="btn ghost" id="tools-reveal" title="打开 plugins/tools 目录（内置工具源码）"><span class="ico"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span> 源文件</button><span class="flash" id="tools-flash"></span></div>
       <!-- T-13：GitHub 登录态。刻意不放「一键登录」按钮：gh auth login 是阻塞式
@@ -534,5 +561,7 @@
 <script src="/vendor/app-dispatch.js" defer></script>
 <!-- V2：主对话顶部宏观提示（任务数 / 进展 / 在办沟通），只读，最后加载以便取到 board/dispatch 数据。 -->
 <script src="/vendor/app-macro.js" defer></script>
+<!-- 工作台增强（模型双栏选择器 / 跨目录授权浮层 / 左栏快捷入口；须在 settings、shell、sessions 之后加载） -->
+<script src="/vendor/app-workbench.js" defer></script>
 </body>
 </html>

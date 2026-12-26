@@ -19,6 +19,7 @@ bash 间接写不经此闸（靠 SYSTEM.md 纪律 + bash 沙箱兜底）。
 import difflib
 import fnmatch
 import functools
+import json
 import os
 import re
 import threading
@@ -160,24 +161,73 @@ def _guard_write(real: Path, path_str: str) -> Path:
             code="CORE_PROTECTED",
             field="path",
         )
+    # 授权额外目录里的 .git 永不写（主工作区的 .git 已在上方 _CORE_BLOCKLIST 拦截为 CORE_PROTECTED）。
+    ws_real = Path(os.path.realpath(workspace_root()))
+    rel_parts = real.relative_to(ws_real).parts if _under(real, ws_real) else real.parts
+    if ".git" in rel_parts:
+        raise ToolError(
+            f"版本库 .git 目录禁止直接写入: {_display(real)}（请用 git 命令操作版本库，不要手改内部文件）",
+            code="GIT_PROTECTED",
+            field="path",
+        )
     # 声明式权限规则（TOOL_PERMISSIONS / config.json tools.permissions / AGENT_PERMISSIONS）：
     # 叠加在核心黑名单之后——黑名单是「默认不可写运行体」，规则是「按角色/子代理再收窄」。
     permissions.check_write(_display(real))
     return real
 
 
-def _guard(path_str: str) -> Path:
-    """realpath 前缀校验：相对路径锚定 WORKSPACE_ROOT；越界一律拒绝。"""
-    p = Path(path_str)
-    if not p.is_absolute():
-        p = workspace_root() / p
-    real = Path(os.path.realpath(p))
+def _under(real: Path, root: Path) -> bool:
+    a, b = os.path.normcase(str(real)), os.path.normcase(str(root))
+    return a == b or a.startswith(b.rstrip(os.path.sep) + os.path.sep)
+
+
+def extra_roots() -> tuple[Path, ...]:
+    """WORKSPACE_EXTRA_DIRS（JSON 数组，或 os.pathsep 分隔）→ 已 canonical 的额外授权根。
+
+    每次调用现读 env（tools_plugin._configure 热改 env 后无需重启即生效）；去重且不含主工作区。
+    """
+    raw = (os.environ.get("WORKSPACE_EXTRA_DIRS") or "").strip()
+    if not raw:
+        return ()
+    items: list[str] = []
+    try:
+        v = json.loads(raw)
+        if isinstance(v, list):
+            items = [x.strip() for x in v if isinstance(x, str) and x.strip()]
+    except ValueError:
+        items = [s.strip() for s in raw.split(os.pathsep) if s.strip()]
+    seen = {os.path.normcase(str(Path(os.path.realpath(workspace_root()))))}
+    out: list[Path] = []
+    for it in items:
+        rp = Path(os.path.realpath(it))
+        key = os.path.normcase(str(rp))
+        if key not in seen:
+            seen.add(key)
+            out.append(rp)
+    return tuple(out)
+
+
+def allowed_roots() -> tuple[Path, ...]:
+    """主工作区 + 用户显式授权额外目录（与 Rust /files 服务同一口径）。"""
     ws_real = Path(os.path.realpath(workspace_root()))
-    a, b = os.path.normcase(str(real)), os.path.normcase(str(ws_real))
-    if not (a == b or a.startswith(b + os.path.sep)):
+    return (ws_real, *extra_roots())
+
+
+def _guard(path_str: str) -> Path:
+    """realpath 前缀校验：相对路径锚定主 WORKSPACE_ROOT；绝对路径或 ../ 路径须落在已授权根内。"""
+    p = Path(path_str)
+    ws_real = Path(os.path.realpath(workspace_root()))
+    if not p.is_absolute():
+        p = ws_real / p
+    real = Path(os.path.realpath(p))
+    roots = allowed_roots()
+    if not any(_under(real, r) for r in roots):
+        legal = "；".join(str(r) for r in roots)
         raise ToolError(
-            f"路径越界: '{path_str}' 解析为 '{real}'，不在工作区内。合法根: {ws_real}"
-            "（相对路径以工作区为基准；如需其他目录请调整 WORKSPACE_ROOT）",
+            f"路径不在已授权目录内: '{path_str}' 解析为 '{real}'。已授权根: {legal}。"
+            "相对路径以主工作区为基准；跨目录访问可直接传已授权目录内的绝对路径（无需改用 bash）。"
+            "若目标目录尚未授权，请向用户说明目录路径，请用户在「设置 → 工具 → 跨目录授权」"
+            "（或 config.json 的 tools.extra_dirs）添加后再读写，不要反复换路径试探。",
             code="PATH_OUTSIDE_WORKSPACE",
             field="path",
         )
@@ -185,10 +235,12 @@ def _guard(path_str: str) -> Path:
 
 
 def _display(p: Path) -> str:
+    ws_real = Path(os.path.realpath(workspace_root()))
+    rp = Path(os.path.realpath(p))
     try:
-        return str(p.relative_to(workspace_root()))
+        return str(rp.relative_to(ws_real))
     except ValueError:
-        return str(p)
+        return str(rp).replace("\\", "/")
 
 
 def _decode(raw: bytes) -> tuple[str, str]:
@@ -606,7 +658,9 @@ def _list_dir(args: dict) -> str:
 TOOLS = {
     "read_file": {
         "description": (
-            "Read a text file inside the workspace. Returns line-numbered content. Auto-detects "
+            "Read a text file inside the workspace or any user-authorized extra directory "
+            "(tools.extra_dirs; pass an absolute path for extra dirs, relative path for workspace). "
+            "Returns line-numbered content. Auto-detects "
             "encoding (BOM/UTF-8/GBK, noted when not UTF-8); binary/image files are reported instead "
             "of garbled; overlong lines clipped at 2000 chars. "
             "Args: path (required), offset (line, default 0), limit (lines, default 2000)."
@@ -624,7 +678,8 @@ TOOLS = {
     },
     "write_file": {
         "description": (
-            "Create or fully overwrite a file (parent dirs auto-created; atomic tmp+rename; newline "
+            "Create or fully overwrite a file in workspace or user-authorized extra dirs "
+            "(parent dirs auto-created; atomic tmp+rename; newline "
             "style preserved). Overwrite writes '<name>.bak' backup by default (backup=false to skip) "
             "and returns line changes stats. Args: path, content (both required), backup (bool)."
         ),
@@ -643,7 +698,8 @@ TOOLS = {
     },
     "edit_file": {
         "description": (
-            "Exact string replacement in a file. Falls back to trailing-whitespace/CRLF tolerant "
+            "Exact string replacement in a file (workspace or user-authorized extra dirs). "
+            "Falls back to trailing-whitespace/CRLF tolerant "
             "matching when exact fails; 0-match error lists near candidates; result includes unified "
             "diff and match_mode. Args: path, old_string, new_string (required), replace_all (bool)."
         ),
@@ -666,7 +722,8 @@ TOOLS = {
             "List a directory (name + type + size + mtime; sort=name|size|mtime). Recursive mode "
             "(recursive=true, max_depth default 3) lists files as flat relative paths, pruning "
             "dot-dirs and noise dirs (.git, node_modules, target, __pycache__, .venv, venv, dist, "
-            "build, .idea; include_noise=true to keep). Args: path (default '.'), glob (default '*'), "
+            "build, .idea; include_noise=true to keep). Args: path (default '.', may be an absolute "
+            "path inside user-authorized extra dirs), glob (default '*'), "
             "recursive, max_depth, sort, max_entries (default 500), include_noise."
         ),
         "parameters": {

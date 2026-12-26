@@ -460,6 +460,7 @@ pub(crate) async fn get_config(stream: &mut TcpStream, kernel: &Kernel) -> anyho
             "config": {
                 "llm": {"provider": provider, "model": model, "base_url": base_url, "ollama_host": ollama_host, "key": key_view},
                 "tools": tools,
+                "tools_extra_dirs": extra_dirs_view(&cfg),
                 "mcp": {"servers": mcp_servers, "declared": mcp_decl_merge},
                 "skills_count": skills_count,
                 "agent": agent_config_view(),
@@ -470,6 +471,41 @@ pub(crate) async fn get_config(stream: &mut TcpStream, kernel: &Kernel) -> anyho
         }),
     )
     .await
+}
+
+fn clean_str_path(s: &str) -> String {
+    s.strip_prefix(r"\\?\").unwrap_or(s).to_string()
+}
+
+#[cfg(target_os = "windows")]
+fn clean_canon_str(p: &std::path::Path) -> String {
+    clean_str_path(&p.to_string_lossy())
+}
+
+#[cfg(not(target_os = "windows"))]
+fn clean_canon_str(p: &std::path::Path) -> String {
+    p.to_string_lossy().into_owned()
+}
+
+fn apply_host_extra_dirs_env(dirs: &[String]) {
+    if let Ok(s) = serde_json::to_string(dirs) {
+        std::env::set_var("WORKSPACE_EXTRA_DIRS", s);
+    }
+}
+
+fn extra_dirs_view(cfg: &Value) -> Value {
+    if let Ok(raw) = std::env::var("WORKSPACE_EXTRA_DIRS") {
+        if let Ok(arr) = serde_json::from_str::<Value>(&raw) {
+            if arr.is_array() {
+                return arr;
+            }
+        }
+    }
+    cfg.get("tools")
+        .and_then(|t| t.get("extra_dirs"))
+        .filter(|v| v.is_array())
+        .cloned()
+        .unwrap_or_else(|| json!([]))
 }
 
 /// PUT /api/config：llm → llm-adapter configure（env 热应用）；tools → tools configure（白名单替换）；
@@ -508,12 +544,67 @@ pub(crate) async fn put_config(stream: &mut TcpStream, kernel: &Kernel, body: &[
             return json_resp(stream, 400, e).await;
         }
     }
+    // tools.extra_dirs：校验目录存在且为文件夹 → tools guest configure（热改 guest env）
+    // → 同步 host WORKSPACE_EXTRA_DIRS（供 /files 与下次 spawn）→ 落盘 config.json。
+    // enabled 与 extra_dirs 可独立提交（仅改授权目录时不触碰工具白名单）。
+    let mut saved_extra_dirs: Option<Vec<String>> = None;
     if let Some(tools) = tools {
-        let Some(enabled) = tools.get("enabled").cloned() else {
-            return json_resp(stream, 400, bad_request("tools 缺 enabled 数组", Some("enabled"))).await;
-        };
-        if let Err(e) = dispatch_or_err(kernel, "tools", json!({"op": "configure", "enabled": enabled})).await {
-            return json_resp(stream, 400, e).await;
+        let has_enabled = tools.get("enabled").map(|v| v.is_array()).unwrap_or(false);
+        let has_extra = tools.get("extra_dirs").is_some();
+        if !has_enabled && !has_extra {
+            return json_resp(stream, 400, bad_request("tools 需含 enabled 数组或 extra_dirs 数组", Some("enabled"))).await;
+        }
+        if tools.get("enabled").is_some() && !has_enabled {
+            return json_resp(stream, 400, bad_request("tools.enabled 必须是数组", Some("enabled"))).await;
+        }
+        let mut payload = json!({"op": "configure"});
+        if let Some(enabled) = tools.get("enabled").filter(|v| v.is_array()) {
+            payload["enabled"] = enabled.clone();
+        }
+        if let Some(raw_dirs) = tools.get("extra_dirs") {
+            let Some(arr) = raw_dirs.as_array() else {
+                return json_resp(stream, 400, bad_request("tools.extra_dirs 必须是字符串数组", Some("extra_dirs"))).await;
+            };
+            let mut dirs: Vec<String> = Vec::new();
+            for item in arr {
+                let Some(s) = item.as_str().map(str::trim).filter(|s| !s.is_empty()) else {
+                    return json_resp(stream, 400, bad_request("tools.extra_dirs 元素必须是非空字符串", Some("extra_dirs"))).await;
+                };
+                let pb = std::path::PathBuf::from(s);
+                if !pb.is_absolute() {
+                    return json_resp(stream, 400, bad_request(format!("extra_dirs 需为绝对路径: {s}"), Some("extra_dirs"))).await;
+                }
+                match std::fs::canonicalize(&pb) {
+                    Ok(c) if c.is_dir() => {
+                        let cs = clean_canon_str(&c);
+                        if !dirs.iter().any(|d| d.eq_ignore_ascii_case(&cs)) {
+                            dirs.push(cs);
+                        }
+                    }
+                    _ => {
+                        return json_resp(stream, 400, bad_request(format!("目录不存在或不是文件夹: {s}"), Some("extra_dirs"))).await;
+                    }
+                }
+            }
+            payload["extra_dirs"] = json!(dirs);
+        }
+        match dispatch_or_err(kernel, "tools", payload).await {
+            Ok(v) => {
+                if let Some(arr) = v.get("extra_dirs").and_then(Value::as_array) {
+                    let dirs: Vec<String> = arr
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(clean_str_path)
+                        .collect();
+                    apply_host_extra_dirs_env(&dirs);
+                    saved_extra_dirs = Some(dirs);
+                } else if let Some(arr) = tools.get("extra_dirs").and_then(Value::as_array) {
+                    let dirs: Vec<String> = arr.iter().filter_map(Value::as_str).map(clean_str_path).collect();
+                    apply_host_extra_dirs_env(&dirs);
+                    saved_extra_dirs = Some(dirs);
+                }
+            }
+            Err(e) => return json_resp(stream, 400, e).await,
         }
     }
     // agent 段（P5/E1）：数值轻校验 → env 热应用（失败即 400 不落盘）
@@ -550,9 +641,17 @@ pub(crate) async fn put_config(stream: &mut TcpStream, kernel: &Kernel, body: &[
         }
         cfg["llm"] = cur;
     }
-    if let Some(enabled) = tools.and_then(|t| t.get("enabled")).cloned() {
+    if tools.is_some() {
         let mut cur = cfg.get("tools").cloned().unwrap_or_else(|| json!({}));
-        cur["enabled"] = enabled;
+        if !cur.is_object() {
+            cur = json!({});
+        }
+        if let Some(enabled) = tools.and_then(|t| t.get("enabled")).filter(|v| v.is_array()).cloned() {
+            cur["enabled"] = enabled;
+        }
+        if let Some(dirs) = saved_extra_dirs.clone() {
+            cur["extra_dirs"] = json!(dirs);
+        }
         cfg["tools"] = cur;
     }
     // agent 段 merge（P5/E1）：逐字段替换（null 不覆盖），未知键原样保留（前向兼容）

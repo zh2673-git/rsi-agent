@@ -287,6 +287,11 @@ async fn handle_conn(mut stream: TcpStream, kernel: Arc<Kernel>) -> anyhow::Resu
         .find(|(k, _)| k.trim().eq_ignore_ascii_case("content-length"))
         .and_then(|(_, v)| v.trim().parse::<usize>().ok())
         .unwrap_or(0);
+    let range_header: Option<String> = head
+        .split("\r\n")
+        .filter_map(|l| l.split_once(':'))
+        .find(|(k, _)| k.trim().eq_ignore_ascii_case("range"))
+        .map(|(_, v)| v.trim().to_string());
 
     // 读请求体
     let mut body: Vec<u8> = buf[head_end + 4..].to_vec();
@@ -482,7 +487,7 @@ async fn handle_conn(mut stream: TcpStream, kernel: Arc<Kernel>) -> anyhow::Resu
         ("GET", "/api/dispatch/transcript") => api::get_dispatch_transcript(&mut stream, query).await,
         ("GET", "/api/dispatch/activity") => api::get_dispatch_activity(&mut stream, query).await,
         ("GET", r) if r.starts_with("/files/") => {
-            files::serve_workspace_file(&mut stream, r.trim_start_matches("/files/"), query).await
+            files::serve_workspace_file(&mut stream, r.trim_start_matches("/files/"), query, range_header.as_deref()).await
         }
         // Q 轮 Phase 3：真实运行态 / 显式队列（纯追加端点；旧 /api/chat 的 400/404
         // 与 K409 裸并发裁决逐字不变）。status 由 agent-loop 的 session_chats + 队列

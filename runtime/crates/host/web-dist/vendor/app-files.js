@@ -77,8 +77,9 @@ function openFcDrawer(items) {
   body.innerHTML = "";
   if (!items?.length) body.innerHTML = '<div class="fc-empty">该轮尚无文件变更（write_file / edit_file 成功及 bash 快照区改动时记录）</div>';
   for (const it of items ?? []) {
-    const row = el(`<div class="sd-item fc-item" title="点击定位对应工具卡"><span class="fc-op ${it.op === "edit" ? "edit" : "write"}">${{ edit: "编辑", bash: "脚本", write: "写入" }[it.op] ?? it.op}</span><span class="fc-path">${esc(it.path)}</span><span class="u">${it.sub ? `子代理 ${esc(it.sub)}` : `round ${esc(it.round)}`}</span><button class="btn ghost fc-diff" title="对比变更前后内容">${ICO.repeat} diff</button></div>`);
+    const row = el(`<div class="sd-item fc-item" title="点击定位对应工具卡"><span class="fc-op ${it.op === "edit" ? "edit" : "write"}">${{ edit: "编辑", bash: "脚本", write: "写入" }[it.op] ?? it.op}</span><span class="fc-path">${esc(it.path)}</span><span class="u">${it.sub ? `子代理 ${esc(it.sub)}` : `round ${esc(it.round)}`}</span><button class="btn ghost fc-prev" title="在右侧并排栏直接预览产物">预览</button><button class="btn ghost fc-diff" title="对比变更前后内容">${ICO.repeat} diff</button></div>`);
     row.onclick = () => { d.classList.remove("open"); locateFileChange(it); };
+    row.querySelector(".fc-prev").onclick = (e) => { e.stopPropagation(); d.classList.remove("open"); openWsFile(it.path); };
     row.querySelector(".fc-diff").onclick = (e) => { e.stopPropagation(); d.classList.remove("open"); openFcDiff(it); };
     body.appendChild(row);
   }
@@ -154,19 +155,23 @@ function buildWsTree(paths) {
   return build(root, "");
 }
 function openWsFile(path) {
+  // 并排全能预览：优先直接打开右侧停靠栏（图片/HTML/视频/音频/PDF/Markdown/代码 全部并排渲染，
+  // 不再把图片和 HTML 推到新标签）；老页面无 dockOpenFile 时才退回旧浮层/新标签链。
+  if (typeof window.dockOpenFile === "function") {
+    window.dockOpenFile(path);
+    return;
+  }
   const ext = (path.includes(".") ? path.split(".").pop() : "").toLowerCase();
   if (PREVIEW_TEXT_EXTS.includes(ext)) previewTextFile(path, ext);
   else if (PREVIEW_NATIVE_EXTS.includes(ext)) window.open(filesUrl(path), "_blank");
   else window.open(filesUrl(path, true), "_blank");
 }
 
-// ── 产物文件卡片：agent 产出的成品文件（artifact trace 事件）→ 可点击查看/下载 ──
-// 点击分流：文本类内嵌预览（md 走富渲染）；html/图片/pdf 浏览器原生渲染新标签打开；
-// office/zip 等二进制走 /files?download=1 下载。来源（相对路径+工具）展示在卡片上。
-// 视频（mp4/webm）当前无内联通道：host 的 mime_for 不给它 video/* ，新标签打开只会触发下载，
-// 故按「下载」呈现——文案与行为必须一致，不做只改字面的假预览。
-const PREVIEW_TEXT_EXTS = ["md", "markdown", "txt", "log", "json", "csv", "js", "ts", "py", "rs", "css", "xml", "yml", "yaml"];
-const PREVIEW_NATIVE_EXTS = ["html", "htm", "svg", "png", "jpg", "jpeg", "gif", "webp", "pdf"];
+// ── 产物文件卡片：agent 产出的成品文件（artifact trace 事件）→ 整卡点击并排预览 ──
+const PREVIEW_TEXT_EXTS = ["md", "markdown", "txt", "log", "json", "csv", "js", "ts", "tsx", "py", "rs", "css", "xml", "yml", "yaml", "toml", "sh", "sql"];
+const PREVIEW_NATIVE_EXTS = ["html", "htm", "svg", "png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "avif", "pdf"];
+const PREVIEW_VIDEO_EXTS = ["mp4", "webm", "mov", "m4v", "mkv", "ogv"];
+const PREVIEW_AUDIO_EXTS = ["mp3", "wav", "ogg", "m4a", "flac", "aac", "opus"];
 function filesUrl(p, download) {
   const encoded = p.split(/[\\/]/).map(encodeURIComponent).join("/");
   return "/files/" + encoded + (download ? "?download=1" : "");
@@ -178,9 +183,16 @@ function renderArtifactCard(ev) {
   turnArtifactPaths.add(key);
   const name = ev.path.split(/[\\/]/).pop();
   const ext = (name.includes(".") ? name.split(".").pop() : "").toLowerCase();
-  const card = el(`<div class="artcard"><span class="ico">${ICO.fileText}</span><span class="nm">${esc(name)}</span><span class="src" title="${esc(ev.path)}">${esc(ev.path)}${ev.tool ? " · " + esc(ev.tool) : ""}</span><span class="open">${PREVIEW_TEXT_EXTS.includes(ext) || PREVIEW_NATIVE_EXTS.includes(ext) ? "查看" : "下载"}</span></div>`);
+  const previewable = PREVIEW_TEXT_EXTS.includes(ext) || PREVIEW_NATIVE_EXTS.includes(ext)
+    || PREVIEW_VIDEO_EXTS.includes(ext) || PREVIEW_AUDIO_EXTS.includes(ext);
+  const card = el(`<div class="artcard" title="点击在并排栏预览 ${escAttr(ev.path)}"><span class="ico">${ICO.fileText}</span><span class="nm">${esc(name)}</span><span class="src" title="${esc(ev.path)}">${esc(ev.path)}${ev.tool ? " · " + esc(ev.tool) : ""}</span><span class="open">${previewable ? "预览" : "查看"}</span><a class="art-dl" href="${escAttr(filesUrl(ev.path, true))}" download title="下载原文件" aria-label="下载">↓</a></div>`);
   card._artpath = key; // R12：最终答案「提及过滤」按此键匹配（文件名命中或全路径命中）
-  card.querySelector(".open").onclick = () => openWsFile(ev.path); // W14：与文件树共用一条预览链
+  card.style.cursor = "pointer";
+  card.onclick = (e) => {
+    if (e.target.closest && e.target.closest(".art-dl")) return;
+    openWsFile(ev.path); // W14：与文件树共用一条预览链（并排 dock）
+  };
+  card.querySelector(".open").onclick = (e) => { e.stopPropagation(); openWsFile(ev.path); };
   ensureTurnTail().appendChild(card);
   turnArtifacts.push(card); // 回合收敛时移到最终答案之后置底
   scrollFeed();

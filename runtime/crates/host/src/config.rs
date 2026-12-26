@@ -396,6 +396,7 @@ impl HostConfig {
         const KEYS: &[&str] = &[
             // tools：工作区边界 / scope / 搜索链 / MCP server 声明
             "WORKSPACE_ROOT",
+            "WORKSPACE_EXTRA_DIRS",
             // v10：工具能力锚点 = 看板/画像 CLI 所在的**代码根**（不是工作区）。
             // 子实例由 instances.rs 显式传入；这里透传给 tools/assets，
             // 保证三个进程看到同一个锚点。
@@ -782,6 +783,19 @@ pub fn apply_config_file_to_env() -> usize {
         let names: Vec<&str> = enabled.iter().filter_map(Value::as_str).collect();
         if !names.is_empty() {
             set("TOOLS_ENABLED", names.join(","));
+        }
+    }
+    // tools.extra_dirs（受控跨目录授权）：字符串数组 → JSON 串下发给文件工具与 /files 服务。
+    if let Some(dirs) = cfg.get("tools").and_then(|t| t.get("extra_dirs")).and_then(Value::as_array) {
+        let items: Vec<String> = dirs
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.strip_prefix(r"\\?\").map(str::to_string).unwrap_or_else(|| s.to_string()))
+            .collect();
+        if let Ok(s) = serde_json::to_string(&items) {
+            set("WORKSPACE_EXTRA_DIRS", s);
         }
     }
     // 多专业 agent 能力收窄（P0/P1）：`agent.skills_allow` / `agent.tools_allow` 是**字符串

@@ -379,20 +379,49 @@ class ToolsPlugin:
 
     def _configure(self, payload: dict) -> dict:
         global _ENABLED
-        names = payload.get("enabled")
-        if not isinstance(names, list) or not names or not all(isinstance(n, str) and n.strip() for n in names):
-            return _err("enabled 必须是非空字符串数组", code="K400", field="enabled")
-        uniq = {n.strip() for n in names}
-        # R9：合法值 = 内置/动态池 ∪ 技能工具池 ∪ MCP 池（启用闸对三通道一致）
-        unknown = uniq - set(_pool()) - set(_SKILL_TOOLS) - set(_MCP_TOOLS)
-        if unknown:
-            return _err(
-                f"未知工具: {sorted(unknown)}（合法值: {sorted(_pool()) + sorted(_SKILL_TOOLS) + sorted(_MCP_TOOLS)}）",
-                code="K400",
-                field="enabled",
-            )
-        _ENABLED = uniq
-        return {"ok": True, "enabled": sorted(_ENABLED)}
+        has_enabled = "enabled" in payload
+        has_extra = "extra_dirs" in payload
+        if not has_enabled and not has_extra:
+            return _err("configure 需至少提供 enabled 或 extra_dirs 之一", code="K400")
+        canon_extra: list[str] | None = None
+        if has_extra:
+            raw_dirs = payload.get("extra_dirs")
+            if not isinstance(raw_dirs, list) or not all(isinstance(d, str) for d in raw_dirs):
+                return _err("extra_dirs 必须是字符串数组（可为空数组清空授权）", code="K400", field="extra_dirs")
+            canon_extra = []
+            for d in raw_dirs:
+                s = d.strip()
+                if not s:
+                    return _err("extra_dirs 含空路径", code="K400", field="extra_dirs")
+                rp = Path(os.path.realpath(s))
+                if not rp.is_dir():
+                    return _err(f"目录不存在或不是文件夹: '{s}'", code="K400", field="extra_dirs")
+                norm = str(rp)
+                if not any(os.path.normcase(n) == os.path.normcase(norm) for n in canon_extra):
+                    canon_extra.append(norm)
+        if has_enabled:
+            names = payload.get("enabled")
+            if not isinstance(names, list) or not names or not all(isinstance(n, str) and n.strip() for n in names):
+                return _err("enabled 必须是非空字符串数组", code="K400", field="enabled")
+            uniq = {n.strip() for n in names}
+            # R9：合法值 = 内置/动态池 ∪ 技能工具池 ∪ MCP 池（启用闸对三通道一致）
+            unknown = uniq - set(_pool()) - set(_SKILL_TOOLS) - set(_MCP_TOOLS)
+            if unknown:
+                return _err(
+                    f"未知工具: {sorted(unknown)}（合法值: {sorted(_pool()) + sorted(_SKILL_TOOLS) + sorted(_MCP_TOOLS)}）",
+                    code="K400",
+                    field="enabled",
+                )
+            _ENABLED = uniq
+        if canon_extra is not None:
+            if canon_extra:
+                os.environ["WORKSPACE_EXTRA_DIRS"] = json.dumps(canon_extra, ensure_ascii=False)
+            else:
+                os.environ.pop("WORKSPACE_EXTRA_DIRS", None)
+        out = {"ok": True, "enabled": sorted(_ENABLED)}
+        if canon_extra is not None:
+            out["extra_dirs"] = canon_extra
+        return out
 
     # ── R9：技能工具（命令通道，语言无关） ──────────────────────────────────
 

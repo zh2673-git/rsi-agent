@@ -458,7 +458,8 @@ function mpickPaintCur() {
   const tags = [m.platform || "", m.ctx_limit ? fmtCtx(m.ctx_limit) : "", m.route === "auto" ? "路由组" : ""]
     .filter(Boolean).join(" · ");
   el.className = "mpick-cur" + (miss ? " warn" : "");
-  el.innerHTML = `<b>${esc(n)}</b>`
+  el.innerHTML = modelLogoHtml(n, m.platform, "mico")
+    + `<b>${esc(n)}</b>`
     + (tags ? ` <span class="mpick-tag">${esc(tags)}</span>` : "")
     + (miss ? ` <span class="mpick-tag">不在当前目录</span>` : "");
 }
@@ -474,8 +475,9 @@ function mpickPaintPins() {
   box.innerHTML = pins.map((n) => {
     const miss = mpickState.models.length > 0 && !mpickState.models.includes(n);
     const title = (mpickState.meta.get(n) || {}).display_name || n;
+    const pm = mpickState.meta.get(n) || {};
     return `<span class="chip${n === cur ? " on" : ""}${miss ? " miss" : ""}" data-pin-pick="${escAttr(n)}"`
-      + ` title="${escAttr(title + (miss ? "（该模型已不在当前目录）" : ""))}">${esc(n)}`
+      + ` title="${escAttr(title + (miss ? "（该模型已不在当前目录）" : ""))}">${modelLogoHtml(n, pm.platform, "mico")}${esc(n)}`
       + `<button type="button" class="chip-x" data-unpin="${escAttr(n)}" title="移出常用">${ICO.x}</button></span>`;
   }).join("");
 }
@@ -524,6 +526,7 @@ function mpickPaintGroups() {
           const pinned = pins.indexOf(n) >= 0;
           const extra = [m.ctx_limit ? fmtCtx(m.ctx_limit) : "", m.route === "auto" ? "auto" : ""].filter(Boolean).join(" · ");
           return `<div class="mpick-item${n === cur ? " on" : ""}" data-pick="${escAttr(n)}">`
+            + modelLogoHtml(n, m.platform, "mico")
             + `<span class="mpick-nm">${esc(n)}</span>`
             + (m.display_name && m.display_name !== n ? `<span class="mpick-dn">${esc(m.display_name)}</span>` : "")
             + (extra ? `<span class="mpick-tag">${esc(extra)}</span>` : "")
@@ -822,6 +825,15 @@ const ICONS = {
   kiro: { v: "0 0 24 24", c: "#7C3AED", d: '<path d="M12 1.8a10.2 10.2 0 1 0 0 20.4 10.2 10.2 0 0 0 0-20.4zm0 3.1a7.1 7.1 0 1 1 0 14.2 7.1 7.1 0 0 1 0-14.2z"/><circle cx="12" cy="12" r="3.2"/>' },
   dots: { v: "0 0 24 24", c: "#8C8678", d: '<circle cx="5" cy="12" r="2.1"/><circle cx="12" cy="12" r="2.1"/><circle cx="19" cy="12" r="2.1"/>' },
   route: { v: "0 0 24 24", c: "#C26A45", d: '<path d="M2 5h4v14H2z"/><path d="M8 11h5v2H8z"/><path d="M13 5.5h4.5v5H13z"/><path d="M13 13.5h4.5v5H13z"/>' },
+  // 具体模型品牌（模型 id 推断用）：带 stroke 的几何统一写内联 style="fill:none"，
+  // 防止外层 CSS fill: var(--ico-c) 把空心描边填成实心块（CSS 优先级高于 fill 属性）。
+  openai: { v: "0 0 24 24", c: "#10A37F", d: '<g style="fill:none" stroke="var(--ico-c)" stroke-width="1.8"><rect x="8.8" y="2.4" width="6.4" height="10.2" rx="3.2"/><rect x="8.8" y="2.4" width="6.4" height="10.2" rx="3.2" transform="rotate(60 12 12)"/><rect x="8.8" y="2.4" width="6.4" height="10.2" rx="3.2" transform="rotate(120 12 12)"/><rect x="8.8" y="2.4" width="6.4" height="10.2" rx="3.2" transform="rotate(180 12 12)"/><rect x="8.8" y="2.4" width="6.4" height="10.2" rx="3.2" transform="rotate(240 12 12)"/><rect x="8.8" y="2.4" width="6.4" height="10.2" rx="3.2" transform="rotate(300 12 12)"/></g>' },
+  claude: { v: "0 0 24 24", c: "#D97757", d: '<g style="fill:none" stroke="var(--ico-c)" stroke-width="2.1" stroke-linecap="round"><path d="M12 3v18M3 12h18M5.64 5.64l12.72 12.72M18.36 5.64L5.64 18.36"/></g><g style="fill:none" stroke="var(--ico-c)" stroke-width="1.7" stroke-linecap="round"><path d="M9.2 4.2l5.6 15.6M4.2 14.8l15.6-5.6M14.8 4.2L9.2 19.8M4.2 9.2l15.6 5.6"/></g>' },
+  gemini: { v: "0 0 24 24", c: "#4285F4", d: '<path d="M12 1.4c.72 5.9 4.7 9.88 10.6 10.6-5.9.72-9.88 4.7-10.6 10.6C11.28 16.7 7.3 12.72 1.4 12 7.3 11.28 11.28 7.3 12 1.4z"/>' },
+  llama: { v: "0 0 24 24", c: "#0082FB", d: '<path d="M6.5 21V11l2-6.5 2.4 3.1 3.3-1.2 2.4 2.3-2.1 2.2v2.6l3.5 1.2V21h-2.4v-3.2H10V21H6.5z"/>' },
+  mistral: { v: "0 0 24 24", c: "#FF7000", d: '<path d="M3 4h4v4h2V4h6v4h2V4h4v16h-4v-4h-4v4h-2v-4H7v4H3V4z"/>' },
+  grok: { v: "0 0 24 24", c: "#52525B", d: '<path d="M4 3.5h4.2L20 20.5h-4.2L4 3.5z"/><path d="M20 3.5v5.2l-7.4 7.4-2.7-2.7L20 3.5z"/><path d="M4 15.3l3.2-3.2 2.7 2.7L4 20.5v-5.2z"/>' },
+  cohere: { v: "0 0 24 24", c: "#39594D", d: '<path fill-rule="evenodd" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm-5 11h7a2 2 0 0 1 0 4H7v-4zm3-7a5 5 0 0 1 5 5H7a5 5 0 0 1 3-5z"/>' },
 };
 
 // 平台名 → 图标 key。分组本身是数据驱动的（不硬编码平台名），
@@ -857,6 +869,18 @@ const PLATFORM_ICONS = {
   "siliconflow": "siliconcloud",
   "siliconcloud": "siliconcloud",
   "openrouter": "openrouter",
+  "openai": "openai",
+  "anthropic": "claude",
+  "claude": "claude",
+  "google": "gemini",
+  "gemini": "gemini",
+  "meta": "llama",
+  "llama": "llama",
+  "mistral": "mistral",
+  "grok": "grok",
+  "xai": "grok",
+  "cohere": "cohere",
+  "ollama": "local",
 };
 
 // 预设卡片用哪个图标：icon 字段优先；本地网关在 presets.py 里 icon 为空，
@@ -878,6 +902,57 @@ function iconSvg(key, cls) {
   if (!o) return "";
   return `<svg class="${cls || "vico"}" viewBox="${o.v}" style="--ico-c:${o.c || "currentColor"}" aria-hidden="true">${o.d}</svg>`;
 }
+
+// 具体模型 → 品牌图标 key。为什么必须看模型名本身：网关（如本地 magpie 的 112 个模型）
+// 所有 /v1/models 项 owned_by 都是 system，platform 无法区分 deepseek/glm/minimax；
+// 且 auto/<model> 路由组要剥掉 auto/ 看尾段（auto/deepseek-* → DeepSeek，而不是 route 图标）。
+// 顺序即优先级：先具体模型族，再回退平台/供应商。
+const MODEL_BRAND_RULES = [
+  ["deepseek", /deepseek/i],
+  ["zhipu", /(^|[\/_.-])(glm|chatglm|cogview)[-_0-9.]/i],
+  ["moonshot", /(kimi|moonshot)/i],
+  ["minimax", /(minimax|^abab|\/abab)/i],
+  ["qwen", /(qwen|qwq-|qvq-)/i],
+  ["volcengine", /(doubao|seedream|seedance|bytedance)/i],
+  ["hunyuan", /hunyuan/i],
+  ["baidu", /(ernie|wenxin)/i],
+  ["baichuan", /baichuan/i],
+  ["stepfun", /(^|[\/_.-])step[-_]?\d/i],
+  ["claude", /(claude|anthropic)/i],
+  ["gemini", /(gemini|gemma)/i],
+  ["llama", /(llama|meta-llama)/i],
+  ["mistral", /(mistral|mixtral|codestral|ministral|pixtral)/i],
+  ["grok", /grok/i],
+  ["cohere", /(command-r|cohere)/i],
+  ["openai", /(gpt-|openai|chatgpt|codex|(^|[\/_.-])o[134](?:[-_.]|$)|gpt_oss)/i],
+];
+
+function modelBrandKey(model, platform) {
+  const s = String(model || "").trim();
+  if (s) {
+    for (const [key, re] of MODEL_BRAND_RULES) {
+      if (re.test(s)) return key;
+    }
+  }
+  // auto/xxx 路由组没认出具体品牌 → 画路由图标；否则回退平台图标
+  if (/^auto\//i.test(s)) return "route";
+  return platformIconKey(platform) || (platform === "openai" ? "openai" : "");
+}
+
+const MLOGO_COLORS = ["#5B6CFF", "#0E9F8A", "#C26A45", "#8B5CF6", "#D97757", "#2F855A", "#B7791F", "#3B6E8C"];
+function modelLogoHtml(model, platform, cls) {
+  const key = modelBrandKey(model, platform);
+  const svg = iconSvg(key, cls || "mico");
+  if (svg) return svg;
+  const s = String(model || "?").replace(/^auto\//i, "");
+  let h = 0;
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+  const c = MLOGO_COLORS[h % MLOGO_COLORS.length];
+  const ch = (s[0] || "?").toUpperCase();
+  return `<span class="${cls || "mico"} mico-mono" style="background:${c}" aria-hidden="true">${esc(ch)}</span>`;
+}
+window.RSI_MODEL_ICON_KEY = modelBrandKey;
+window.RSI_MODEL_LOGO = modelLogoHtml;
 
 // 媒体站点图标钩子：media-site.js（后加载）只该「用」图标，不该「抄」一份 ICONS 表。
 // 预设 id 与供应商 id 大多同名（modelscope / siliconflow / zhipu…），查不到再按平台名兜底。
