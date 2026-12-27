@@ -121,6 +121,22 @@ class VendorJsIdentifiers(unittest.TestCase):
         for name in used:
             self.assertIn(f"const {name} = [", js, f"{name} 被使用但没有定义")
 
+    def test_icon_consts_initialized_before_mpick_boot(self):
+        """v0.4.0 线上事故防回归：localStorage 有常用模型时，bindMpick() 在顶层立即执行
+        mpickRender → mpickPaintPins → modelLogoHtml。若 ICONS / MODEL_BRAND_RULES 声明在
+        其后，会抛 TDZ ReferenceError 使 app-settings.js 整份中断——后面的 let sitePresets
+        未初始化（外部 typeof 也报 is not defined）、window.RSI_MODEL_LOGO 未导出，
+        连带表现为模型选择器报 sitePresets 未定义、LLM 供应商宫格消失、会话胶囊无模型图标。
+        """
+        s = (WEB / "vendor" / "app-settings.js").read_text(encoding="utf-8")
+        boot_pos = s.index("mpickRender([], [], \"\");")
+        for anchor in ("const ICONS = {", "const PLATFORM_ICONS = {", "const MODEL_BRAND_RULES = [",
+                       "const MLOGO_COLORS = [", "window.RSI_MODEL_LOGO = modelLogoHtml;"):
+            self.assertLess(s.index(anchor), boot_pos, f"{anchor} 声明在 mpick 顶层初始化之后，存在 TDZ 崩溃风险")
+        wb = (WEB / "vendor" / "app-workbench.js").read_text(encoding="utf-8")
+        bare = re.findall(r"(?<![\w$.])sitePresets\b", _strip_noise(wb))
+        self.assertEqual(bare, [], "app-workbench.js 不应裸引用全局 let sitePresets，请走 window.RSI_SITE_PRESETS()")
+
 
 if __name__ == "__main__":
     unittest.main()

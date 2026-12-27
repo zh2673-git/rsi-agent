@@ -275,7 +275,8 @@
 
   function cmBuildSites() {
     const list = [];
-    const presets = (typeof sitePresets !== "undefined" && Array.isArray(sitePresets)) ? sitePresets : [];
+    const rawPresets = (typeof window.RSI_SITE_PRESETS === "function") ? window.RSI_SITE_PRESETS() : null;
+    const presets = Array.isArray(rawPresets) ? rawPresets : [];
     const curNorm = normBase(cm.cur.base_url);
     let curMatched = false;
 
@@ -287,7 +288,7 @@
         key: "p:" + p.id,
         label: p.short || p.name || p.id,
         sub: isCurSite ? "当前站点" : shortBase(p.base_url),
-        iconKey: (typeof presetIconKey === "function") ? presetIconKey(p) : "",
+        iconKey: (typeof window.RSI_PRESET_ICON_KEY === "function") ? window.RSI_PRESET_ICON_KEY(p) : "",
         provider: "openai",
         base: p.base_url,
         siteId: p.id,
