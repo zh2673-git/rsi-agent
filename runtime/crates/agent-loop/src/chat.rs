@@ -713,7 +713,10 @@ impl AgentLoopPlugin {
 
     pub(super) async fn chat_run(&self, env: &Envelope, req: &ChatReq) -> Value {
         // E3：运行参数快照（每次 chat 解析一次；Web 热通道语义不变——改 env 下轮生效）。
-        let cfg = AgentLoopConfig::from_env(self.max_rounds);
+        let mut cfg = AgentLoopConfig::from_env(self.max_rounds);
+        if let Some(allow) = &req.tools_allow {
+            cfg.tools_allow = Some(allow.clone());
+        }
         // 子代理（depth>0）未显式指定预设时固定 standard：避免主会话选了 chat（无工具）/minimal 经
         // 全局 AGENT_PRESET 传染给 task 派出的工作子代理导致无法读写代码。
         let preset_plan = if req.depth > 0 && req.agent_preset.is_none() && req.tool_presentation.is_none() {
@@ -1154,7 +1157,7 @@ test), then give the final answer — do not re-read everything you already read
             }
         }
         let inner_tools = preset_plan.shape_catalog(&mut tools, &mut visible);
-        let preset_rt = super::presets::PresetRuntime::new(preset_plan, inner_tools, &tools, &visible);
+        let preset_rt = super::presets::PresetRuntime::new(preset_plan, inner_tools, &tools, &visible, cfg.tools_allow.clone());
         // P0：下发清单按名字排序，保证跨轮/跨会话字节一致（缓存前缀稳定）。
         tools.sort_by(|a, b| a.name.cmp(&b.name));
         visible.sort_by(|a, b| a.name.cmp(&b.name));

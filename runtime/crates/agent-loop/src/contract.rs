@@ -184,6 +184,9 @@ pub struct ChatReq {
     /// 工具呈现方式覆盖（native / ptc / both）；缺省由 agent_preset 推导（ptc→ptc，其余→native）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_presentation: Option<String>,
+    /// 本轮请求级工具白名单覆盖（如 Bot 会话在 dispatch 主窗下放开写工具）；缺省 None 用全局配置。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tools_allow: Option<Vec<String>>,
 }
 
 fn default_session() -> String {

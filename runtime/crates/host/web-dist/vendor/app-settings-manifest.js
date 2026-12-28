@@ -19,16 +19,18 @@
 //   summary[] {id, label, anchor} —— 能力总览的一行：id 是 app-settings.js 填值的 ov-* 锚点，anchor 是点这行时跳到的落点。
 //     概览的列 = RSI_SETTINGS_GROUPS 的声明顺序，行 = 该组各 tab 的 summary 依次拼接——所以加页签只动本文件，概览会自己长出来。
 window.RSI_SETTINGS_GROUPS = [
-  { key: "model", title: "模型" },
-  { key: "ability", title: "能力" },
-  { key: "run", title: "运行" },
+  { key: "model", title: "基础配置" },
+  { key: "run", title: "运行与扩展" },
   { key: "memory", title: "记忆" },
-  { key: "io", title: "进出" },
+  { key: "io", title: "外部连接" },
 ];
 
 window.RSI_SETTINGS = [
   {
-    tab: "llm", title: "LLM", group: "model",
+    tab: "llm", title: "大模型", group: "model",
+    sub: "选模型、配 API Key",
+    guide: "干什么用：配置对话模型、API Key、站点与默认生图/生视频参数。什么时候来：首次使用、想换模型、模型报错或要填新密钥时来；平时聊天切换模型直接点输入框左下的模型胶囊即可。",
+    when: "首次使用、换模型、模型报错或填密钥时",
     summary: [{ id: "ov-llm", label: "模型", anchor: "llm-model", icon: "modelscope" }],
     aliases: ["模型", "大模型", "服务商", "接口", "密钥", "生图", "生视频", "路由组", "自动路由"],
     fields: [
@@ -58,16 +60,22 @@ window.RSI_SETTINGS = [
     ],
   },
   {
-    tab: "tools", title: "工具", group: "ability",
+    tab: "tools", title: "工具与目录", group: "model",
+    sub: "工具开关与跨目录权限",
+    guide: "干什么用：勾选 Agent 可用工具、管理跨目录读写授权与 GitHub 登录。什么时候来：默认已开启「跨目录自动放行并记忆」，日常完全不用管；只有想收窄工具权限或关闭自动放行时才来这里。",
+    when: "想限制工具或关闭跨目录自动放行时",
     summary: [{ id: "ov-tools", label: "工具白名单", anchor: "tools-list", icon: "dots" }],
-    aliases: ["工具", "白名单", "启用工具", "外接", "登录"],
+    aliases: ["工具", "白名单", "启用工具", "外接", "登录", "目录", "跨目录", "授权"],
     fields: [
       { anchor: "tools-list", label: "工具白名单", aliases: ["白名单", "勾选", "启用", "工具列表"], kind: "block" },
       { anchor: "git-auth-box", label: "GitHub 登录态", aliases: ["github", "登录", "凭据", "推送"], kind: "block" },
     ],
   },
   {
-    tab: "skills", title: "技能", group: "ability",
+    tab: "skills", title: "技能", group: "run",
+    sub: "安装专业流程包",
+    guide: "干什么用：安装、新建和编辑技能（SKILL.md 工作流包）。什么时候来：想教 Agent 一套固定写法或专业流程时来；平时对话直接说需求或用 / 触发即可，不必每次进设置。",
+    when: "想教 Agent 固定写法或专业流程时",
     summary: [{ id: "ov-skills", label: "技能", anchor: "skills-list", icon: "dots" }, { id: "ov-pool", label: "技能工具 / MCP", anchor: "tools-list", icon: "route" }],
     aliases: ["技能", "技能库", "总仓库", "安装技能", "自建技能"],
     fields: [
@@ -77,7 +85,10 @@ window.RSI_SETTINGS = [
     ],
   },
   {
-    tab: "agent", title: "Agent", group: "run",
+    tab: "agent", title: "Agent 运行", group: "run",
+    sub: "人格、预算与轮次熔断",
+    guide: "干什么用：调整调度/Solo 工作模式、系统人格、上下文预算、轮次上限与空转熔断。什么时候来：Agent 爱空转、上下文老不够、想切调度台/Solo 模式或改全局人格时来。",
+    when: "Agent 爱空转、上下文不够或改人格时",
     summary: [{ id: "ov-agent", label: "运行参数", anchor: "agent-max-rounds", icon: "dots" }],
     aliases: ["运行参数", "轮次", "预算", "上下文", "压缩", "重试", "提示词", "熔断"],
     fields: [
@@ -113,6 +124,9 @@ window.RSI_SETTINGS = [
   },
   {
     tab: "groups", title: "群组", group: "run",
+    sub: "高级：多实例互相派活",
+    guide: "干什么用：配置多实例名册与编排者，让多个 Agent 实例互相 @ 派活。什么时候来：这是高级多代理玩法，一般用户可忽略——注意它与左栏「Bots 分身」不同：Bots 是有固定人设和记忆的专属助手，适合个人长期使用。",
+    when: "需要多个实例互相协作的高级场景",
     summary: [{ id: "ov-groups", label: "群名册", anchor: "groups-list", icon: "route" }],
     aliases: ["群组", "群聊", "群名册", "名册", "多智能体", "协作", "编排", "派活"],
     fields: [
@@ -125,6 +139,9 @@ window.RSI_SETTINGS = [
   },
   {
     tab: "memory", title: "记忆", group: "memory",
+    sub: "画像与沉淀记忆",
+    guide: "干什么用：查看 Agent 对你的画像、偏好和各工作域沉淀的观察结论。什么时候来：觉得它「忘事」「记错你的偏好」或想确认它记住了什么时来。",
+    when: "觉得它忘事、记错偏好时",
     summary: [{ id: "ov-mem", label: "画像", anchor: "mem-body", icon: "dots" }, { id: "ov-dom", label: "当前域", anchor: "mem-body", icon: "route" }],
     aliases: ["记忆", "画像", "观察", "域", "记住", "关于我"],
     fields: [
@@ -133,8 +150,11 @@ window.RSI_SETTINGS = [
     ],
   },
   {
-    tab: "im", title: "通道", group: "io",
-    summary: [{ id: "ov-im", label: "通道", anchor: "im-enabled", icon: "dots" }],
+    tab: "im", title: "IM 机器人", group: "io",
+    sub: "钉钉 / QQ 里聊 Agent",
+    guide: "干什么用：配置钉钉、QQ 机器人或外部消息回调，让你在 IM 软件里直接给 Agent 发指令。什么时候来：想在钉钉/QQ 里对话时来；如果只是用手机浏览器遥控桌面，请点顶栏的手机图标（无需配置这里）。",
+    when: "想在钉钉/QQ 里直接对话时",
+    summary: [{ id: "ov-im", label: "IM 通道", anchor: "im-enabled", icon: "dots" }],
     aliases: ["通道", "远程控制", "钉钉", "机器人", "手机", "回调"],
     fields: [
       { anchor: "im-enabled", label: "启用 IM 通道", aliases: ["启用", "开关", "通道开关"], kind: "" },
@@ -153,7 +173,10 @@ window.RSI_SETTINGS = [
     ],
   },
   {
-    tab: "publish", title: "分发", group: "io",
+    tab: "publish", title: "内容发布", group: "io",
+    sub: "小红书 / B站 / 公众号",
+    guide: "干什么用：检查小红书、B站、视频号、公众号的发布账号与就绪状态，一键分发成稿。什么时候来：写完文章/视频稿准备发出去，或某个平台登录过期需要检查时来。",
+    when: "写完稿件要发到内容平台时",
     summary: [{ id: "ov-pub", label: "分发", anchor: "pub-list", icon: "dots" }],
     aliases: ["分发", "发布", "小红书", "抖音", "视频号", "公众号", "账号"],
     fields: [

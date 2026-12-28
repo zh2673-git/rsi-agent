@@ -173,10 +173,12 @@ pub(super) struct PresetRuntime {
     pub inner_map: Arc<HashMap<String, ToolSpec>>,
     /// 纯 PTC 模式下被隐藏的底层工具名：模型若绕过清单直接调这些名字，执行闸引导回 run_code。
     pub pure_ptc_hidden: std::collections::HashSet<String>,
+    /// 请求级 `tools_allow` 覆盖后的有效白名单（None = 不设限），保证闸⑤与工具清单过滤同口径。
+    pub tools_allow: Option<Vec<String>>,
 }
 
 impl PresetRuntime {
-    pub fn new(plan: PresetPlan, inner: Vec<ToolSpec>, tools: &[ToolSpec], visible: &[ToolSpec]) -> Self {
+    pub fn new(plan: PresetPlan, inner: Vec<ToolSpec>, tools: &[ToolSpec], visible: &[ToolSpec], tools_allow: Option<Vec<String>>) -> Self {
         let inner_map = Arc::new(inner.into_iter().map(|t| (t.name.clone(), t)).collect());
         let mut pure_ptc_hidden = std::collections::HashSet::new();
         if plan.presentation == Presentation::Ptc {
@@ -186,7 +188,7 @@ impl PresetRuntime {
                 }
             }
         }
-        Self { plan, inner_map, pure_ptc_hidden }
+        Self { plan, inner_map, pure_ptc_hidden, tools_allow }
     }
 
     pub fn plan_read_only(&self) -> bool {

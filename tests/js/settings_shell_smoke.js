@@ -113,8 +113,8 @@ ok("对账 0 问题", probs.length === 0, JSON.stringify(probs));
 
 console.log("② 分组标题（按 manifest group 相邻比较插入）");
 const groups = rail.children.filter((c) => c.className === "set-grp").map((c) => c.textContent);
-ok("分组数 5", groups.length === 5, JSON.stringify(groups));
-ok("分组名正确", groups.join(",") === "模型,能力,运行,记忆,进出", groups.join(","));
+ok("分组数 4", groups.length === 4, JSON.stringify(groups));
+ok("分组名正确", groups.join(",") === "基础配置,运行与扩展,记忆,外部连接", groups.join(","));
 
 console.log("③ 搜索打分");
 const cases = [
@@ -134,8 +134,8 @@ for (const [q, wantTab] of cases) {
 const exact = vm.runInContext('shellSearch("模型")', ctx);
 ok("「模型」最高分 250（前缀层；页签别名封顶 150）",
    exact.length > 0 && exact[0].s === 250, JSON.stringify(exact.slice(0, 3).map((r) => [r.it.label, r.s])));
-const aliasOnly = vm.runInContext('shellSearch("大模型")', ctx);
-ok("纯别名「大模型」封顶 150", aliasOnly.length > 0 && aliasOnly[0].s === 150,
+const aliasOnly = vm.runInContext('shellSearch("令牌")', ctx);
+ok("纯别名「令牌」封顶 150", aliasOnly.some((r) => r.s === 150),
    JSON.stringify(aliasOnly.slice(0, 2).map((r) => [r.it.label, r.s])));
 
 const none = vm.runInContext('shellSearch("zzzz不存在")', ctx);

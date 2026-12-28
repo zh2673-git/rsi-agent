@@ -52,7 +52,84 @@ pub fn bot_dir(bot_id: &str) -> Option<PathBuf> {
     {
         return None;
     }
-    Some(data_root().join("bots").join(bot_id))
+    Some(bots_root().join(bot_id))
+}
+
+/// Bot 全局存储根：优先 `RSI_BOTS_HOME`（测试隔离用），否则用户级目录
+/// （Windows `%LOCALAPPDATA%/rsi-agent/bots`，其余 `$HOME/.rsi/bots`），不再落在当前工作区
+/// `.rsi/bots` —— 旧版换工作区后 Bot 列表直接清空，用户以为 Bot 丢了。
+pub fn bots_root() -> PathBuf {
+    if let Ok(p) = std::env::var("RSI_BOTS_HOME") {
+        if !p.trim().is_empty() {
+            return PathBuf::from(p.trim());
+        }
+    }
+    let root = default_global_bots_root();
+    migrate_legacy_workspace_bots(&root);
+    root
+}
+
+fn default_global_bots_root() -> PathBuf {
+    if cfg!(windows) {
+        if let Ok(la) = std::env::var("LOCALAPPDATA") {
+            if !la.trim().is_empty() {
+                return PathBuf::from(la.trim()).join("rsi-agent").join("bots");
+            }
+        }
+    }
+    if let Ok(h) = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")) {
+        if !h.trim().is_empty() {
+            return PathBuf::from(h.trim()).join(".rsi").join("bots");
+        }
+    }
+    data_root().join("bots")
+}
+
+fn migrate_legacy_workspace_bots(global_root: &Path) {
+    static MIGRATED: OnceLock<()> = OnceLock::new();
+    MIGRATED.get_or_init(|| {
+        let legacy = data_root().join("bots");
+        if legacy == global_root || !legacy.is_dir() {
+            return;
+        }
+        if std::fs::create_dir_all(global_root).is_err() {
+            return;
+        }
+        if let Ok(rd) = std::fs::read_dir(&legacy) {
+            for entry in rd.flatten() {
+                let name = entry.file_name();
+                let src = entry.path();
+                if !src.is_dir() || !name.to_string_lossy().starts_with("b-") {
+                    continue;
+                }
+                let dst = global_root.join(&name);
+                if dst.exists() {
+                    continue;
+                }
+                // 跨盘（如 D: 工作区 → C: AppData）rename 必失败，需复制后删源目录。
+                if std::fs::rename(&src, &dst).is_err() {
+                    if copy_dir_recursive(&src, &dst).is_ok() {
+                        let _ = std::fs::remove_dir_all(&src);
+                    }
+                }
+            }
+        }
+    });
+}
+
+fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), std::io::Error> {
+    std::fs::create_dir_all(dst)?;
+    for entry in std::fs::read_dir(src)? {
+        let entry = entry?;
+        let path = entry.path();
+        let target = dst.join(entry.file_name());
+        if path.is_dir() {
+            copy_dir_recursive(&path, &target)?;
+        } else {
+            std::fs::copy(&path, &target)?;
+        }
+    }
+    Ok(())
 }
 
 pub fn ensure_dir(p: &Path) -> Result<(), String> {

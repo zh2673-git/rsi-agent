@@ -7,7 +7,7 @@ use super::ext_util::{
 use super::{approvals, ext_util, topics};
 use crate::agent_identity::AgentProfile;
 use agent_kernel_kernel::Kernel;
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
@@ -464,6 +464,53 @@ fn valid_bot_session(sid: &str, bot_id: &str, home_session: &str) -> bool {
         && meta.get("archived").and_then(Value::as_bool) != Some(true)
 }
 
+fn session_index_file() -> PathBuf {
+    ext_util::bots_root().join("session-index.json")
+}
+
+/// 全局 Bot 会话索引（`bots_root/session-index.json`）：Bot 已改为跨工作区全局存储，
+/// 本地 `session-meta.json` 仍按工作区隔离，靠这份索引保证换工作区后仍能识别 Bot 会话。
+pub fn index_bot_session(session_id: &str, bot_id: &str) {
+    if session_id.is_empty() || bot_id.is_empty() {
+        return;
+    }
+    let path = session_index_file();
+    let _guard = file_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let mut v = read_json(&path);
+    if !v.is_object() {
+        v = json!({});
+    }
+    v[session_id] = json!(bot_id);
+    let _ = write_json(&path, &v);
+}
+
+pub fn bot_id_for_session(sid: &str) -> Option<String> {
+    if !valid_session_id(sid) {
+        return None;
+    }
+    if let Some(b) = read_json(&session_index_file()).get(sid).and_then(Value::as_str).filter(|s| !s.is_empty()) {
+        return Some(b.to_string());
+    }
+    if let Some(b) = topics::get_meta(sid).get("bot_id").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+        return Some(b.to_string());
+    }
+    // 仅 Home 会话（`bot-<id>`）需要兜底扫描名册；普通会话每轮聊天都走这里，避免全目录 IO。
+    if !sid.starts_with("bot-") {
+        return None;
+    }
+    if let Ok(rd) = std::fs::read_dir(ext_util::bots_root()) {
+        for entry in rd.flatten() {
+            let meta = read_json(&entry.path().join("bot.json"));
+            if meta.get("home_session").and_then(Value::as_str) == Some(sid) {
+                if let Some(id) = meta.get("id").and_then(Value::as_str) {
+                    return Some(id.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
 fn bot_chats(bot_id: &str, home_session: &str) -> Vec<Value> {
     let meta_file = read_json(&data_root().join("session-meta.json"));
     let mut list = Vec::new();
@@ -593,7 +640,7 @@ fn upsert_worker_skill_list(skill_names: Option<&Vec<String>>) -> Option<Vec<Str
 
 async fn run_worker_background(
     kernel: Arc<Kernel>,
-    bot_id: String,
+    _bot_id: String,
     bot_name: String,
     bot_role: String,
     bot_model: String,
@@ -605,17 +652,23 @@ async fn run_worker_background(
     wt_str: String,
     branch: String,
     base: String,
+    is_git_worktree: bool,
+    orig_repo: String,
     task: String,
     skill_names: Vec<String>,
 ) {
     let started = Instant::now();
-    let soul_path = std::fs::canonicalize(bot_dir_path.join("SOUL.md"))
-        .unwrap_or_else(|_| bot_dir_path.join("SOUL.md"));
     let model_opt = if bot_model.trim().is_empty() { None } else { Some(bot_model.clone()) };
+    // 保留原生 solo 系统提示词（工具用法/流程/验证规范），SOUL.md 改为追加 system_extra：
+    // 整段替换主提示词会让 Worker 只剩人格卡，不会正确使用工具与测试闭环。
+    let soul_extra: String = std::fs::read_to_string(bot_dir_path.join("SOUL.md")).unwrap_or_default().chars().take(12000).collect();
     let profile = AgentProfile {
         role: if bot_role.trim().is_empty() { None } else { Some(bot_role.chars().take(1500).collect()) },
         model: model_opt,
-        system_prompt_file: Some(soul_path),
+        system_prompt_file: None,
+        mode: Some("solo".into()),
+        tools_allow: None,
+        bash_allow: None,
         ..Default::default()
     };
     update_worker(&bot_dir_path, &worker_id, |w| {
@@ -671,7 +724,7 @@ async fn run_worker_background(
         return;
     }
 
-    // 子实例人格通过 AgentProfile 挂载 SOUL.md；记忆与专属技能正文随首条消息注入，避免跨 worktree 读文件限制。
+    // SOUL 通过 system_extra 注入（保留原生主提示词）；记忆与专属技能正文随首条消息注入。
     let memory_txt = std::fs::read_to_string(bot_dir_path.join("MEMORY.md")).unwrap_or_default();
     let all_skills = bot_skill_list(&bot_dir_path, true);
     let mut skill_block = String::new();
@@ -687,9 +740,12 @@ async fn run_worker_background(
             }
         }
     }
-    let mut full_message = format!(
-        "{task}\n\n---\n[隔离执行环境说明]\n- 你在独立 git worktree 中执行，当前目录就是该工作树。\n- 分支：`{branch}`（起点：`{base}`）。\n- 直接在当前工作树修改文件并运行必要验证；不要 push 到远端，不要改动此工作树以外的文件。\n- 改动可留在工作区供用户检查 Diff；完成后按「修改摘要 / 变更文件 / 验证结果 / 遗留风险」汇报。"
-    );
+    let env_note = if is_git_worktree {
+        format!("- 你在独立 git worktree 中执行，当前目录就是该工作树。\n- 分支：`{branch}`（起点：`{base}`）。\n- 直接在当前工作树修改文件并运行必要验证；不要 push 到远端，不要改动此工作树以外的文件。\n- 改动可留在工作区供用户检查 Diff；完成后按「修改摘要 / 变更文件 / 验证结果 / 遗留风险」汇报。")
+    } else {
+        format!("- 当前项目不是 Git 仓库，未创建 worktree；当前工作目录 `{wt_str}` 是独立草稿/中间产物目录。\n- 原项目目录是 `{orig_repo}`（跨目录读写已自动放行）：修改项目文件请直接改该目录下的文件并先备份关键文件；新建中间产物放在当前草稿目录。不要执行 git push。\n- 完成后按「修改摘要 / 变更文件 / 验证结果 / 遗留风险」汇报。")
+    };
+    let mut full_message = format!("{task}\n\n---\n[隔离执行环境说明]\n{env_note}");
     if !memory_txt.trim().is_empty() {
         full_message.push_str(&format!("\n\n[Bot 长期记忆参考]\n{}", memory_txt.chars().take(8000).collect::<String>()));
     }
@@ -699,7 +755,12 @@ async fn run_worker_background(
     update_worker(&bot_dir_path, &worker_id, |w| {
         w["phase"] = json!("executing");
     });
-    let body = json!({"session_id": worker_session_id, "message": full_message});
+    let body = json!({
+        "session_id": worker_session_id,
+        "message": full_message,
+        "system_extra": soul_extra,
+        "agent_preset": "standard"
+    });
     let call_res = http_json("POST", &format!("{url}/api/chat"), Some(&body), &[], 1800).await;
     let elapsed_ms = started.elapsed().as_millis() as u64;
     match call_res {
@@ -774,7 +835,7 @@ pub async fn route(kernel: &Arc<Kernel>, method: &str, route: &str, query: &str,
     match (method, route) {
         ("GET", "/api/bots") => {
             let mut bots = Vec::new();
-            let root = data_root().join("bots");
+            let root = ext_util::bots_root();
             if let Ok(rd) = std::fs::read_dir(root) {
                 for entry in rd.flatten() {
                     let p = entry.path();
@@ -873,6 +934,7 @@ pub async fn route(kernel: &Arc<Kernel>, method: &str, route: &str, query: &str,
             }
             let home_title = format!("{name} · Home");
             topics::record_session(&home_session, &json!({"kind": "bot", "bot_id": bot_id, "title": home_title}));
+            index_bot_session(&home_session, &bot_id);
             let full = bot_summary(&dir, meta);
             return Some((200, json!({"ok": true, "bot": full})));
         }
@@ -1079,6 +1141,7 @@ pub async fn route(kernel: &Arc<Kernel>, method: &str, route: &str, query: &str,
             let title = req.get("title").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(|s| s.chars().take(80).collect::<String>()).unwrap_or_else(|| format!("独立对话 · {}", civil_utc(now_ms()).chars().skip(11).take(5).collect::<String>()));
             let sid = format!("botc-{}", rand_hex(4));
             topics::record_session(&sid, &json!({"kind": "bot", "bot_id": bot_id, "title": title}));
+            index_bot_session(&sid, &bot_id);
             return Some((200, json!({"ok": true, "session_id": sid, "title": title})));
         }
         ("POST", "/api/bots/chat/close") => {
@@ -1137,33 +1200,42 @@ pub async fn route(kernel: &Arc<Kernel>, method: &str, route: &str, query: &str,
             let git_bin = ext_util::command_path("git").await.unwrap_or_else(|| "git".to_string());
             let rev_args = vec!["-C".to_string(), repo.to_string_lossy().into_owned(), "rev-parse".into(), "--is-inside-work-tree".into()];
             let check = run_proc(&git_bin, &rev_args, None, &[], 20).await;
-            if !check.ok || check.stdout.trim() != "true" {
-                return Some((400, err("K400", "Worker 需要在 Git 仓库内运行以创建隔离 worktree")));
-            }
+            let is_git_repo = check.ok && check.stdout.trim() == "true";
 
             let branch = format!("bot/{bot_id}/{}", rand_hex(3));
             let slug = branch.replace('/', "-");
             let parent = repo.parent().unwrap_or_else(|| Path::new("."));
             let repo_name = repo.file_name().map(|s| s.to_string_lossy().into_owned()).filter(|s| !s.is_empty()).unwrap_or_else(|| "repo".into());
-            let wt_path = parent.join(format!("{repo_name}-botwork")).join(&slug);
-            let wt_args = vec![
-                "-C".into(),
-                repo.to_string_lossy().into_owned(),
-                "worktree".into(),
-                "add".into(),
-                "--no-track".into(),
-                "-b".into(),
-                branch.clone(),
-                wt_path.to_string_lossy().into_owned(),
-                base.clone(),
-            ];
-            let add_out = run_proc(&git_bin, &wt_args, None, &[], 120).await;
-            if !add_out.ok {
-                let detail = if add_out.stderr.trim().is_empty() { add_out.error.unwrap_or_else(|| add_out.stdout) } else { add_out.stderr };
-                return Some((502, err("K502", format!("创建隔离 git worktree 失败: {}", detail.trim()))));
-            }
-            let wt_path = wt_path.canonicalize().unwrap_or(wt_path);
-            let wt_str = wt_path.to_string_lossy().into_owned();
+            let mut is_git_worktree = false;
+            let wt_str = if is_git_repo {
+                let wt_path = parent.join(format!("{repo_name}-botwork")).join(&slug);
+                let wt_args = vec![
+                    "-C".into(),
+                    repo.to_string_lossy().into_owned(),
+                    "worktree".into(),
+                    "add".into(),
+                    "--no-track".into(),
+                    "-b".into(),
+                    branch.clone(),
+                    wt_path.to_string_lossy().into_owned(),
+                    base.clone(),
+                ];
+                let add_out = run_proc(&git_bin, &wt_args, None, &[], 120).await;
+                if !add_out.ok {
+                    let detail = if add_out.stderr.trim().is_empty() { add_out.error.unwrap_or_else(|| add_out.stdout) } else { add_out.stderr };
+                    return Some((502, err("K502", format!("创建隔离 git worktree 失败: {}", detail.trim()))));
+                }
+                let wt_path = wt_path.canonicalize().unwrap_or(wt_path);
+                is_git_worktree = true;
+                wt_path.to_string_lossy().into_owned()
+            } else {
+                // 非 Git 目录（如资料/文档目录）：不再直接 400 拒绝，落到独立任务目录并在提示词中说明。
+                let dir = parent.join(format!("{repo_name}-botwork")).join(&slug);
+                if let Err(e) = std::fs::create_dir_all(&dir) {
+                    return Some((500, err("K500", format!("创建非 Git 任务目录失败 {}: {e}", dir.display()))));
+                }
+                dir.canonicalize().unwrap_or(dir).to_string_lossy().into_owned()
+            };
             let worker_id = format!("wk-{}", rand_hex(5));
             let inst_name = format!("wk-{}", rand_hex(5));
             let worker_session_id = format!("wk-{worker_id}");
@@ -1178,6 +1250,7 @@ pub async fn route(kernel: &Arc<Kernel>, method: &str, route: &str, query: &str,
                 "branch": branch,
                 "path": wt_str,
                 "worktree_path": wt_str,
+                "is_git_worktree": is_git_worktree,
                 "status": "running",
                 "phase": "starting",
                 "instance_name": inst_name,
@@ -1206,7 +1279,8 @@ pub async fn route(kernel: &Arc<Kernel>, method: &str, route: &str, query: &str,
             }
 
             let bot_name = meta.get("name").and_then(Value::as_str).unwrap_or("Bot").to_string();
-            let assistant_text = format!("🤖 已派出 Worker 在隔离工作树 `{wt_str}` 执行任务：\n\n> {}", task.chars().take(500).collect::<String>());
+            let env_label = if is_git_worktree { "隔离工作树" } else { "独立任务目录（非 Git 项目）" };
+            let assistant_text = format!("🤖 已派出 Worker 在{env_label} `{wt_str}` 执行任务：\n\n> {}", task.chars().take(500).collect::<String>());
             let initial_events = json!([
                 {"type": "tool_call", "id": worker_id, "round": 1, "name": "bot_worker", "args": {"task": task, "branch": branch, "path": wt_str}},
                 {"type": "assistant", "answer": assistant_text}
@@ -1229,6 +1303,8 @@ pub async fn route(kernel: &Arc<Kernel>, method: &str, route: &str, query: &str,
                 wt_str.clone(),
                 branch.clone(),
                 base,
+                is_git_worktree,
+                repo.to_string_lossy().into_owned(),
                 task,
                 skill_names,
             ));
@@ -1238,6 +1314,7 @@ pub async fn route(kernel: &Arc<Kernel>, method: &str, route: &str, query: &str,
                 "worker_id": worker_id,
                 "branch": branch,
                 "path": wt_str,
+                "is_git_worktree": is_git_worktree,
                 "status": "running",
                 "note": format!("Worker 已在后台启动，完成后结果会自动回写到会话 {home}")
             })));

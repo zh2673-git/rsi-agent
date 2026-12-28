@@ -44,6 +44,10 @@ pub struct AgentProfile {
     /// bash 命令级白名单（`BASH_COMMAND_ALLOW`）：`Some(vec![])` = 禁止一切 bash；
     /// `None` = 不限制（向后兼容，存量实例行为不变）。语义与 `tools_allow` 完全一致。
     pub bash_allow: Option<Vec<String>>,
+    /// 运行模式（`solo` / `dispatch`，对应子实例 `config.json` 的 `agent.mode`）。
+    /// Worker 必须显式 `solo`，否则复制主配置后删掉人格白名单会被老配置迁移器塞回
+    /// 「只读工具白名单 + 仅看板脚本 bash」，导致 Worker 写不了代码、跑不了测试。
+    pub mode: Option<String>,
 }
 
 impl AgentProfile {
@@ -110,6 +114,7 @@ impl AgentProfile {
             skills_allow: list_field("skills_allow")?,
             tools_allow: list_field("tools_allow")?,
             bash_allow: list_field("bash_allow")?,
+            mode: str_field("mode")?,
         };
         profile.validate()?;
         Ok(profile)
@@ -126,6 +131,7 @@ impl AgentProfile {
         put_str("role", &self.role);
         put_str("model", &self.model);
         put_str("appendix", &self.appendix);
+        put_str("mode", &self.mode);
         if let Some(p) = &self.system_prompt_file {
             obj.insert("system_prompt_file".into(), json!(p.to_string_lossy()));
         }
@@ -161,6 +167,9 @@ impl AgentProfile {
         }
         if let Some(v) = &self.appendix {
             out.push(("AGENT_SKILLS_APPENDIX".into(), v.clone()));
+        }
+        if let Some(m) = &self.mode {
+            out.push(("AGENT_MODE".into(), m.clone()));
         }
         for (env, list) in [("AGENT_SKILLS_ALLOW", &self.skills_allow), ("AGENT_TOOLS_ALLOW", &self.tools_allow), ("BASH_COMMAND_ALLOW", &self.bash_allow)] {
             if let Some(names) = list {
@@ -218,6 +227,11 @@ impl AgentProfile {
                         return Err(format!("agent.{k} 的名字不得含逗号: {n}"));
                     }
                 }
+            }
+        }
+        if let Some(m) = &self.mode {
+            if !matches!(m.as_str(), "solo" | "dispatch") {
+                return Err(format!("agent.mode 只接受 solo/dispatch（收到 {m}）"));
             }
         }
         Ok(())
@@ -408,6 +422,7 @@ mod tests {
             skills_allow: Some(vec!["a".into()]),
             tools_allow: Some(vec!["b".into()]),
             bash_allow: Some(vec!["python scripts/board.py".into()]),
+            mode: None,
         };
         let env = p.to_env();
         assert!(

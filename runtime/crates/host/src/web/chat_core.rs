@@ -154,6 +154,14 @@ pub async fn execute_chat(kernel: &Arc<Kernel>, req: &Value) -> (u16, Value) {
         chat_payload["system_extra"] = json!(extras.join("\n\n"));
     }
 
+    // Bot 会话放开 solo 工具面：主窗处于 dispatch 调度模式时 AGENT_TOOLS_ALLOW 不含写工具，
+    // 若沿用主窗白名单，Bot 对话与 Worker 一样只能看不能改。显式请求 tools_allow 优先。
+    if let Some(ta) = req.get("tools_allow").and_then(Value::as_array) {
+        chat_payload["tools_allow"] = json!(ta);
+    } else if super::bots::bot_id_for_session(&session).is_some() {
+        chat_payload["tools_allow"] = json!(crate::config::SOLO_TOOLS_ALLOW);
+    }
+
     let resp = dispatch(kernel, "agent-loop", chat_payload).await;
     let paused = resp.get("paused").and_then(Value::as_bool) == Some(true)
         || resp.get("turn_status").and_then(Value::as_str) == Some("paused");

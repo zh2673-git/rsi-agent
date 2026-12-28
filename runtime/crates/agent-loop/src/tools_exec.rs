@@ -166,7 +166,10 @@ impl AgentLoopPlugin {
         // **同样受约束**：委派与装载本身就是最强的能力，不该被悄悄豁免；profile 想给就该
         // 显式列出。这条取舍的代价是「收窄的工具白名单必须把保留工具也写进去」，
         // 换来的是「白名单就是全部可调工具」这一个可验证的语义。
-        let gate_cfg = AgentLoopConfig::from_env(self.max_rounds);
+        let mut gate_cfg = AgentLoopConfig::from_env(self.max_rounds);
+        if preset_rt.tools_allow.is_some() {
+            gate_cfg.tools_allow = preset_rt.tools_allow.clone();
+        }
         if !super::presets::is_meta_transport_tool(&tc.name) && !super::skills::tool_allowed(&gate_cfg, &tc.name) {
             let allow = gate_cfg.tools_allow.clone().unwrap_or_default();
             self.trace(

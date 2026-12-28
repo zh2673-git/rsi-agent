@@ -381,7 +381,7 @@ async fn bootstrap(kernel: &Arc<Kernel>) -> (u16, Value) {
     });
 
     let mut bots: Vec<Value> = Vec::new();
-    if let Ok(rd) = std::fs::read_dir(ext_util::data_root().join("bots")) {
+    if let Ok(rd) = std::fs::read_dir(ext_util::bots_root()) {
         for entry in rd.flatten() {
             let dir = entry.path();
             if !dir.is_dir() {

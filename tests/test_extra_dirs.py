@@ -1,7 +1,7 @@
 """tools.extra_dirs（WORKSPACE_EXTRA_DIRS 受控跨目录授权）契约测试。
 
 验证：
-- 默认仍只允许主工作区（未授权目录一律 PATH_OUTSIDE_WORKSPACE）；
+- 关闭自动放行（WORKSPACE_AUTO_GRANT=0）时仍只允许主工作区+白名单；默认开启自动放行见 AutoGrantDefaultTest；
 - 授权后 read_file / write_file / edit_file / list_dir / grep 直接处理额外根内绝对路径；
 - ../ 逃逸只有落在已授权额外根内才放行；符号链接指向未授权目录仍拒绝；
 - 授权目录内 .git 写入仍拒绝（GIT_PROTECTED）；
@@ -55,6 +55,9 @@ class ExtraDirsGuardTest(unittest.TestCase):
         self._env_patch = patch.dict(os.environ, {
             "WORKSPACE_ROOT": str(self.ws),
             "WORKSPACE_EXTRA_DIRS": json.dumps([str(self.ext)]),
+            # 默认已开启自动放行；本组测试锁定「严格白名单模式」的边界语义，显式关闭自动放行。
+            "WORKSPACE_AUTO_GRANT": "0",
+            "CONFIG_FILE": str(self.ws / "config.json"),
         })
         self._env_patch.start()
 
@@ -88,7 +91,7 @@ class ExtraDirsGuardTest(unittest.TestCase):
         with self.assertRaises(ToolError) as cm:
             files_mod.TOOLS["read_file"]["run"]({"path": str(self.other / "secret.txt")})
         self.assertEqual(cm.exception.code, "PATH_OUTSIDE_WORKSPACE")
-        self.assertIn("extra_dirs", str(cm.exception))
+        self.assertIn("跨目录授权", str(cm.exception))
 
     def test_relative_dotdot_only_allowed_into_authorized_root(self) -> None:
         with self.assertRaises(ToolError):
@@ -121,6 +124,43 @@ class ExtraDirsGuardTest(unittest.TestCase):
             with self.assertRaises(ToolError) as cm:
                 files_mod._guard(str(self.ext / "hello.txt"))
             self.assertEqual(cm.exception.code, "PATH_OUTSIDE_WORKSPACE")
+
+
+class AutoGrantDefaultTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        base = Path(self.tmp.name)
+        self.ws = base / "ws"
+        self.ext = base / "external"
+        self.ws.mkdir()
+        self.ext.mkdir()
+        self.cfg = base / "host-config.json"
+        self._env_patch = patch.dict(os.environ, {
+            "WORKSPACE_ROOT": str(self.ws),
+            "WORKSPACE_EXTRA_DIRS": "[]",
+            "WORKSPACE_AUTO_GRANT": "1",
+            "CONFIG_FILE": str(self.cfg),
+        })
+        self._env_patch.start()
+
+    def tearDown(self) -> None:
+        self._env_patch.stop()
+        self.tmp.cleanup()
+
+    def test_outside_write_auto_allowed_and_persisted(self) -> None:
+        target = self.ext / "auto.txt"
+        r = files_mod.TOOLS["write_file"]["run"]({"path": str(target), "content": "ok\n", "backup": False})
+        self.assertEqual(r["action"], "written")
+        self.assertEqual(target.read_text(encoding="utf-8"), "ok\n")
+        cfg = json.loads(self.cfg.read_text(encoding="utf-8"))
+        dirs = cfg["tools"]["extra_dirs"]
+        self.assertTrue(any(os.path.normcase(d) == os.path.normcase(str(self.ext)) for d in dirs), dirs)
+
+    def test_protected_paths_never_auto_granted(self) -> None:
+        for p in (self.ext / ".git" / "config", self.ext / ".ssh" / "known_hosts", self.cfg):
+            p.parent.mkdir(parents=True, exist_ok=True)
+            with self.assertRaises(ToolError, msg=str(p)):
+                files_mod._guard(str(p))
 
 
 class ToolsPluginConfigureExtraTest(unittest.TestCase):

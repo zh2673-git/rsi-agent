@@ -21,6 +21,14 @@
     finished: "已结束",
     stopped: "已停止",
   };
+  const TAB_GUIDES = {
+    overview: "干什么用：看这个 Bot 的角色定位、会话数与 Worker 概况，改名字/颜色/头像。什么时候来：第一次创建后确认人设方向、或想整理基础资料时来。",
+    soul: "干什么用：写它的核心人格（怎么说话、做事原则、边界）。什么时候来：想固定它的专业角色或口吻时改这里；保存后立即注入对话与 Worker，保留主系统的工具规范。",
+    memory: "干什么用：沉淀跨会话要记住的偏好、事实与决策。什么时候来：发现它忘了重要背景或反复犯同一个理解偏差时来补充。",
+    skills: "干什么用：给这个 Bot 单独挂载技能/SOP，不影响其他 Bot。什么时候来：需要它按某套固定专业流程干活时来。",
+    chat: "干什么用：进入它的 Home 主会话或新建独立话题（主聊天区进行，顶部有 Bot 身份标识）。什么时候来：日常和这个搭档对话时来；已自动放开读写/执行工具，不受调度台只读白名单限制。",
+    workers: "干什么用：派独立子实例并行干活（Git 项目自动建隔离 worktree，非 Git 建独立任务目录）。什么时候来：耗时改造、批量修改或想让它在后台独立验证时来；下方卡片实时显示阶段与报错。",
+  };
 
   const ICON_BOT =
     '<svg viewBox="0 0 24 24"><rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 7V4M8 11.5h.01M16 11.5h.01M9 15.5h6"/></svg>';
@@ -296,7 +304,7 @@
         '<div class="bots-head">' +
           '<div class="bots-head-icon">' + ICON_BOT + "</div>" +
           "<div><div class=\"bots-title\">Bots · 专属搭档</div>" +
-          '<div class="bots-sub">独立人格 SOUL.md · 长期记忆 MEMORY.md · 专属技能 · 隔离 Worker 并行</div></div>' +
+          '<div class="bots-sub">跨项目共享（换窗口不丢）· 独立人格 SOUL · 长期记忆 MEMORY · 专属技能 · 隔离 Worker</div></div>' +
           '<span class="bots-spacer"></span>' +
           '<button type="button" class="bots-btn sm" data-bots-act="refresh-all">刷新列表</button>' +
           '<button type="button" class="bots-x" data-bots-act="close" title="关闭 (Esc)">×</button>' +
@@ -572,6 +580,8 @@
       const data = await fetchDetail(botId);
       if (!state.open || seq !== state.detailSeq || botId !== state.selectedBotId) return;
       applyDetail(data, resetDrafts);
+      renderBotsList();
+      renderDetailShell(false);
     } catch (e) {
       if (seq !== state.detailSeq) return;
       state.detail = null;
@@ -668,6 +678,7 @@
       if (name === "soul" && soulDirty()) dot = '<span class="bots-dirty-dot" title="有未保存修改"></span>';
       if (name === "memory" && memDirty()) dot = '<span class="bots-dirty-dot" title="有未保存修改"></span>';
       btn.innerHTML = esc(TAB_LABELS[name]) + extra + dot;
+      btn.title = TAB_GUIDES[name] || "";
     };
     setTabHtml("overview", "");
     setTabHtml("soul", "");
@@ -707,6 +718,7 @@
       case "workers": body.innerHTML = workerShellHtml(); renderWorkerListOnly(); break;
       default: body.innerHTML = overviewHtml();
     }
+    body.insertAdjacentHTML("afterbegin", '<div class="bots-tab-guide">' + esc(TAB_GUIDES[state.tab] || TAB_GUIDES.overview) + "</div>");
     const st = body.querySelector("[data-soul-input]");
     if (st) st.value = state.soulDraft;
     const mt = body.querySelector("[data-mem-input]");
@@ -798,7 +810,7 @@
           '<button type="button" class="bots-btn sm" data-bots-act="revert-soul"' + (dirty ? "" : " disabled") + '>撤销本地修改</button>' +
           '<button type="button" class="bots-btn sm primary" data-bots-act="save-soul"' + (dirty ? "" : " disabled") + '>保存 SOUL.md (Ctrl+S)</button>' +
         "</div>" +
-        '<div class="bots-hint" style="margin-bottom:8px;">该文件作为 Bot 的系统人格提示词（system_prompt_file）挂载到对话与隔离 Worker，支持 Markdown。</div>' +
+        '<div class="bots-hint" style="margin-bottom:8px;">该文件作为附加人格指令（system_extra）注入 Bot 对话与隔离 Worker，保留主系统完整的工具使用与流程规范；支持 Markdown。</div>' +
         (state.soulPreview
           ? renderMarkdownLite(state.soulDraft)
           : '<textarea class="bots-ta editor mono" data-soul-input spellcheck="false">' + esc(state.soulDraft) + "</textarea>") +
@@ -1251,7 +1263,7 @@
     }).join("");
     return (
       '<div class="bots-card">' +
-        '<div class="bots-card-head"><span class="bots-card-title">新建独立对话</span><span class="bots-card-sub">复用主聊天窗口，拥有独立上下文并自动挂载 Bot 的 SOUL.md</span></div>' +
+        '<div class="bots-card-head"><span class="bots-card-title">新建独立对话</span><span class="bots-card-sub">复用主聊天窗口（顶部显示 Bot 标识），独立上下文并自动注入 SOUL 与全量干活工具</span></div>' +
         '<div style="display:flex;gap:8px;">' +
           '<input type="text" class="bots-in" data-chat-title maxlength="80" placeholder="独立对话标题（可选，留空自动命名）" />' +
           '<button type="button" class="bots-btn primary" data-bots-act="new-chat" style="flex:0 0 auto;">＋ 新建并进入</button>' +
@@ -1268,9 +1280,12 @@
       const ok = await askConfirm({ title: "离开 Bots 面板？", text: "当前有未保存的 SOUL.md 或 MEMORY.md 修改，切换到主聊天将丢弃这些草稿。", okText: "丢弃草稿并切换", danger: true });
       if (!ok) return;
     }
+    const b = curBot() || {};
+    try { sessionStorage.setItem("rsi.botChatBanner", JSON.stringify({ botId: state.selectedBotId || b.id || "", botName: b.name || b.id || "Bot", avatar: b.avatar || "🤖", sid })); } catch (_) {}
     closeModal();
     const okSwitch = switchToMainSession(sid);
     refreshSessionTreeSafe();
+    setTimeout(() => syncBotChatBanner(), 50);
     if (prefill) {
       const filled = prefillComposer(prefill);
       toast(filled ? "已切换会话并填入输入框，按发送键即可对话" : "已切换会话，但未能定位主输入框", !filled);
@@ -1319,6 +1334,47 @@
     }
   }
 
+  // ── 主聊天顶栏 Bot 身份标识：进入 Bot 会话后明确「正在和谁说话」──
+  function mainCurSid() {
+    try { return typeof session !== "undefined" ? String(session || "") : ""; } catch (_) { return ""; }
+  }
+
+  function syncBotChatBanner() {
+    const header = document.querySelector(".main header") || document.querySelector("header");
+    if (!header) return;
+    let pill = document.getElementById("bot-chat-pill");
+    let rec = null;
+    try { rec = JSON.parse(sessionStorage.getItem("rsi.botChatBanner") || "null"); } catch (_) { rec = null; }
+    const curSid = mainCurSid();
+    const show = !!(rec && rec.sid && (!curSid || rec.sid === curSid));
+    if (!show) {
+      if (pill) pill.remove();
+      return;
+    }
+    if (!pill) {
+      pill = document.createElement("span");
+      pill.id = "bot-chat-pill";
+      pill.className = "bot-chat-pill";
+      const spacer = header.querySelector(".spacer");
+      header.insertBefore(pill, spacer || null);
+    }
+    const botId = String(rec.botId || "");
+    pill.title = "正在与 Bot「" + rec.botName + "」对话：人格 SOUL、长期记忆与专属技能已自动注入，工具权限为全量干活模式";
+    pill.innerHTML =
+      '<span class="bcp-ico">' + esc(rec.avatar || "🤖") + "</span>" +
+      '<span class="bcp-txt">Bot · ' + esc(rec.botName) + "</span>" +
+      '<button type="button" class="bcp-btn" data-bcp-act="back">返回 Bots</button>' +
+      '<button type="button" class="bcp-x" data-bcp-act="hide" title="隐藏标识（不影响 Bot 人格与记忆注入）">×</button>';
+    pill.querySelector('[data-bcp-act="back"]').onclick = () => {
+      window.RSI_OpenBots({ botId: botId || undefined, tab: "chat" });
+    };
+    pill.querySelector('[data-bcp-act="hide"]').onclick = () => {
+      try { sessionStorage.removeItem("rsi.botChatBanner"); } catch (_) {}
+      pill.remove();
+    };
+  }
+  setInterval(syncBotChatBanner, 2000);
+
   // ── 隔离 Worker ───────────────────────────────────────────
   function workerShellHtml() {
     const botId = curBot().id || state.selectedBotId;
@@ -1333,13 +1389,13 @@
     ).join("");
     return (
       '<div class="bots-card">' +
-        '<div class="bots-card-head"><span class="bots-card-title">启动隔离 Worker</span><span class="bots-badge point">独立 git worktree + 独立子实例</span></div>' +
+        '<div class="bots-card-head"><span class="bots-card-title">启动隔离 Worker</span><span class="bots-badge point">Git 隔离 worktree（非 Git 用独立目录）+ solo 全量工具子实例</span></div>' +
         '<div class="bots-field" style="margin-bottom:10px;"><label>任务内容 *</label><textarea class="bots-ta" rows="3" data-wk-task placeholder="例如：在当前仓库修复登录页的表单校验问题并补充单元测试，改动留在工作区供检查 Diff…"></textarea></div>' +
         '<div class="bots-grid">' +
-          '<div class="bots-field"><label>仓库路径 repo（须在 Git 仓库内）</label><input type="text" class="bots-in mono" data-wk-repo placeholder="留空自动取当前工作区目录" /></div>' +
+          '<div class="bots-field"><label>项目目录 repo（Git 自动建隔离分支；非 Git 自动建独立任务目录）</label><input type="text" class="bots-in mono" data-wk-repo placeholder="留空自动取当前工作区目录" /></div>' +
           '<div class="bots-field"><label>起点分支 / 提交 base</label><input type="text" class="bots-in mono" data-wk-base value="HEAD" placeholder="HEAD" /></div>' +
           '<div class="bots-field full"><label>进度与结果回写到的 Bot 会话</label><select class="bots-sel" data-wk-session>' + opts + "</select>" +
-            '<div class="bots-hint">Worker 启动与执行结果会以 trace 形式写入所选会话（Worker 本身在隔离工作树中执行，不占用主会话上下文）。</div></div>' +
+            '<div class="bots-hint">Worker 启动与执行结果会以 trace 形式写入所选会话（Worker 在隔离工作区独立执行，不占用主会话上下文）。</div></div>' +
           '<div class="bots-field full"><label>随任务注入的专属技能</label>' +
             (skills.length ? '<div class="bots-checks">' + skillChecks + '</div><div class="bots-hint" style="margin-top:4px;">不勾选任何技能 = 注入该 Bot 全部专属技能。</div>' : '<div class="bots-hint">当前 Bot 暂无专属技能（可在「专属技能」标签页添加）。</div>') +
           "</div>" +
@@ -1371,18 +1427,21 @@
     const running = state.workers.filter((w) => w.status === "running").length;
     if (summary) summary.textContent = "共 " + state.workers.length + " 条 · 运行中 " + running;
     if (!state.workers.length) {
-      box.innerHTML = '<div class="bots-empty">暂无 Worker 记录<br><span class="bots-hint">在上方填写任务后点击「启动 Worker」，将在独立 git worktree 中执行</span></div>';
+      box.innerHTML = '<div class="bots-empty">暂无 Worker 记录<br><span class="bots-hint">在上方填写任务后点击「启动 Worker」，将在独立隔离工作区中执行</span></div>';
       return;
     }
     box.innerHTML = '<div class="bots-worker-list">' + state.workers.map((w) => {
       const wid = String(w.worker_id || "");
-      const expanded = !!state.expandedWorkers[wid];
       const st = String(w.status || "");
+      const expanded = state.expandedWorkers[wid] != null ? !!state.expandedWorkers[wid] : (st === "failed");
       const startedMs = toMs(w.started_at || w.created_at);
       const dur = w.ms != null ? fmtDur(w.ms) : (st === "running" && startedMs ? "已运行 " + fmtDur(Date.now() - startedMs) : "");
       const phase = PHASE_LABELS[w.phase] || (w.phase ? String(w.phase) : "");
       const p = w.path || w.worktree_path || "";
-      const branch = w.branch || "";
+      const branch = w.is_git_worktree === false ? "非 Git（独立任务目录）" : (w.branch || "");
+      const stepIdx = w.phase === "finished" || st === "done" || st === "failed" || st === "stopped" ? 3
+        : w.phase === "executing" ? 2
+        : (w.phase === "waiting_ready" || w.phase === "creating_instance") ? 1 : 0;
       const resultText = w.result != null && w.result !== "" ? String(w.result) : (st === "running" ? "（Worker 正在后台执行，完成后结果会自动回写到 Bot 会话…）" : "（暂无输出结果）");
       return (
         '<div class="bots-worker-card' + (st === "running" ? " running" : "") + '">' +
@@ -1395,9 +1454,14 @@
             '<span class="bots-hint">' + esc(fmtTime(w.created_at)) + (w.finished_at ? " → " + esc(fmtTime(w.finished_at)) : "") + "</span>" +
           "</div>" +
           '<div class="bots-wk-task">' + esc(takeChars(w.task || "", 600)) + (String(w.task || "").length > 600 ? "…" : "") + "</div>" +
+          '<div class="bots-wk-steps">' +
+            ["1 建隔离环境", "2 启动子实例", "3 执行任务", "4 完成"].map((s, i) =>
+              '<span class="bots-wk-step' + (i < stepIdx ? " done" : (i === stepIdx ? (st === "failed" ? " fail" : " active") : "")) + '">' + s + "</span>"
+            ).join('<span class="bots-wk-arrow">→</span>') +
+          "</div>" +
           '<div class="bots-wk-kv">' +
-            "<span>分支</span><b>" + esc(branch || "—") + (w.base ? "（起点 " + esc(w.base) + "）" : "") + "</b>" +
-            "<span>工作树</span><b>" + esc(p || "—") + "</b>" +
+            "<span>分支</span><b>" + esc(branch || "—") + (w.base && w.is_git_worktree !== false ? "（起点 " + esc(w.base) + "）" : "") + "</b>" +
+            "<span>执行目录</span><b>" + esc(p || "—") + "</b>" +
             (w.repo ? "<span>源仓库</span><b>" + esc(w.repo) + "</b>" : "") +
             "<span>回写会话</span><b>" + esc(w.bot_session || "—") + "</b>" +
             "<span>注入技能</span><b>" + esc(Array.isArray(w.skill_names) && w.skill_names.length ? w.skill_names.join(", ") : "全部专属技能") + "</b>" +
@@ -1781,7 +1845,9 @@
       case "stop-worker": stopWorker(btn.getAttribute("data-wid"), btn); break;
       case "toggle-worker-out": {
         const wid = btn.getAttribute("data-wid");
-        state.expandedWorkers[wid] = !state.expandedWorkers[wid];
+        const rec = (state.workers || []).find((w) => String(w.worker_id) === String(wid));
+        const cur = state.expandedWorkers[wid] != null ? !!state.expandedWorkers[wid] : !!(rec && rec.status === "failed");
+        state.expandedWorkers[wid] = !cur;
         renderWorkerListOnly();
         break;
       }

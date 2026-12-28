@@ -74,7 +74,13 @@ pub fn record_session(session_id: &str, patch: &Value) -> Value {
 pub fn session_extra(session_id: &str) -> Option<String> {
     let meta = get_meta(session_id);
     let mut parts = Vec::new();
-    if let Some(bot_id) = meta.get("bot_id").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+    let bot_id_owned = meta
+        .get("bot_id")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| super::bots::bot_id_for_session(session_id));
+    if let Some(bot_id) = bot_id_owned.as_deref() {
         if let Some(bot_part) = bot_prompt_extra(bot_id) {
             parts.push(bot_part);
         }

@@ -43,6 +43,39 @@ SHELL_TABS.forEach((s) => { SHELL_GROUP[s.tab] = s.group || null; });
   });
 })();
 
+// ── ①-b 标签副标题与面板顶部提示卡：干什么用 + 什么时候来 ────────────────────
+(function shellDecorateGuides() {
+  SHELL_TABS.forEach((s) => {
+    if (s.sub) {
+      const btn = document.querySelector(`#set-rail button[data-tab="${s.tab}"]`);
+      if (btn && !btn.querySelector(".set-tab-txt")) {
+        const label = btn.querySelector("span");
+        const box = document.createElement("div");
+        box.className = "set-tab-txt";
+        if (label) {
+          btn.insertBefore(box, label);
+          box.appendChild(label);
+        } else {
+          box.innerHTML = `<span>${esc(s.title)}</span>`;
+          btn.appendChild(box);
+        }
+        const small = document.createElement("small");
+        small.className = "set-tab-sub";
+        small.textContent = s.sub;
+        box.appendChild(small);
+        btn.title = `${s.title}｜${s.sub}${s.when ? "：" + s.when : ""}`;
+      }
+    }
+    const panel = document.getElementById("tab-" + s.tab);
+    if (panel && s.guide && !panel.querySelector(":scope > .set-guide-card")) {
+      const card = document.createElement("div");
+      card.className = "set-guide-card";
+      card.innerHTML = `<b>${esc(s.title)}</b><span>${esc(s.guide)}</span>`;
+      panel.insertBefore(card, panel.firstChild);
+    }
+  });
+})();
+
 // ── ② 搜索索引 ──────────────────────────────────────────────────────────────
 // order 就是 manifest 里的出现顺序：同分时靠它决定先后（稳定、可预测、可解释）。
 const SHELL_IDX = [];

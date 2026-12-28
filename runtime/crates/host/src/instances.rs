@@ -604,11 +604,12 @@ pub fn create_instance_with_agent(
             copy_config_without_persona(&main_cfg, &cfg)?;
         }
     }
-    let pid = spawn_self(&dir, &name, workspace, port, agent.as_ref())?;
-    // 模型落盘（不进 env，见 create_instance_with_agent 文档）：只改本实例 config.json 的
-    // llm.model，其余键原样保留。读不到/坏 JSON 时**不覆盖**（宁可用主配置，也不要把用户的
-    // config 写坏）；写失败直接报错——静默失败会让「指定了模型却跑父进程那个」再现。
-    if let Some(model) = agent.as_ref().and_then(|p| p.model.as_deref()) {
+    // 模型与运行模式必须在 spawn_self 之前落盘到子实例 config.json：子进程启动时
+    // `apply_config_file_to_env` 读 config.json 覆盖 env，晚于 spawn 写盘会让首轮直接
+    // 用错模型/权限（尤其 Worker 的 solo 模式会被父实例 dispatch 工具白名单卡死）。
+    let model = agent.as_ref().and_then(|p| p.model.clone());
+    let mode = agent.as_ref().and_then(|p| p.mode.clone());
+    if model.is_some() || mode.is_some() {
         let mut cfgv: Value = match std::fs::read_to_string(&cfg) {
             Ok(s) => serde_json::from_str(&s).map_err(|e| format!("实例 config.json 非法: {e}"))?,
             Err(_) => json!({}),
@@ -616,18 +617,26 @@ pub fn create_instance_with_agent(
         if !cfgv.is_object() {
             cfgv = json!({});
         }
-        let llm = cfgv
-            .as_object_mut()
-            .unwrap()
-            .entry("llm")
-            .or_insert_with(|| json!({}));
-        if !llm.is_object() {
-            *llm = json!({});
+        if let Some(model) = &model {
+            let llm = cfgv.as_object_mut().unwrap().entry("llm").or_insert_with(|| json!({}));
+            if !llm.is_object() { *llm = json!({}); }
+            llm.as_object_mut().unwrap().insert("model".into(), json!(model));
         }
-        llm.as_object_mut().unwrap().insert("model".into(), json!(model));
+        if let Some(mode) = &mode {
+            let ag = cfgv.as_object_mut().unwrap().entry("agent").or_insert_with(|| json!({}));
+            if !ag.is_object() { *ag = json!({}); }
+            ag.as_object_mut().unwrap().insert("mode".into(), json!(mode));
+            if mode == "solo" {
+                // 显式写全量工具面并移除 bash 白名单，避免老配置迁移器补入只读默认白名单
+                // 或遗留 BASH_COMMAND_ALLOW 只放行看板脚本。
+                ag.as_object_mut().unwrap().insert("tools_allow".into(), json!(crate::config::SOLO_TOOLS_ALLOW));
+                ag.as_object_mut().unwrap().remove("bash_allow");
+            }
+        }
         std::fs::write(&cfg, serde_json::to_string_pretty(&cfgv).unwrap())
             .map_err(|e| format!("写实例 config.json 失败: {e}"))?;
     }
+    let pid = spawn_self(&dir, &name, workspace, port, agent.as_ref())?;
     let mut meta = json!({
         "name": name,
         "pid": pid,
@@ -845,6 +854,7 @@ mod tests {
             skills_allow: Some(vec!["a".into()]),
             tools_allow: Some(vec!["b".into()]),
             bash_allow: Some(vec!["python scripts/board.py".into()]),
+            mode: None,
         };
         let emitted: Vec<(String, String)> = p.to_env();
         assert!(emitted.iter().any(|(k, _)| k == "BASH_COMMAND_ALLOW"), "全 Some 必须发出 bash 白名单");
@@ -871,6 +881,7 @@ mod tests {
             skills_allow: Some(vec!["a".into()]),
             tools_allow: Some(vec!["b".into()]),
             bash_allow: Some(vec!["python scripts/board.py".into()]),
+            mode: None,
         };
         let meta = p.to_meta();
         let obj = meta.as_object().unwrap();
@@ -1018,6 +1029,7 @@ mod tests {
             skills_allow: Some(vec!["deep-research".into()]),
             tools_allow: Some(vec![]),
             bash_allow: Some(vec!["python scripts/board.py".into()]),
+            mode: None,
         };
         let back = AgentProfile::from_meta(Some(&p.to_meta())).unwrap();
         assert_eq!(p, back);
@@ -1046,6 +1058,7 @@ mod tests {
             skills_allow: Some(vec!["a".into(), "b".into()]),
             tools_allow: Some(vec![]),
             bash_allow: Some(vec![]),
+            mode: None,
         };
         let cmd = self_command(&dir, "ws-a", &ws, 8799, Some(&p)).unwrap();
         let env: Vec<(String, String)> = cmd
