@@ -304,7 +304,7 @@
         '<div class="bots-head">' +
           '<div class="bots-head-icon">' + ICON_BOT + "</div>" +
           "<div><div class=\"bots-title\">Bots · 专属搭档</div>" +
-          '<div class="bots-sub">跨项目共享（换窗口不丢）· 独立人格 SOUL · 长期记忆 MEMORY · 专属技能 · 隔离 Worker</div></div>' +
+          '<div class="bots-head-sub">跨项目共享（换窗口不丢）· 独立人格 SOUL · 长期记忆 MEMORY · 专属技能 · 隔离 Worker</div></div>' +
           '<span class="bots-spacer"></span>' +
           '<button type="button" class="bots-btn sm" data-bots-act="refresh-all">刷新列表</button>' +
           '<button type="button" class="bots-x" data-bots-act="close" title="关闭 (Esc)">×</button>' +
@@ -1769,6 +1769,7 @@
       case "select-bot": {
         const id = btn.getAttribute("data-id");
         if (id && id !== state.selectedBotId) selectBotGuarded(id);
+        else if (id && !state.detail) loadDetail(id, { resetDrafts: true });
         break;
       }
       case "reload-detail":

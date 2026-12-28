@@ -177,6 +177,14 @@ class LauncherReadinessContract(unittest.TestCase):
         self.assertIn("exit 0", ps)
         self.assertRegex(ps, r"exit\s+7", "超时必须返回非 0，便于上层判断")
 
+    def test_bots_overlay_never_blocks_panel(self):
+        """Bots 副标题不得与子弹层共用 .bots-sub，且 [hidden] 子弹层必须真正隐藏。"""
+        js = (ROOT / "runtime/crates/host/web-dist/vendor/app-bots.js").read_text(encoding="utf-8")
+        css = (ROOT / "runtime/crates/host/web-dist/vendor/app-bots.css").read_text(encoding="utf-8")
+        self.assertIn('class="bots-head-sub"', js)
+        self.assertNotIn("'<div class=\"bots-sub\">跨项目共享", js)
+        self.assertIn(".bots-sub[hidden] { display: none !important; }", css)
+
 
 if __name__ == "__main__":
     unittest.main()
