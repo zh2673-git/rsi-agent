@@ -35,24 +35,29 @@
       ],
     },
     external: {
-      title: "外部 Agent",
-      sub: "可选次级工具：借用外部 CLI 做对比或补位；主 Agent 始终是 rsi-agent。",
-      def: "external",
-      nativeTip: true,
+      title: "扩展",
+      sub: "本地网关模型插件、外部 Agent 工具与 Skill 技能：按需安装，不用就卸。",
+      def: "plugins",
+      nativeTip: false,
       tabs: [
         {
-          key: "external", label: "外部 CLI（Claude Code 等）", opener: "RSI_OpenExternal", sel: ".excli-root", closeSel: ".excli-x",
-          guide: "干什么用：统一调用本机已安装的 Claude Code / Codex / Gemini / OpenCode 等外部 CLI 会话。什么时候来：想偶尔借外部模型的特长跑一下、或对比同一任务不同 Agent 的做法时来。日常干活请直接用主对话。",
+          key: "plugins", label: "插件（模型与积分）", custom: "plugins",
+          guide: "干什么用：给本地网关（Magpie）安装/卸载/启停模型供应商插件（如 ZCode/GLM、魔搭、Kiro、WorkBuddy 等），查看签到结果、账号额度并一键登录。装卸后自动刷新本地网关模型列表。什么时候来：想多挂几个模型来源、装某个平台插件或领每日积分时来。",
         },
         {
-          key: "dsh", label: "DeepSeek Harness (dsh)", opener: "RSI_OpenDsh", sel: ".dsh-root", closeSel: ".dsh-close",
-          guide: "干什么用：调用外部安装的 dsh 进程（headless / acp / sdk 模式）。注意：这里只是外部工具桥接；想体验 Harness 的 PTC、极简、纯对话、计划模式，推荐用 rsi-agent 内置的原生 Agent 模式（无需安装 dsh）。",
+          key: "agents", label: "外部 Agent", custom: "agents", nativeTip: true,
+          guide: "干什么用：内嵌外部 CLI（Claude Code / Codex / Gemini 等）或外部 dsh 进程。注意：这里只是可选外部工具桥接；想体验 PTC、极简、纯对话、计划模式，优先用 rsi-agent 原生 Agent 模式。什么时候来：偶尔借外部工具跑一下或对比做法时来。",
+        },
+        {
+          key: "skills", label: "Skill 技能", custom: "skills",
+          guide: "干什么用：查看与管理已装 Skill 技能、启停配套工具、直接编辑 SKILL.md，或从技能总仓库一键安装新技能。什么时候来：想教 Agent 一套固定流程/写法，或装别人写好的技能包时来。",
         },
       ],
     },
   };
 
-  const state = { hubKey: null, tabKey: null, nav: "chat", embedded: null };
+  const state = { hubKey: null, tabKey: null, nav: "chat", embedded: null, agentSub: "external" };
+  let customCleanup = null;
   let hubEl = null;
   let mountEl = null;
   let tabsEl = null;
@@ -89,6 +94,11 @@
   }
 
   function releaseEmbedded() {
+    if (customCleanup) {
+      const fn = customCleanup;
+      customCleanup = null;
+      try { fn(); } catch (_) {}
+    }
     const cur = state.embedded;
     state.embedded = null;
     if (!cur || !cur.el) return;
@@ -141,6 +151,11 @@
       }
     });
     mountEl.addEventListener("click", (e) => {
+      const sub = e.target && e.target.closest ? e.target.closest("[data-ext-sub]") : null;
+      if (sub && state.hubKey === "external" && state.tabKey === "agents") {
+        mountAgentSub(sub.getAttribute("data-ext-sub"));
+        return;
+      }
       const f = e.target && e.target.closest ? e.target.closest(".wsp-file") : null;
       if (f && state.hubKey === "project") {
         // 原 .wsp-file onclick 已调 dockOpenFile 打开右侧停靠预览；关统一容器露出预览。
@@ -186,10 +201,66 @@
     load();
   }
 
-  function switchHubTab(tabKey) {
+  const AGENT_SUBS = {
+    external: { label: "外部 CLI（Claude Code 等）", opener: "RSI_OpenExternal", sel: ".excli-root", closeSel: ".excli-x" },
+    dsh: { label: "DSH (DeepSeek Harness)", opener: "RSI_OpenDsh", sel: ".dsh-root", closeSel: ".dsh-close" },
+  };
+
+  function mountAgentSub(subKey) {
+    releaseEmbedded();
+    const key = AGENT_SUBS[subKey] ? subKey : "external";
+    state.agentSub = key;
+    if (!mountEl) return;
+    mountEl.querySelectorAll("[data-ext-sub]").forEach((b) => {
+      b.classList.toggle("active", b.getAttribute("data-ext-sub") === key);
+    });
+    const cfg = AGENT_SUBS[key];
+    const holder = mountEl.querySelector("#rsi-agent-sub-mount");
+    if (!holder) return;
+    holder.innerHTML = "";
+    const openFn = window[cfg.opener];
+    if (typeof openFn !== "function") {
+      holder.innerHTML = '<div class="hub-empty">模块尚未加载，请刷新页面重试。</div>';
+      return;
+    }
+    try {
+      openFn({});
+      const el = document.querySelector(cfg.sel);
+      if (!el) throw new Error("未找到面板根节点");
+      el.hidden = false;
+      holder.appendChild(el);
+      el.classList.add("hub-embedded");
+      state.embedded = { el, cfg };
+    } catch (e) {
+      holder.innerHTML = `<div class="hub-empty">打开面板失败：${String(e && e.message ? e.message : e)}</div>`;
+    }
+  }
+
+  function renderAgentsPane(agentSubKey) {
+    const wrap = document.createElement("div");
+    wrap.className = "hub-agents-pane";
+    wrap.innerHTML =
+      '<div class="hub-seg-bar">' +
+        '<button type="button" class="hub-seg-btn" data-ext-sub="external">外部 CLI</button>' +
+        '<button type="button" class="hub-seg-btn" data-ext-sub="dsh">DSH（DeepSeek Harness）</button>' +
+        '<span class="hub-seg-tip">内嵌调用本机已安装的外部工具；主 Agent 仍是 rsi-agent。</span>' +
+      '</div>' +
+      '<div class="hub-agents-mount" id="rsi-agent-sub-mount"></div>';
+    mountEl.appendChild(wrap);
+    mountAgentSub(agentSubKey || state.agentSub || "external");
+  }
+
+  function switchHubTab(tabKey, agentSubKey) {
     const hub = HUBS[state.hubKey];
     if (!hub || !hubEl || hubEl.hidden) return;
-    const cfg = hub.tabs.find((t) => t.key === tabKey) || hub.tabs[0];
+    // 兼容旧子页 key：external / dsh 归入「外部 Agent」子页并预选对应分段
+    let effectiveKey = tabKey;
+    let subPreset = agentSubKey;
+    if (hub.tabs.some((t) => t.custom === "agents") && (tabKey === "external" || tabKey === "dsh")) {
+      effectiveKey = "agents";
+      subPreset = tabKey;
+    }
+    const cfg = hub.tabs.find((t) => t.key === effectiveKey) || hub.tabs[0];
     releaseEmbedded();
     state.tabKey = cfg.key;
 
@@ -197,12 +268,24 @@
       b.classList.toggle("active", b.getAttribute("data-hub-tab") === cfg.key);
     });
     guideEl.innerHTML = `<span>${cfg.guide}</span>` +
-      (hub.nativeTip ? '<button type="button" class="hub-native-btn" data-hub-goto-native="1">优先用 rsi-agent 原生 Agent 模式（免装外部 dsh）</button>' : "");
+      (cfg.nativeTip || hub.nativeTip ? '<button type="button" class="hub-native-btn" data-hub-goto-native="1">优先用 rsi-agent 原生 Agent 模式（免装外部 dsh）</button>' : "");
     mountEl.innerHTML = "";
     mountEl.className = "hub-mount" + (cfg.key === "files" ? " hub-mount-files" : "");
 
     if (cfg.key === "files") {
       renderFilesPane();
+      return;
+    }
+    if (cfg.custom === "plugins" && window.RSI_HubPlugins) {
+      customCleanup = window.RSI_HubPlugins.renderPlugins(mountEl) || null;
+      return;
+    }
+    if (cfg.custom === "skills" && window.RSI_HubPlugins) {
+      window.RSI_HubPlugins.renderSkills(mountEl);
+      return;
+    }
+    if (cfg.custom === "agents") {
+      renderAgentsPane(subPreset);
       return;
     }
     const openFn = window[cfg.opener];
@@ -344,6 +427,9 @@
     open: openHub,
     openProjectTab: (t) => openHub("project", t),
     openExternalTab: (t) => openHub("external", t),
+    openPlugins: () => openHub("external", "plugins"),
+    openSkills: () => openHub("external", "skills"),
+    openAgents: (sub) => openHub("external", sub === "dsh" ? "dsh" : (sub || "agents")),
     close: closeHub,
     isOpen: () => !!(hubEl && !hubEl.hidden),
     state: () => ({ hubKey: state.hubKey, tabKey: state.tabKey, nav: state.nav, embedded: !!state.embedded }),

@@ -185,6 +185,27 @@ class LauncherReadinessContract(unittest.TestCase):
         self.assertNotIn("'<div class=\"bots-sub\">跨项目共享", js)
         self.assertIn(".bots-sub[hidden] { display: none !important; }", css)
 
+    def test_extensions_hub_three_tabs_and_plugins_api_wiring(self):
+        """左栏第 4 标签为「扩展」，含插件 / 外部 Agent / Skill 三子页，且不占用 data-tab 契约。"""
+        html = (ROOT / "runtime/crates/host/web-dist/index.html").read_text(encoding="utf-8")
+        hub = (ROOT / "runtime/crates/host/web-dist/vendor/orca-hub.js").read_text(encoding="utf-8")
+        plug = (ROOT / "runtime/crates/host/web-dist/vendor/hub-plugins.js").read_text(encoding="utf-8")
+        css = (ROOT / "runtime/crates/host/web-dist/vendor/orca-hub.css").read_text(encoding="utf-8")
+        self.assertIn('<span class="mn-t">扩展</span>', html)
+        self.assertIn('/vendor/hub-plugins.js', html)
+        self.assertLess(html.index('/vendor/hub-plugins.js'), html.index('/vendor/orca-hub.js'))
+        for key in ('key: "plugins"', 'key: "agents"', 'key: "skills"'):
+            self.assertIn(key, hub)
+        self.assertIn('data-hub-tab=', hub)
+        self.assertIn('data-ext-sub=', hub)
+        self.assertNotIn('data-tab="plugins"', html)
+        self.assertTrue(plug.lstrip().startswith("/*") and "(() => {" in plug[:400])
+        self.assertIn("/api/magpie-plugins", plug)
+        self.assertIn("[data-mp-login-banner][hidden] { display: none !important; }", css)
+        rs = (ROOT / "runtime/crates/host/src/web/mod.rs").read_text(encoding="utf-8")
+        for ep in ('"/api/magpie-plugins"', '"/api/magpie-plugins/action"', '"/api/magpie-plugins/login"', '"/api/magpie-plugins/login-status"'):
+            self.assertIn(ep, rs)
+
 
 if __name__ == "__main__":
     unittest.main()
