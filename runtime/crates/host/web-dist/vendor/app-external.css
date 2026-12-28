@@ -533,6 +533,21 @@
   cursor: not-allowed;
   opacity: 0.8;
 }
+.excli-logo {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  flex: 0 0 auto;
+  fill: var(--ico-c, currentColor);
+  vertical-align: middle;
+}
+.excli-logo.sm { width: 14px; height: 14px; }
+.excli-logo-mono { color: #fff; background: #6e6a61; font-size: 9px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
+.excli-pc-name { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.excli-si-preset { display: inline-flex !important; align-items: center; gap: 4px; min-width: 0; }
+.excli-si-preset > span:last-child { overflow: hidden; text-overflow: ellipsis; }
+.excli-ameta { display: flex; align-items: center; gap: 6px; }
+
 .excli-pc-top {
   display: flex;
   align-items: center;

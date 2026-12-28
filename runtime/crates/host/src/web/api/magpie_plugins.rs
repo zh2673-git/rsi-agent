@@ -15,8 +15,9 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
-use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
+use tokio::process::ChildStdin;
 
 use super::super::ext_util::{kill_pid_tree, now_ms, parse_query, rand_hex, read_json, run_proc};
 use super::super::{bad_request, dispatch_or_err, json_resp};
@@ -32,15 +33,31 @@ struct LoginState {
     id: String,
     provider: String,
     method: String,
-    status: String, // running | done | failed | timeout
+    method_type: String,
+    status: String, // running | done | failed | timeout | cancelled
     urls: Vec<String>,
     log: String,
     started_at: u64,
     ended_at: Option<u64>,
     message: String,
+    // 交互状态：awaiting 为 null 或 {kind: text|code|key, prompt, hint, secret}
+    awaiting: Value,
+    tail: String,
+    answered_log_len: usize,
+    last_output_ms: u64,
+    asked_silent_key: bool,
+    auto_opened: Option<String>,
+    cancelled: bool,
+    pid: Option<u32>,
+}
+
+struct LoginIo {
+    stdin: ChildStdin,
+    first_answer: String,
 }
 
 static LOGIN_TASKS: OnceLock<Mutex<BTreeMap<String, Arc<Mutex<LoginState>>>>> = OnceLock::new();
+static LOGIN_IO: OnceLock<Mutex<BTreeMap<String, Arc<tokio::sync::Mutex<LoginIo>>>>> = OnceLock::new();
 
 fn list_cache() -> &'static ListCache {
     LIST_CACHE.get_or_init(|| tokio::sync::Mutex::new(None))
@@ -48,6 +65,10 @@ fn list_cache() -> &'static ListCache {
 
 fn login_tasks() -> &'static Mutex<BTreeMap<String, Arc<Mutex<LoginState>>>> {
     LOGIN_TASKS.get_or_init(|| Mutex::new(BTreeMap::new()))
+}
+
+fn login_ios() -> &'static Mutex<BTreeMap<String, Arc<tokio::sync::Mutex<LoginIo>>>> {
+    LOGIN_IO.get_or_init(|| Mutex::new(BTreeMap::new()))
 }
 
 async fn invalidate_list_cache() {
@@ -114,36 +135,74 @@ pub(crate) fn valid_provider_id(s: &str) -> bool {
         && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
 
-fn method_usable(m: &Value) -> bool {
+/// 登录方式形态：browser（网页 OAuth）/ local-import（读本机客户端登录态，不弹网页）/
+/// api（密钥类，面板内填写）/ form（带参数输入后走网页或回跳）/ oauth（其它标准 OAuth）。
+pub(crate) fn method_kind(m: &Value) -> &'static str {
     let label = m.get("label").and_then(Value::as_str).unwrap_or("").trim();
-    !label.is_empty() && m.get("placeholder").is_none() && !label.contains("输入")
+    let low = label.to_lowercase();
+    let mtype = m.get("type").and_then(Value::as_str).unwrap_or("");
+    if mtype == "api" {
+        return "api";
+    }
+    if low.contains("从本机") && low.contains("导入") {
+        return "local-import";
+    }
+    if low.contains("browser") {
+        return "browser";
+    }
+    let has_param_hint = m.get("placeholder").and_then(Value::as_str).is_some_and(|s| !s.trim().is_empty())
+        || low.contains("pat")
+        || low.contains("enterprise")
+        || low.contains("企业")
+        || low.contains("domain")
+        || low.contains("域名")
+        || low.contains("专属域")
+        || low.contains("输入")
+        || low.contains("粘贴");
+    if low.contains("sign in with") && !has_param_hint {
+        return "browser";
+    }
+    if has_param_hint {
+        return "form";
+    }
+    "oauth"
+}
+
+pub(crate) fn method_usable(m: &Value) -> bool {
+    // 交互式引擎支持 stdin 作答，因此非空 label 的方式均可发起；前端按 kind 明示预期行为。
+    m.get("label").and_then(Value::as_str).is_some_and(|s| !s.trim().is_empty())
 }
 
 fn pick_method(p: &Value, wanted: Option<&str>) -> Result<String, String> {
     let ms = p.get("methods").and_then(Value::as_array).cloned().unwrap_or_default();
-    let usable: Vec<String> = ms
-        .iter()
-        .filter(|m| method_usable(m))
-        .filter_map(|m| m.get("label").and_then(Value::as_str).map(|s| s.trim().to_string()))
-        .collect();
+    let usable: Vec<&Value> = ms.iter().filter(|m| method_usable(m)).collect();
     if let Some(w) = wanted.map(str::trim).filter(|s| !s.is_empty()) {
-        if usable.iter().any(|u| u == w) {
+        if w.starts_with('-') || w.chars().any(|c| c == '\0' || c == '\n' || c == '\r') {
+            return Err("非法的登录方式参数".to_string());
+        }
+        if usable.iter().any(|m| m.get("label").and_then(Value::as_str) == Some(w)) {
             return Ok(w.to_string());
         }
-        return Err(format!(
-            "该登录方式不支持面板内自动完成（需要手动输入或不存在）: {w}。可在终端运行: magpie plugin login <provider>"
-        ));
+        return Err(format!("未找到登录方式「{w}」，请在下拉框中重新选择"));
     }
-    if let Some(b) = usable.iter().find(|l| l.contains("browser")) {
-        return Ok(b.clone());
+    for kind in ["browser", "oauth", "form"] {
+        if let Some(m) = usable.iter().find(|m| method_kind(m) == kind) {
+            if let Some(l) = m.get("label").and_then(Value::as_str) {
+                return Ok(l.to_string());
+            }
+        }
     }
-    if let Some(b) = usable.iter().find(|l| l.contains("CLI's or")) {
-        return Ok(b.clone());
+    // 没有网页方式时优先密钥/令牌方式，避免默认选「本机导入」导致用户误以为没弹网页。
+    if let Some(m) = usable.iter().find(|m| method_kind(m) != "local-import") {
+        if let Some(l) = m.get("label").and_then(Value::as_str) {
+            return Ok(l.to_string());
+        }
     }
     usable
-        .into_iter()
-        .next()
-        .ok_or_else(|| "该 provider 没有可在面板内自动完成的登录方式（可能需粘贴 API Key），请在终端运行 magpie plugin login <provider>".to_string())
+        .first()
+        .and_then(|m| m.get("label").and_then(Value::as_str))
+        .map(str::to_string)
+        .ok_or_else(|| format!("该 provider 没有声明任何登录方式: {}", p.get("id").and_then(Value::as_str).unwrap_or("")))
 }
 
 fn strip_ansi(input: &str) -> String {
@@ -185,14 +244,16 @@ fn compact_provider(p: &Value) -> Value {
         .cloned()
         .unwrap_or_default()
         .iter()
+        .filter(|m| method_usable(m))
         .map(|m| {
             json!({
                 "label": m.get("label").and_then(Value::as_str).unwrap_or("").trim(),
                 "type": m.get("type").and_then(Value::as_str).unwrap_or(""),
-                "usable": method_usable(m),
+                "kind": method_kind(m),
+                "keyless": m.get("keyless").and_then(Value::as_bool).unwrap_or(false),
+                "usable": true,
             })
         })
-        .filter(|m| m.get("label").and_then(Value::as_str).map(|s| !s.is_empty()).unwrap_or(false))
         .collect();
     let models = p.get("models").and_then(Value::as_array).cloned().unwrap_or_default();
     let model_count = models.len();
@@ -203,9 +264,18 @@ fn compact_provider(p: &Value) -> Value {
         .take(10)
         .map(|s| json!(s))
         .collect();
+    let raw_icon = p.get("icon").and_then(Value::as_str).unwrap_or("").trim();
+    let icon = if (raw_icon.starts_with("data:image/") && raw_icon.len() <= 200_000)
+        || (raw_icon.len() <= 64 && !raw_icon.is_empty() && !raw_icon.starts_with("data:") && !raw_icon.contains(char::is_whitespace))
+    {
+        raw_icon
+    } else {
+        ""
+    };
     json!({
         "id": p.get("id").and_then(Value::as_str).unwrap_or(""),
         "name": p.get("name").and_then(Value::as_str).unwrap_or(""),
+        "icon": icon,
         "api": p.get("api").and_then(Value::as_str).unwrap_or(""),
         "signedIn": p.get("signedIn").and_then(Value::as_bool).unwrap_or(false),
         "checkin": p.get("checkin").and_then(Value::as_bool).unwrap_or(false),
@@ -215,6 +285,91 @@ fn compact_provider(p: &Value) -> Value {
         "freeModelCount": free_count,
         "sampleModels": sample_models,
     })
+}
+
+/// 对外共享：取同一份缓存的插件 provider 摘要（供设置页「本地网关登录渠道」与扩展页共用，保证严格同步）。
+pub(crate) async fn cached_provider_summaries() -> Result<Vec<Value>, String> {
+    let exe = find_magpie().ok_or_else(|| "未找到 magpie.exe".to_string())?;
+    let raw = list_json_raw(&exe, false).await?;
+    Ok(raw
+        .get("providers")
+        .and_then(Value::as_array)
+        .map(|arr| arr.iter().map(compact_provider).collect())
+        .unwrap_or_default())
+}
+
+/// 将面板提交的输入整理成单行（换行→空格，兼容多行 JSON ptKey 粘贴；去 NUL、限长 6 万字符）。
+fn sanitize_login_input(raw: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .filter(|c| *c != '\0')
+        .map(|c| if c == '\r' || c == '\n' { ' ' } else { c })
+        .collect();
+    let trimmed = cleaned.trim();
+    if trimmed.chars().count() <= 60_000 {
+        trimmed.to_string()
+    } else {
+        trimmed.chars().take(60_000).collect()
+    }
+}
+
+/// 判断 URL 是否像浏览器登录授权链接（避免把日志里顺带提到的 API 文档链接自动弹开）。
+fn looks_like_login_url(url: &str, line_context: &str) -> bool {
+    let u = url.to_ascii_lowercase();
+    if !(u.starts_with("https://") || u.starts_with("http://")) || u.len() > 2048 {
+        return false;
+    }
+    let ctx = line_context.to_ascii_lowercase();
+    const URL_HINTS: [&str; 10] = ["/oauth", "login", "signin", "sign-in", "auth", "device", "authorize", "passport", "token", "sso"];
+    const CTX_HINTS: [&str; 8] = ["sign in", "go to", "open this", "login", "browser", "登录", "授权", "浏览器"];
+    URL_HINTS.iter().any(|k| u.contains(k)) || CTX_HINTS.iter().any(|k| ctx.contains(k))
+}
+
+/// 用系统默认浏览器打开 http(s) 链接（桌面端不依赖 webview 弹窗策略）。
+pub(crate) fn open_url_in_browser(url: &str) -> Result<(), String> {
+    let u = url.trim();
+    if !(u.starts_with("https://") || u.starts_with("http://"))
+        || u.len() > 2048
+        || u.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return Err("链接不合法（仅支持 http/https）".to_string());
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let mut cmd = std::process::Command::new("rundll32.exe");
+        cmd.args(["url.dll,FileProtocolHandler", u])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        cmd.spawn().map_err(|e| format!("打开系统浏览器失败：{e}"))?;
+        return Ok(());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(u)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map_err(|e| format!("打开系统浏览器失败：{e}"))?;
+        return Ok(());
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(u)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map_err(|e| format!("打开系统浏览器失败：{e}"))?;
+        return Ok(());
+    }
+    #[allow(unreachable_code)]
+    Err("当前平台不支持自动打开浏览器".to_string())
 }
 
 /// 精选目录（2026-12-28 实测口径；额度、限制如实标注，不夸大收益）。
@@ -838,7 +993,7 @@ pub(crate) async fn magpie_plugins_action(stream: &mut TcpStream, kernel: &Kerne
     })).await
 }
 
-/// POST /api/magpie-plugins/login {provider, method?} → 后台任务，立即返回 task_id。
+/// POST /api/magpie-plugins/login {provider, method?} → 后台交互式任务，立即返回 task_id。
 pub(crate) async fn magpie_plugins_login_start(stream: &mut TcpStream, body: &[u8]) -> anyhow::Result<()> {
     let req: Value = match serde_json::from_slice(body) {
         Ok(v) => v,
@@ -863,10 +1018,22 @@ pub(crate) async fn magpie_plugins_login_start(stream: &mut TcpStream, body: &[u
     let method = match pick_method(p, wanted.as_deref()) {
         Ok(m) => m,
         Err(e) => {
-            let msg = e.replace("<provider>", &provider);
-            return json_resp(stream, 400, bad_request(msg, Some("method"))).await;
+            return json_resp(stream, 400, bad_request(e, Some("method"))).await;
         }
     };
+    let method_obj = p
+        .get("methods")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .find(|m| m.get("label").and_then(Value::as_str) == Some(method.as_str()));
+    let method_type = method_obj
+        .and_then(|m| m.get("type").and_then(Value::as_str))
+        .unwrap_or("oauth")
+        .to_string();
+    let method_keyless = method_obj
+        .and_then(|m| m.get("keyless").and_then(Value::as_bool))
+        .unwrap_or(false);
 
     // 同一 provider 已有正在跑的登录任务则直接复用，避免重复弹一堆浏览器窗口。
     let existing: Option<(String, String)> = {
@@ -885,17 +1052,35 @@ pub(crate) async fn magpie_plugins_login_start(stream: &mut TcpStream, body: &[u
         return json_resp(stream, 200, json!({"ok": true, "taskId": tid, "reused": true, "method": m})).await;
     }
 
+    let kind = method_kind(&json!({"label": method.as_str(), "type": method_type.as_str()}));
+    let init_msg = match kind {
+        "local-import" => "正在读取本机客户端已登录的登录态（此方式不会打开浏览器；若本机未登录客户端，请改用密钥方式）…",
+        "api" => "正在启动密钥方式登录（不会弹网页；下方出现输入框时请依次填入对应密钥/参数）…",
+        "form" => "正在启动登录（如需填写企业域名/令牌等参数，请在下方输入框依次提交）…",
+        _ => "正在启动网页登录（将自动打开系统浏览器；若未弹出，请点击下方「在浏览器打开」按钮）…",
+    };
+
     let id = format!("lg-{}", rand_hex(6));
+    let now = now_ms();
     let shared = Arc::new(Mutex::new(LoginState {
         id: id.clone(),
         provider: provider.clone(),
         method: method.clone(),
+        method_type: method_type.clone(),
         status: "running".to_string(),
         urls: Vec::new(),
         log: String::new(),
-        started_at: now_ms(),
+        started_at: now,
         ended_at: None,
-        message: format!("正在启动登录（方式：{method}），浏览器会自动打开；若没弹出可点下方链接"),
+        message: init_msg.to_string(),
+        awaiting: Value::Null,
+        tail: String::new(),
+        answered_log_len: 0,
+        last_output_ms: now,
+        asked_silent_key: false,
+        auto_opened: None,
+        cancelled: false,
+        pid: None,
     }));
 
     // 控制 map 体积：超过 32 条时清最早的已结束任务
@@ -904,6 +1089,7 @@ pub(crate) async fn magpie_plugins_login_start(stream: &mut TcpStream, body: &[u
         if map.len() >= 32 {
             let done_ids: Vec<String> = map.iter().filter(|(_, t)| t.lock().unwrap_or_else(|e| e.into_inner()).status != "running").map(|(k, _)| k.clone()).take(16).collect();
             for k in done_ids {
+                login_ios().lock().unwrap_or_else(|e| e.into_inner()).remove(&k);
                 map.remove(&k);
             }
         }
@@ -915,7 +1101,7 @@ pub(crate) async fn magpie_plugins_login_start(stream: &mut TcpStream, body: &[u
     tokio::spawn(async move {
         let mut cmd = tokio::process::Command::new(&exe);
         cmd.args(["plugin", "login", &provider, &method_for_task])
-            .stdin(std::process::Stdio::null())
+            .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             .kill_on_drop(true);
@@ -934,94 +1120,416 @@ pub(crate) async fn magpie_plugins_login_start(stream: &mut TcpStream, body: &[u
             }
         };
         let pid = child.id();
-
-        let spawn_reader = |r: Option<tokio::process::ChildStdout>, is_err: bool, st_arc: Arc<Mutex<LoginState>>| {
-            tokio::spawn(async move {
-                let Some(r) = r else { return };
-                let mut lines = BufReader::new(r).lines();
-                while let Ok(Some(line)) = lines.next_line().await {
-                    let clean = strip_ansi(&line);
-                    if clean.trim().is_empty() {
-                        continue;
-                    }
-                    let mut st = st_arc.lock().unwrap_or_else(|x| x.into_inner());
-                    extract_urls(&clean, &mut st.urls);
-                    if st.log.len() < 6000 {
-                        st.log.push_str(&clean);
-                        st.log.push('\n');
-                    }
-                    let _ = is_err;
-                }
-            })
-        };
-        let stderr_reader = spawn_reader_stderr(child.stderr.take(), shared.clone());
-        let stdout_reader = spawn_reader(child.stdout.take(), false, shared.clone());
-
-        let waited = tokio::time::timeout(Duration::from_secs(180), child.wait()).await;
-        let (status_str, msg) = match waited {
-            Ok(Ok(s)) if s.success() => ("done", format!("{provider} 登录成功，登录态已保存")),
-            Ok(Ok(s)) => ("failed", format!("登录未完成（退出码 {:?}）。若浏览器流程超时或被取消，可重新点登录", s.code())),
-            Ok(Err(e)) => ("failed", format!("登录进程异常结束: {e}")),
-            Err(_) => {
-                if let Some(p) = pid {
-                    kill_pid_tree(p).await;
-                }
-                ("timeout", "登录超过 180 秒未完成，已自动取消；如已扫码/授权成功可刷新列表确认".to_string())
-            }
-        };
-        let _ = tokio::time::timeout(Duration::from_secs(3), async { let _ = stdout_reader.await; let _ = stderr_reader.await; }).await;
+        if let Some(s) = child.stdin.take() {
+            let io = Arc::new(tokio::sync::Mutex::new(LoginIo { stdin: s, first_answer: String::new() }));
+            login_ios().lock().unwrap_or_else(|e| e.into_inner()).insert(id_for_task.clone(), io);
+        }
         {
             let mut st = shared.lock().unwrap_or_else(|x| x.into_inner());
-            st.status = status_str.to_string();
-            st.message = msg;
+            st.pid = pid;
+        }
+
+        let stdout_reader = spawn_pump(child.stdout.take(), shared.clone());
+        let stderr_reader = spawn_pump(child.stderr.take(), shared.clone());
+
+        let mut ticker = tokio::time::interval(Duration::from_millis(400));
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(600);
+        let timeout_sleep = tokio::time::sleep_until(deadline);
+        tokio::pin!(timeout_sleep);
+        let wait_fut = child.wait();
+        tokio::pin!(wait_fut);
+
+        let mut exit_code: Option<i32> = None;
+        let exit_kind: Option<&'static str> = loop {
+            tokio::select! {
+                res = &mut wait_fut => {
+                    break match res {
+                        Ok(s) if s.success() => Some("done"),
+                        Ok(s) => { exit_code = s.code(); Some("failed") }
+                        Err(_) => Some("failed"),
+                    };
+                }
+                _ = &mut timeout_sleep => {
+                    break Some("timeout");
+                }
+                _ = ticker.tick() => {
+                    check_interactive_prompt(&shared, &method_type, method_keyless, &provider);
+                }
+            }
+        };
+
+        if matches!(exit_kind, Some("timeout")) {
+            let mut st = shared.lock().unwrap_or_else(|x| x.into_inner());
+            st.status = "timeout".to_string();
+        }
+        if let Some(p) = pid {
+            let need_kill = exit_kind == Some("timeout");
+            if need_kill {
+                kill_pid_tree(p).await;
+            }
+        }
+        let _ = tokio::time::timeout(Duration::from_secs(3), async { let _ = stdout_reader.await; let _ = stderr_reader.await; }).await;
+        login_ios().lock().unwrap_or_else(|e| e.into_inner()).remove(&id_for_task);
+
+        {
+            let mut st = shared.lock().unwrap_or_else(|x| x.into_inner());
+            if st.cancelled {
+                st.status = "cancelled".to_string();
+                st.message = "已手动取消登录".to_string();
+            } else if exit_kind == Some("done") {
+                st.status = "done".to_string();
+                st.message = format!("{provider} 登录成功，登录态已保存");
+            } else if exit_kind == Some("timeout") {
+                st.status = "timeout".to_string();
+                st.message = "登录超过 600 秒未完成，已自动取消；若已在网页完成授权可点刷新确认，或重新发起登录".to_string();
+            } else {
+                st.status = "failed".to_string();
+                // 把插件真实报错尾部带给用户（例如「未检测到本机 JoyClaw 客户端登录态…」）
+                let tail_log: String = {
+                    let clean_tail: String = st.log.chars().rev().take(600).collect::<String>().chars().rev().collect();
+                    clean_tail
+                        .lines()
+                        .map(str::trim)
+                        .filter(|l| !l.is_empty() && !l.starts_with("Sign in") && !l.starts_with("http"))
+                        .last()
+                        .unwrap_or("")
+                        .chars()
+                        .take(260)
+                        .collect()
+                };
+                st.message = if !tail_log.is_empty() {
+                    format!("登录未完成（退出码 {:?}）：{tail_log}", exit_code)
+                } else {
+                    format!("登录未完成（退出码 {:?}）。可展开下方日志查看原因后重试", exit_code)
+                };
+            }
+            st.awaiting = Value::Null;
             st.ended_at = Some(now_ms());
         }
-        let _ = id_for_task;
+        tokio::spawn(async {
+            invalidate_list_cache().await;
+        });
     });
 
     json_resp(stream, 200, json!({"ok": true, "taskId": id, "method": method})).await
 }
 
-fn spawn_reader_stderr(r: Option<tokio::process::ChildStderr>, st_arc: Arc<Mutex<LoginState>>) -> tokio::task::JoinHandle<()> {
+fn spawn_pump<R: AsyncRead + Unpin + Send + 'static>(r: Option<R>, st_arc: Arc<Mutex<LoginState>>) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
-        let Some(r) = r else { return };
-        let mut lines = BufReader::new(r).lines();
-        while let Ok(Some(line)) = lines.next_line().await {
-            let clean = strip_ansi(&line);
-            if clean.trim().is_empty() {
-                continue;
-            }
-            let mut st = st_arc.lock().unwrap_or_else(|x| x.into_inner());
-            extract_urls(&clean, &mut st.urls);
-            if st.log.len() < 6000 {
-                st.log.push_str(&clean);
-                st.log.push('\n');
+        let Some(mut r) = r else { return };
+        let mut buf = [0u8; 8192];
+        let mut pending: Vec<u8> = Vec::new();
+        loop {
+            match r.read(&mut buf).await {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    pending.extend_from_slice(&buf[..n]);
+                    let mut clean_total = String::new();
+                    loop {
+                        match std::str::from_utf8(&pending) {
+                            Ok(s) => {
+                                clean_total.push_str(s);
+                                pending.clear();
+                                break;
+                            }
+                            Err(e) => {
+                                let valid = e.valid_up_to();
+                                if valid > 0 {
+                                    if let Ok(s) = std::str::from_utf8(&pending[..valid]) {
+                                        clean_total.push_str(s);
+                                    }
+                                    pending.drain(..valid);
+                                }
+                                match e.error_len() {
+                                    Some(bad_len) => {
+                                        clean_total.push('�');
+                                        if bad_len <= pending.len() {
+                                            pending.drain(..bad_len);
+                                        } else {
+                                            pending.clear();
+                                            break;
+                                        }
+                                    }
+                                    None => break,
+                                }
+                            }
+                        }
+                    }
+                    if clean_total.is_empty() {
+                        continue;
+                    }
+                    let clean = strip_ansi(&clean_total);
+                    let mut new_urls: Vec<String> = Vec::new();
+                    let mut msg_note: Option<String> = None;
+                    let mut open_target: Option<String> = None;
+                    {
+                        let mut st = st_arc.lock().unwrap_or_else(|x| x.into_inner());
+                        extract_urls(&clean, &mut st.urls);
+                        for line in clean.split(['\n', '\r']) {
+                            if !line.contains("http") {
+                                continue;
+                            }
+                            let mut lurls: Vec<String> = Vec::new();
+                            extract_urls(line, &mut lurls);
+                            for u in lurls {
+                                if !new_urls.contains(&u) {
+                                    new_urls.push(u.clone());
+                                }
+                                // 若 Magpie 自身标记 opened=true 未弹窗（或浏览器被拦截），仅对明确的登录链接兜底打开一次。
+                                if st.auto_opened.is_none()
+                                    && looks_like_login_url(&u, line)
+                                    && (line.to_ascii_lowercase().contains("go to") || line.to_ascii_lowercase().contains("open this"))
+                                {
+                                    st.auto_opened = Some(u.clone());
+                                    open_target = Some(u.clone());
+                                    msg_note = Some("已为你打开系统默认浏览器（如未看到浏览器窗口，也可点击下方链接/按钮）".to_string());
+                                }
+                            }
+                        }
+                        st.log.push_str(&clean);
+                        if st.log.len() > 14_000 {
+                            let keep: String = st.log.chars().rev().take(11_000).collect::<String>().chars().rev().collect();
+                            st.log = keep;
+                        }
+                        st.tail.push_str(&clean);
+                        if let Some(pos) = st.tail.rfind(['\n', '\r']) {
+                            st.tail = st.tail[pos + 1..].to_string();
+                        }
+                        if st.tail.chars().count() > 320 {
+                            st.tail = st.tail.chars().rev().take(320).collect::<String>().chars().rev().collect();
+                        }
+                        st.last_output_ms = now_ms();
+                        if let Some(m) = msg_note {
+                            st.message = m;
+                        }
+                    }
+                    if let Some(u) = open_target {
+                        let _ = open_url_in_browser(&u);
+                    }
+                }
             }
         }
     })
 }
 
-/// GET /api/magpie-plugins/login-status?id=...
+/// 空闲 1s 左右时从输出尾段推断 CLI 正在等待的 stdin 输入，转成面板表单。
+fn check_interactive_prompt(st_arc: &Arc<Mutex<LoginState>>, method_type: &str, method_keyless: bool, provider: &str) {
+    let mut st = st_arc.lock().unwrap_or_else(|x| x.into_inner());
+    if st.status != "running" || st.cancelled || !st.awaiting.is_null() {
+        return;
+    }
+    let now = now_ms();
+    let quiet_ms = now.saturating_sub(st.last_output_ms);
+    if quiet_ms < 1100 {
+        return;
+    }
+    let tail_trim = st.tail.trim().to_string();
+    let tail_low = tail_trim.to_ascii_lowercase();
+    if tail_low.ends_with("code:") {
+        st.awaiting = json!({
+            "kind": "code",
+            "prompt": "粘贴浏览器页面显示的授权码（Code）后提交",
+            "secret": false,
+            "hint": "授权码只在本次登录有效；提交后无需按回车，直接点「提交」",
+        });
+        return;
+    }
+    if !tail_trim.is_empty() {
+        // 排除 spinner / 纯状态提示残留：只认本任务开始后或上次作答后有新输出的尾段
+        let has_new_output = st.log.len() != st.answered_log_len;
+        if !has_new_output || tail_trim.chars().any(|c| ('\u{2800}'..='\u{28ff}').contains(&c)) {
+            return;
+        }
+        // 过滤纯提示说明（如 instructions 尾段）误判为提问：必须像提示语（不以句号结尾的完整句也可作为 label）
+        let looks_secret = tail_low.contains("key")
+            || tail_low.contains("token")
+            || tail_low.contains("password")
+            || tail_low.contains("secret")
+            || tail_low.contains("pat")
+            || tail_low.contains("ptkey")
+            || tail_trim.contains("密钥")
+            || tail_trim.contains("密码")
+            || tail_trim.contains("令牌");
+        st.awaiting = json!({
+            "kind": "text",
+            "prompt": tail_trim.chars().take(220).collect::<String>(),
+            "secret": looks_secret,
+            "hint": "按提示输入后点「提交」（支持多行 JSON/密钥，会自动合并为单行）",
+        });
+        return;
+    }
+    // api 类型在非 keyless 下，所有 prompts 之后会静默调用 secret("key") 读一行（无提示输出）
+    if method_type == "api" && !method_keyless && !st.asked_silent_key {
+        if now.saturating_sub(st.started_at) >= 2500 && quiet_ms >= 1600 {
+            st.asked_silent_key = true;
+            st.awaiting = json!({
+                "kind": "key",
+                "prompt": format!("{provider} · API Key 密钥提交确认"),
+                "secret": true,
+                "hint": "若上一步已填过 API Key，留空直接点「提交」即可沿用上一项；否则请填入该渠道的 API Key",
+            });
+        }
+    }
+}
+
+/// POST /api/magpie-plugins/login-input {id, input} → 向登录子进程 stdin 写入一行答案。
+pub(crate) async fn magpie_plugins_login_input(stream: &mut TcpStream, body: &[u8]) -> anyhow::Result<()> {
+    let req: Value = match serde_json::from_slice(body) {
+        Ok(v) => v,
+        Err(_) => return json_resp(stream, 400, bad_request("body 非法 JSON", None)).await,
+    };
+    let id = req.get("id").and_then(Value::as_str).unwrap_or("").trim().to_string();
+    let raw_input = req.get("input").and_then(Value::as_str).unwrap_or("");
+    if raw_input.chars().count() > 80_000 {
+        return json_resp(stream, 400, bad_request("输入内容过长（上限 80000 字符）", Some("input"))).await;
+    }
+    let (task, io) = {
+        let map = login_tasks().lock().unwrap_or_else(|e| e.into_inner());
+        let io_map = login_ios().lock().unwrap_or_else(|e| e.into_inner());
+        (map.get(&id).cloned(), io_map.get(&id).cloned())
+    };
+    let (Some(task), Some(io)) = (task, io) else {
+        return json_resp(stream, 404, json!({"ok": false, "error": {"code": "K404", "message": "登录任务已结束或不存在，请重新发起登录"}})).await;
+    };
+    let not_running = {
+        let st = task.lock().unwrap_or_else(|e| e.into_inner());
+        if st.status != "running" { Some(st.status.clone()) } else { None }
+    };
+    if let Some(st_status) = not_running {
+        return json_resp(stream, 409, bad_request(format!("登录任务当前状态为 {st_status}，无法继续输入"), None)).await;
+    }
+    let mut io_guard = io.lock().await;
+    let kind = task.lock().unwrap_or_else(|e| e.into_inner()).awaiting.get("kind").and_then(Value::as_str).unwrap_or("text").to_string();
+    let mut value = sanitize_login_input(raw_input);
+    if kind == "key" && value.is_empty() {
+        if !io_guard.first_answer.is_empty() {
+            value = io_guard.first_answer.clone();
+        } else {
+            value = task.lock().unwrap_or_else(|e| e.into_inner()).method.clone();
+        }
+    }
+    let write_res = async {
+        io_guard.stdin.write_all(value.as_bytes()).await?;
+        io_guard.stdin.write_all(b"\n").await?;
+        io_guard.stdin.flush().await
+    }
+    .await;
+    if let Err(e) = write_res {
+        return json_resp(stream, 500, bad_request(format!("写入登录输入失败（子进程可能已退出）：{e}"), None)).await;
+    }
+    if io_guard.first_answer.is_empty() && !value.is_empty() {
+        io_guard.first_answer = value.chars().take(4000).collect();
+    }
+    drop(io_guard);
+
+    {
+        let mut st = task.lock().unwrap_or_else(|e| e.into_inner());
+        st.tail.clear();
+        st.log.push_str("\n[已提交一项输入]\n");
+        st.answered_log_len = st.log.len();
+        st.last_output_ms = now_ms();
+        st.awaiting = Value::Null;
+        st.message = "已提交输入，正在处理（若校验未通过会在下方日志显示原因并重新询问）…".to_string();
+    }
+    json_resp(stream, 200, json!({"ok": true})).await
+}
+
+/// POST /api/magpie-plugins/login-open {id?, url?} → 用系统默认浏览器打开登录页。
+pub(crate) async fn magpie_plugins_login_open(stream: &mut TcpStream, body: &[u8]) -> anyhow::Result<()> {
+    let req: Value = serde_json::from_slice(body).unwrap_or_else(|_| json!({}));
+    let mut url = req.get("url").and_then(Value::as_str).unwrap_or("").trim().to_string();
+    if url.is_empty() {
+        let id = req.get("id").and_then(Value::as_str).unwrap_or("").trim().to_string();
+        let map = login_tasks().lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(t) = map.get(&id) {
+            let st = t.lock().unwrap_or_else(|e| e.into_inner());
+            url = st.urls.first().cloned().unwrap_or_default();
+        }
+    }
+    match open_url_in_browser(&url) {
+        Ok(()) => json_resp(stream, 200, json!({"ok": true})).await,
+        Err(e) => json_resp(stream, 400, bad_request(e, Some("url"))).await,
+    }
+}
+
+/// POST /api/magpie-plugins/login-cancel {id} → 终止后台登录任务并清理子进程树。
+pub(crate) async fn magpie_plugins_login_cancel(stream: &mut TcpStream, body: &[u8]) -> anyhow::Result<()> {
+    let req: Value = serde_json::from_slice(body).unwrap_or_else(|_| json!({}));
+    let id = req.get("id").and_then(Value::as_str).unwrap_or("").trim().to_string();
+    let task = login_tasks().lock().unwrap_or_else(|e| e.into_inner()).get(&id).cloned();
+    let Some(task) = task else {
+        return json_resp(stream, 404, json!({"ok": false, "error": {"code": "K404", "message": "登录任务不存在"}})).await;
+    };
+    let pid = {
+        let mut st = task.lock().unwrap_or_else(|e| e.into_inner());
+        st.cancelled = true;
+        st.awaiting = Value::Null;
+        st.pid
+    };
+    login_ios().lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+    if let Some(p) = pid {
+        kill_pid_tree(p).await;
+    }
+    {
+        let mut st = task.lock().unwrap_or_else(|e| e.into_inner());
+        if st.status == "running" {
+            st.status = "cancelled".to_string();
+            st.message = "已手动取消登录".to_string();
+            st.ended_at = Some(now_ms());
+        }
+    }
+    json_resp(stream, 200, json!({"ok": true})).await
+}
+
+/// GET /api/magpie-plugins/login-status?id=... 或 ?provider=...
 pub(crate) async fn magpie_plugins_login_status(stream: &mut TcpStream, query: &str) -> anyhow::Result<()> {
     let q = parse_query(query);
     let id = q.get("id").cloned().unwrap_or_default();
+    let provider_q = q.get("provider").cloned().unwrap_or_default();
     let task = {
         let map = login_tasks().lock().unwrap_or_else(|e| e.into_inner());
-        map.get(&id).cloned()
+        if !id.is_empty() {
+            map.get(&id).cloned()
+        } else if !provider_q.is_empty() {
+            let mut running: Option<(u64, Arc<Mutex<LoginState>>)> = None;
+            let mut latest: Option<(u64, Arc<Mutex<LoginState>>)> = None;
+            for t in map.values() {
+                let (p, st_status, started) = {
+                    let st = t.lock().unwrap_or_else(|e| e.into_inner());
+                    (st.provider.clone(), st.status.clone(), st.started_at)
+                };
+                if p == provider_q {
+                    if latest.as_ref().map(|(ts, _)| started >= *ts).unwrap_or(true) {
+                        latest = Some((started, t.clone()));
+                    }
+                    if st_status == "running" && running.as_ref().map(|(ts, _)| started >= *ts).unwrap_or(true) {
+                        running = Some((started, t.clone()));
+                    }
+                }
+            }
+            running.or(latest).map(|(_, t)| t)
+        } else {
+            None
+        }
     };
     match task {
         Some(t) => {
             let body = {
                 let st = t.lock().unwrap_or_else(|e| e.into_inner());
+                let log_tail: String = st.log.chars().rev().take(5000).collect::<String>().chars().rev().collect();
                 json!({
                     "ok": true,
                     "id": st.id,
                     "provider": st.provider,
                     "method": st.method,
+                    "methodType": st.method_type,
                     "status": st.status,
                     "urls": st.urls,
                     "message": st.message,
-                    "log": st.log.chars().take(1200).collect::<String>(),
+                    "log": log_tail,
+                    "awaiting": st.awaiting,
+                    "autoOpenedUrl": st.auto_opened,
                     "startedAt": st.started_at,
                     "endedAt": st.ended_at,
                 })
@@ -1066,12 +1574,38 @@ mod tests {
         assert!(!valid_provider_id("-bad"));
         let p = json!({
             "methods": [
-                {"label": "API key", "placeholder": "sk-..."},
+                {"label": "API key", "type": "api", "placeholder": "sk-..."},
                 {"label": "WorkBuddy account (browser)", "type": "oauth"}
             ]
         });
         assert_eq!(pick_method(&p, None).unwrap(), "WorkBuddy account (browser)");
-        assert!(pick_method(&p, Some("API key")).is_err());
+        // 密钥类方式现在也支持面板交互输入，允许显式指定
+        assert_eq!(pick_method(&p, Some("API key")).unwrap(), "API key");
+        assert_eq!(method_kind(&json!({"label": "API key", "type": "api"})), "api");
+
+        // JoyClaw 形态：无 browser 方法，默认不选本机导入（避免误以为没弹网页），且允许指定 API Key 方式
+        let joy = json!({
+            "methods": [
+                {"label": "从本机 JoyClaw 客户端导入（推荐）", "type": "oauth"},
+                {"label": "粘贴 ptKey / 上传配置文件登录", "type": "api"},
+                {"label": "粘贴 JoyClaw API Key（免客户端）", "type": "api"}
+            ]
+        });
+        assert_eq!(method_kind(&joy["methods"][0]), "local-import");
+        assert_eq!(pick_method(&joy, None).unwrap(), "粘贴 ptKey / 上传配置文件登录");
+        assert_eq!(pick_method(&joy, Some("粘贴 JoyClaw API Key（免客户端）")).unwrap(), "粘贴 JoyClaw API Key（免客户端）");
+        assert!(pick_method(&joy, Some("--evil")).is_err());
+        assert!(pick_method(&joy, Some("不存在的方式")).is_err());
+    }
+
+    #[test]
+    fn input_and_url_helpers() {
+        assert_eq!(sanitize_login_input("  {\n  \"ptKey\": \"abc\"\n}\n"), "{   \"ptKey\": \"abc\" }");
+        assert_eq!(sanitize_login_input("abc\0def"), "abcdef");
+        assert!(looks_like_login_url("https://passport.jd.com/oauth?x=1", ""));
+        assert!(looks_like_login_url("https://example.com/abc123", "Sign in in your browser, go to:"));
+        assert!(!looks_like_login_url("file:///C:/evil.exe", ""));
+        assert!(!looks_like_login_url("https://agentrs.jd.com/api/config", "错误：请求接口失败"));
     }
 
     #[test]

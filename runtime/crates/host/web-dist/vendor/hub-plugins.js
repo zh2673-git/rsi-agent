@@ -43,7 +43,21 @@
     checkinLines: [],
     flash: "",
     flashErr: false,
+    loginBoxes: new Map(),
+    agBuilder: null,
+    rootEl: null,
+    overviewGen: 0,
   };
+
+  function activeMpRoot() {
+    return mp.rootEl && document.body.contains(mp.rootEl) ? mp.rootEl : null;
+  }
+
+  function ui() { return window.RSI_MagpieUI || null; }
+
+  function notifyMagpieChanged(provider) {
+    window.dispatchEvent(new CustomEvent("rsi:magpie-changed", { detail: { provider: provider || "", source: "hub" } }));
+  }
 
   function netBadge(net, label) {
     const cls = net === "direct" ? "mp-badge mp-b-green" : (net === "proxy" ? "mp-badge mp-b-warn" : "mp-badge");
@@ -90,26 +104,35 @@
   }
 
   function providerBlock(p) {
-    const usableMs = (p.methods || []).filter((m) => m.usable);
+    const u = ui();
+    const usableMs = (p.methods || []).filter((m) => m.usable !== false);
+    const defIdx = u ? u.defaultMethodIndex(usableMs) : 0;
+    const defM = usableMs[defIdx] || usableMs[0] || null;
+    const hasWebOAuth = usableMs.some((m) => m.kind === "browser" || m.kind === "oauth");
     const methodSel = usableMs.length
-      ? `<select class="mp-method-sel" data-mp-method-for="${esc(p.id)}" aria-label="登录方式">${usableMs.map((m) => `<option value="${esc(m.label)}">${esc(m.label.length > 34 ? m.label.slice(0, 34) + "…" : m.label)}</option>`).join("")}</select>`
+      ? `<select class="mp-method-sel" data-mp-method-for="${esc(p.id)}" aria-label="登录方式">${usableMs.map((m, i) => `<option value="${esc(m.label)}" title="${esc(u ? m.label + "\n" + u.methodTip(m) : m.label)}" ${i === defIdx ? "selected" : ""}>${esc(u ? u.methodOptionLabel(m) : m.label)}</option>`).join("")}</select>`
       : "";
-    const sample = (p.sampleModels || []).slice(0, 6).map((id) => `<code class="mp-model-chip">${esc(id)}</code>`).join("");
-    return `<div class="mp-prov-row">
+    const sample = (p.sampleModels || []).slice(0, 6).map((id) => `<code class="mp-model-chip" title="${esc(p.id)}/${esc(id)}">${u ? u.modelLogo(id, p.id, "mico mp-chip-ico") : ""}<span>${esc(id)}</span></code>`).join("");
+    const logo = u ? u.providerLogo(p.id, p.icon || "", p.name || p.id, "vico mp-pico") : "";
+    return `<div class="mp-prov-row" data-mp-prov-row="${esc(p.id)}">
       <div class="mp-prov-head">
+        ${logo}
         <b>${esc(p.id)}</b><span class="mp-prov-name">${esc(p.name || "")}</span>
         <span class="mp-badge ${p.signedIn ? "mp-b-green" : "mp-b-dim"}">${p.signedIn ? "已登录" : "未登录/部分未登录"}</span>
         ${p.checkin ? '<span class="mp-badge">支持签到</span>' : ""}
+        ${usableMs.length && !hasWebOAuth ? '<span class="mp-badge mp-b-warn" title="该渠道插件未提供浏览器网页 OAuth 登录；请选择本机客户端导入或粘贴 ptKey / API Key 方式">无网页登录</span>' : ""}
         <span class="mp-prov-meta">${p.modelCount || 0} 个声明模型（免费 ${p.freeModelCount || 0}）</span>
       </div>
       ${p.api ? `<div class="mp-prov-api">${esc(p.api)}</div>` : ""}
       ${sample ? `<div class="mp-model-samples">${sample}</div>` : ""}
       <div class="mp-prov-btns">
         ${methodSel}
-        <button type="button" class="mp-btn mp-b-accent" data-mp-login="${esc(p.id)}" ${usableMs.length ? "" : "disabled"} title="${usableMs.length ? "后台启动浏览器登录，提取出的链接可直接点" : "该 provider 只能到终端手动登录或粘贴 API Key"}">登录 / 重登</button>
+        <button type="button" class="mp-btn mp-b-accent" data-mp-login="${esc(p.id)}" ${usableMs.length ? "" : "disabled"} title="${usableMs.length ? "在当前渠道下方卡片内完成登录（网页自动打开浏览器；密钥/本机导入按提示填写）" : "该 provider 未声明可用登录方式"}">登录 / 重登</button>
         <button type="button" class="mp-btn" data-mp-logout="${esc(p.id)}" title="调用 magpie plugin logout 清除该 provider 登录态">退出登录</button>
         ${!usableMs.length ? `<span class="mp-prov-tip">终端执行：<code>magpie plugin login ${esc(p.id)}</code></span>` : ""}
       </div>
+      ${usableMs.length && defM ? `<div class="mp-prov-mtip" data-mp-mtip="${esc(p.id)}">${esc(u ? u.methodTip(defM) : "")}</div>` : ""}
+      <div class="mp-lslot" data-mp-lslot="${esc(p.id)}"></div>
     </div>`;
   }
 
@@ -120,13 +143,15 @@
     const note = cur ? cur.note : "";
     const net = cur ? netBadge(cur.network, cur.networkLabel) : "";
     const specDisabled = it.enabled ? "" : " mp-card-off";
+    const firstProv = (it.providers || [])[0] || {};
+    const cardLogo = ui() ? ui().pluginLogo(it.pkg, firstProv.id, firstProv.icon || "", title, "vico mp-card-logo-i") : "";
     const provSummary = (it.providers || []).map((p) => esc(p.id)).join("、") || (it.providerIds || []).map(esc).join("、") || "（未提供 provider）";
     const moreProv = (it.providers || []).length > 1 || !(it.providers || []).length
       ? `<details class="mp-provs"><summary>查看各 provider 与模型明细（${(it.providers || []).length || (it.providerIds || []).length} 个）</summary>${(it.providers || []).map(providerBlock).join("") || `<div class="mp-prov-tip">关联渠道：${provSummary}</div>`}</details>`
       : `<div class="mp-provs">${(it.providers || []).map(providerBlock).join("")}</div>`;
     return `<div class="mp-card${specDisabled}" data-mp-card="${esc(it.pkg)}">
       <div class="mp-card-top">
-        <div class="mp-card-title">${esc(title)}</div>
+        <div class="mp-card-title">${cardLogo}<span>${esc(title)}</span></div>
         <span class="mp-badge ${it.enabled ? "mp-b-green" : "mp-b-dim"}">${it.enabled ? "已启用" : "已停用"}</span>
         ${net}
         ${cur && cur.checkinLabel ? `<span class="mp-badge mp-b-info">${esc(cur.checkinLabel)}</span>` : ""}
@@ -149,9 +174,10 @@
   }
 
   function curatedCard(c) {
+    const cLogo = ui() ? ui().pluginLogo(c.pkg, "", "", c.title, "vico mp-card-logo-i") : "";
     return `<div class="mp-card mp-cur-card">
       <div class="mp-card-top">
-        <div class="mp-card-title">${esc(c.title)}</div>
+        <div class="mp-card-title">${cLogo}<span>${esc(c.title)}</span></div>
         ${netBadge(c.network, c.networkLabel)}
       </div>
       <div class="mp-pkg">${esc(c.pkg)}</div>
@@ -220,63 +246,74 @@
       ckBox.hidden = !mp.checkinLines.length;
       ckBox.textContent = mp.checkinLines.join("\n");
     }
+    // 把缓存的登录面板 DOM 挂回对应渠道卡片的槽位（innerHTML 重绘不丢正在输入的内容）。
+    for (const [pid, lbox] of mp.loginBoxes.entries()) {
+      const slot = root.querySelector(`[data-mp-lslot="${CSS.escape(pid)}"]`);
+      if (slot && lbox.el.parentNode !== slot) slot.appendChild(lbox.el);
+    }
   }
 
   function renderLoginBanner(root) {
+    // 顶部横幅保留 DOM 兼容（CSS 契约要求保留 [hidden] 规则），实际登录状态直接显示在各渠道卡片内。
     const box = root.querySelector("[data-mp-login-banner]");
-    if (!box) return;
-    if (!mp.loginTaskId) {
-      box.hidden = true;
-      box.innerHTML = "";
-      return;
-    }
-    box.hidden = false;
-    box.innerHTML = `<div class="mp-login-running">正在准备登录任务…</div>`;
+    if (box) { box.hidden = true; box.innerHTML = ""; }
   }
 
-  async function pollLogin(root) {
-    if (!mp.loginTaskId) return;
-    try {
-      const v = await apiJson("GET", "/api/magpie-plugins/login-status?id=" + encodeURIComponent(mp.loginTaskId));
-      if (!mp.mounted || !mp.loginTaskId) return;
-      const box = root.querySelector("[data-mp-login-banner]");
-      if (!box) return;
-      box.hidden = false;
-      const running = v.status === "running";
-      const cls = v.status === "done" ? "mp-login-done" : (running ? "mp-login-running" : "mp-login-fail");
-      const links = (v.urls || []).map((u, i) => `<a class="mp-login-link" href="${esc(u)}" target="_blank" rel="noopener noreferrer">${i === 0 ? "点此打开登录页（若浏览器未自动弹出）" : "备用链接 " + (i + 1)} ↗</a>`).join("");
-      box.innerHTML = `<div class="${cls}">
-        <div class="mp-login-head"><b>${esc(v.provider)} 登录</b><span>${running ? "进行中…" : (v.status === "done" ? "已完成" : "未成功")}</span><button type="button" class="mp-btn mp-btn-sm" data-mp-login-close="1">收起</button></div>
-        <div class="mp-login-msg">${esc(v.message || "")}</div>
-        ${links ? `<div class="mp-login-links">${links}</div>` : ""}
-        ${v.log ? `<pre class="mp-login-log">${esc(v.log.slice(-500))}</pre>` : ""}
-      </div>`;
-      if (!running) {
-        if (mp.loginTimer) { clearInterval(mp.loginTimer); mp.loginTimer = null; }
-        mp.loginTaskId = null;
-        if (v.status === "done") {
-          toast(v.message || "登录成功");
-          loadOverview(root, true);
+  function getHubLoginBox(root, provider) {
+    if (mp.loginBoxes.has(provider)) return mp.loginBoxes.get(provider);
+    if (!ui()) return null;
+    const lbox = ui().createLoginBox({
+      provider,
+      label: provider,
+      onSettled: (st) => {
+        if (st.status === "done") {
+          toast(`${provider} 登录成功，正在刷新插件与模型目录…`);
+          apiJson("POST", "/api/magpie-plugins/action", { action: "refresh_models" }).catch(() => {});
+          if (typeof window.autoSyncModels === "function") {
+            try { window.autoSyncModels().catch(() => {}); } catch (_) {}
+          }
         }
-      }
-    } catch (e) {
-      // 单次轮询失败不打断
-    }
+        notifyMagpieChanged(provider);
+        if (mp.mounted && document.body.contains(root)) loadOverview(root, true);
+      },
+    });
+    mp.loginBoxes.set(provider, lbox);
+    return lbox;
   }
 
   async function startLogin(root, provider) {
     if (mp.busyAction) return toast("正有安装/卸载操作在进行，请稍候", true);
+    if (!ui()) return toast("登录组件未加载，请刷新页面", true);
     const sel = root.querySelector(`[data-mp-method-for="${CSS.escape(provider)}"]`);
-    const method = sel ? sel.value : undefined;
+    let method = sel && sel.value ? sel.value : undefined;
+    let mObj = null;
+    for (const it of ((mp.overview && mp.overview.installed) || [])) {
+      const p = (it.providers || []).find((x) => x.id === provider);
+      if (p && Array.isArray(p.methods)) {
+        mObj = p.methods.find((m) => m.label === method) || ui().defaultMethod(p.methods);
+        break;
+      }
+    }
+    if (!method && mObj) method = mObj.label;
+    const lbox = getHubLoginBox(root, provider);
+    // 若卡片是折叠 details 包着的，先帮用户展开，让登录框看得见
+    const rowEl = root.querySelector(`[data-mp-prov-row="${CSS.escape(provider)}"]`);
+    if (rowEl) {
+      let anc = rowEl.parentElement;
+      while (anc && anc !== root) {
+        if (anc.tagName === "DETAILS") anc.open = true;
+        anc = anc.parentElement;
+      }
+    }
     try {
-      const v = await apiJson("POST", "/api/magpie-plugins/login", { provider, method });
-      if (!v.ok) throw new Error((v.error && v.error.message) || "启动登录失败");
-      mp.loginTaskId = v.taskId;
-      renderLoginBanner(root);
-      pollLogin(root);
-      if (mp.loginTimer) clearInterval(mp.loginTimer);
-      mp.loginTimer = setInterval(() => pollLogin(root), 1500);
-      toast(`已启动 ${provider} 登录（方式：${v.method || method || "自动"}），请留意弹出的浏览器窗口`);
+      await lbox.start(method);
+      const slot = root.querySelector(`[data-mp-lslot="${CSS.escape(provider)}"]`);
+      if (slot) slot.appendChild(lbox.el);
+      if (lbox.el.scrollIntoView) lbox.el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      const tip = (mObj && mObj.kind === "local-import") ? "正在读取本机客户端登录态（此方式不弹网页，结果会直接显示在渠道卡片内）"
+        : (mObj && mObj.kind === "api") ? "已启动密钥登录（不弹网页），请在渠道卡片内按提示依次填入内容"
+        : "已启动网页登录：会自动打开系统浏览器；若未弹出，点卡片内「在系统浏览器打开登录页」按钮";
+      toast(`${provider}：${tip}`);
     } catch (e) {
       toast(e.message, true);
       mp.flash = "登录启动失败：" + e.message;
@@ -316,6 +353,10 @@
         }
         mp.flashErr = false;
         toast(`${label || payload.action} 成功${extra}`);
+        if (payload.action === "add") {
+          toast("插件已装好：直接在上方新渠道卡片点「登录 / 重登」，或到「设置 → 本地网关」登录（两边自动同步）");
+        }
+        notifyMagpieChanged("");
         if (typeof window.autoSyncModels === "function") {
           try { window.autoSyncModels().catch(() => {}); } catch (_) {}
         }
@@ -334,23 +375,33 @@
   }
 
   async function loadOverview(root, force) {
-    if (mp.loading) return;
+    if (mp.loading) {
+      // 面板可能在请求进行中重挂载：立即用缓存画一次，等当前请求结束后统一画到最新挂载根
+      if (mp.overview) renderMpLists(activeMpRoot() || root);
+      return;
+    }
     mp.loading = true;
-    renderMpLists(root);
+    const gen = ++mp.overviewGen;
+    renderMpLists(activeMpRoot() || root);
     try {
       const v = await apiJson("GET", "/api/magpie-plugins" + (force ? "?refresh=1" : ""));
-      if (!mp.mounted || !document.body.contains(root)) return;
-      mp.overview = v;
-      if (!v.ok && v.error && !v.magpieFound) {
-        mp.flash = v.error;
-        mp.flashErr = true;
+      // overview 是全局缓存，不因旧 DOM 根被替换而丢弃；只有最新一代请求才覆盖
+      if (gen === mp.overviewGen) {
+        mp.overview = v;
+        if (!v.ok && v.error && !v.magpieFound) {
+          mp.flash = v.error;
+          mp.flashErr = true;
+        }
       }
     } catch (e) {
-      mp.flash = "加载插件列表失败：" + e.message;
-      mp.flashErr = true;
+      if (gen === mp.overviewGen) {
+        mp.flash = "加载插件列表失败：" + e.message;
+        mp.flashErr = true;
+      }
     } finally {
       mp.loading = false;
-      if (mp.mounted && document.body.contains(root)) renderMpLists(root);
+      const target = activeMpRoot();
+      if (target && mp.overview) renderMpLists(target);
     }
   }
 
@@ -386,8 +437,49 @@
 
       <h3 class="mp-sec-h">精选推荐（未安装） <small>2026-12-28 实测口径；额度与风控限制已如实标出</small></h3>
       <div class="mp-grid" data-mp-curated></div>
+
+      <h3 class="mp-sec-h">自定义 Auto 路由组 <small>搜索模型 → 勾选各平台模型 → 自由取名（如 deepseek-4.1-flash）→ 后台跨平台自动路由</small></h3>
+      <div class="mp-ag-panel" data-mp-autobuilder></div>
     `;
     mount.appendChild(root);
+    if (ui()) {
+      if (!mp.agBuilder) {
+        const holder = document.createElement("div");
+        mp.agBuilder = ui().createAutoGroupBuilder(holder, {
+          showGroupList: true,
+          onCreated: async (publicId) => {
+            if (typeof window.autoSyncModels === "function") {
+              try { await window.autoSyncModels(publicId); } catch (_) {}
+            }
+            if (typeof window.RSI_PICK_MODEL === "function") window.RSI_PICK_MODEL(publicId);
+            toast(`已创建路由组 ${publicId} 并设为当前模型选择（在「设置 → 大模型」点保存后长期生效）`);
+          },
+          onPick: (id) => {
+            if (typeof window.RSI_PICK_MODEL === "function") window.RSI_PICK_MODEL(id);
+            toast(`已把模型选择切到 ${id}（在「设置 → 大模型」点保存后长期生效）`);
+          },
+        });
+        mp.agBuilderRoot = holder.firstElementChild;
+      }
+      const agSlot = root.querySelector("[data-mp-autobuilder]");
+      if (agSlot && mp.agBuilderRoot) agSlot.appendChild(mp.agBuilderRoot);
+    }
+
+    root.addEventListener("change", (e) => {
+      const t = e.target;
+      if (!t || !t.getAttribute || t.getAttribute("data-mp-method-for") === null) return;
+      const pid = t.getAttribute("data-mp-method-for");
+      const mtip = root.querySelector(`[data-mp-mtip="${CSS.escape(pid)}"]`);
+      if (!mtip || !ui()) return;
+      for (const it of ((mp.overview && mp.overview.installed) || [])) {
+        const p = (it.providers || []).find((x) => x.id === pid);
+        if (p) {
+          const m = (p.methods || []).find((x) => x.label === t.value) || ui().defaultMethod(p.methods);
+          mtip.textContent = ui().methodTip(m);
+          break;
+        }
+      }
+    });
 
     root.addEventListener("click", async (e) => {
       const t = e.target.closest("button");
@@ -458,15 +550,18 @@
         return;
       }
       if (t.getAttribute("data-mp-login-close")) {
-        if (mp.loginTimer) { clearInterval(mp.loginTimer); mp.loginTimer = null; }
-        mp.loginTaskId = null;
         renderLoginBanner(root);
       }
     });
 
+    mp.rootEl = root;
+    if (mp.overview) renderMpLists(root);
     loadOverview(root, false);
     return () => {
-      mp.mounted = false;
+      if (mp.rootEl === root) {
+        mp.rootEl = null;
+        mp.mounted = false;
+      }
       if (mp.loginTimer) { clearInterval(mp.loginTimer); mp.loginTimer = null; }
     };
   }

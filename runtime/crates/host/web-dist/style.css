@@ -642,6 +642,7 @@
     background: var(--bg); border-left: 1px solid var(--border); transition: right .22s ease;
     display: flex; flex-direction: column; z-index: 20; box-shadow: var(--shadow); }
   #drawer.open { right: 0; }
+  #drawer[hidden] { display: none !important; }
   #drawer .dhead { display: flex; align-items: center; padding: 14px 18px; border-bottom: 1px solid var(--border-soft); font-weight: 600; }
   #drawer .dhead .close { margin-left: auto; cursor: pointer; color: var(--muted); background: none; border: none; font-size: 17px; }
   #drawer .tabs { display: flex; border-bottom: 1px solid var(--border-soft); }
@@ -3635,6 +3636,119 @@ details.ev.exec-chain > .ec-body > * { margin: 0; }
 /* 1. 模型级品牌 Logo（彩色来自内联 --ico-c，必须用当前选择器显式接 fill） */
 .mico { width: 16px; height: 16px; border-radius: 4px; flex: 0 0 auto; fill: var(--ico-c, currentColor); color: var(--ico-c, currentColor); vertical-align: middle; }
 .mico-mono { display: inline-flex; align-items: center; justify-content: center; color: #fff; font-size: 10px; font-weight: 700; line-height: 1; letter-spacing: 0; }
+.provider-img-logo { object-fit: contain; background: #fff; border-radius: 4px; display: inline-block; }
+
+/* ── 设置 → 本地网关 渠道卡片（与扩展共用 Magpie 数据源与登录引擎） ─────────── */
+.up-channels { display: grid; grid-template-columns: 1fr; gap: 8px; margin-bottom: 10px; width: 100%; }
+.up-ch-card { background: var(--paper); border: 1px solid var(--border-soft); border-radius: var(--radius); padding: 10px 11px; }
+.up-ch-head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.up-ch-logo { width: 20px; height: 20px; flex: 0 0 auto; border-radius: 5px; }
+.up-ch-name { font-size: 13px; }
+.up-ch-id { font-size: 11px; color: var(--muted); font-family: ui-monospace, Consolas, monospace; }
+.up-ch-badge { font-size: 10.5px; padding: 1px 7px; border-radius: 99px; background: var(--card); color: var(--muted); }
+.up-ch-badge.ok { background: rgba(61,138,95,.12); color: var(--ok); }
+.up-ch-mcnt { margin-left: auto; font-size: 11px; color: var(--muted); }
+.up-ch-sel { width: 100%; margin-top: 8px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 7px; background: var(--card); color: var(--text); font-size: 12px; }
+.up-ch-tip { font-size: 11.5px; color: var(--muted); line-height: 1.55; margin-top: 5px; }
+.up-ch-btns { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.up-ch-login-slot { margin-top: 4px; }
+.up-acc-subhead { font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 4px; }
+
+/* ── Magpie 共享组件（登录框 + Auto 构建器，设置与扩展双端复用） ────────────── */
+.mbu-btn { padding: 4px 10px; border: 1px solid var(--border); border-radius: 7px; background: var(--paper); color: var(--text); font-size: 12px; cursor: pointer; line-height: 1.4; transition: background .15s, opacity .15s; }
+.mbu-btn:hover:not(:disabled) { background: var(--card); }
+.mbu-btn:disabled { opacity: .5; cursor: default; }
+.mbu-btn-accent { background: var(--accent); color: #fff; border-color: transparent; }
+.mbu-btn-accent:hover:not(:disabled) { background: var(--accent-2); }
+.mbu-btn-danger { color: var(--err); border-color: rgba(201,79,79,.3); }
+
+.mbu-login-box { margin-top: 8px; background: var(--paper); border: 1px solid var(--border); border-left: 3px solid var(--point); border-radius: var(--radius); padding: 10px 12px; box-shadow: var(--shadow); }
+.mbu-login-box[hidden] { display: none !important; }
+.mbu-login-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.mbu-login-title { font-size: 12.5px; font-weight: 700; }
+.mbu-login-head-acts { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; }
+.mbu-badge { font-size: 11px; padding: 1px 7px; border-radius: 99px; background: var(--card); color: var(--muted); display: inline-flex; align-items: center; gap: 3px; }
+.mbu-badge.mbu-up { background: rgba(70,130,220,.13); color: #3567b2; }
+.mbu-badge.mbu-ok { background: rgba(61,138,95,.14); color: var(--ok); }
+.mbu-badge.mbu-err { background: rgba(201,79,79,.13); color: var(--err); }
+.mbu-badge.mbu-muted { background: var(--card); color: var(--muted); }
+.mbu-login-msg { font-size: 12px; color: var(--text); margin-top: 7px; line-height: 1.55; word-break: break-word; }
+.mbu-login-links { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+.mbu-login-links[hidden] { display: none !important; }
+.mbu-login-links .mbu-btn-accent { align-self: flex-start; padding: 7px 13px; font-weight: 600; }
+.mbu-login-linkrow { font-size: 11.5px; word-break: break-all; line-height: 1.45; }
+.mbu-login-linkrow a { color: var(--point); }
+.mbu-login-input { margin-top: 9px; background: var(--card); border: 1px solid var(--border-soft); border-radius: 8px; padding: 8px 10px; }
+.mbu-login-input[hidden] { display: none !important; }
+.mbu-login-prompt { font-size: 12.5px; font-weight: 600; color: var(--text); word-break: break-word; }
+.mbu-login-hint { font-size: 11px; color: var(--muted); margin-top: 3px; line-height: 1.5; }
+.mbu-login-inputrow { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 7px; }
+.mbu-login-inp { flex: 1; min-width: 160px; padding: 6px 9px; border: 1px solid var(--border); border-radius: 7px; background: var(--paper); color: var(--text); font-size: 12.5px; font-family: ui-monospace, Consolas, monospace; }
+.mbu-eye { font-size: 11px; padding: 5px 8px; }
+.mbu-login-logwrap { margin-top: 8px; font-size: 11.5px; color: var(--muted); }
+.mbu-login-logwrap[hidden] { display: none !important; }
+.mbu-login-log { margin-top: 4px; max-height: 150px; overflow: auto; background: var(--card); color: var(--text); border-radius: 6px; padding: 6px 8px; font-size: 10.5px; line-height: 1.45; white-space: pre-wrap; word-break: break-all; }
+
+.mbu-ag { background: var(--paper); border: 1px solid var(--border-soft); border-radius: var(--radius); padding: 12px 13px; margin-top: 6px; }
+.mp-ag-panel { margin-bottom: 12px; }
+.mbu-ag-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.mbu-ag-title { font-size: 13.5px; }
+.mbu-ag-sub { font-size: 11.5px; color: var(--muted); margin-top: 3px; line-height: 1.5; }
+.mbu-ag-searchrow { margin-top: 10px; }
+.mbu-ag-search { width: 100%; padding: 7px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--card); color: var(--text); font-size: 12.5px; }
+.mbu-ag-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.mbu-ag-cnt { margin-left: auto; font-size: 11.5px; color: var(--muted); }
+.mbu-ag-results { margin-top: 7px; max-height: 224px; overflow-y: auto; border: 1px solid var(--border-soft); border-radius: 8px; background: var(--card); }
+.mbu-ag-row { display: grid !important; grid-template-columns: auto 18px minmax(0, 1fr) auto; align-items: center; gap: 7px; padding: 5px 9px; font-size: 12px; font-weight: 400; cursor: pointer; border-bottom: 1px solid var(--border-soft); }
+.mbu-ag-row:last-of-type { border-bottom: 0; }
+.mbu-ag-row:hover { background: rgba(38,37,30,.04); }
+.mbu-ag-row input[type="checkbox"] { margin: 0; }
+.mbu-ag-mlogo { display: inline-flex; width: 18px; justify-content: center; }
+.mbu-ico { width: 15px; height: 15px; border-radius: 3px; }
+.mbu-ag-mname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, Consolas, monospace; font-size: 11.5px; }
+.mbu-ag-plat { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--muted); max-width: 150px; overflow: hidden; white-space: nowrap; }
+.mbu-ag-plat > span { overflow: hidden; text-overflow: ellipsis; }
+.mbu-pico { width: 13px; height: 13px; flex: 0 0 auto; border-radius: 3px; }
+.mbu-ag-empty { padding: 12px; font-size: 12px; color: var(--muted); text-align: center; }
+.mbu-ag-empty.err { color: var(--err); }
+.mbu-ag-more { padding: 5px 9px; font-size: 11px; color: var(--muted); background: rgba(110,106,97,.06); }
+.mbu-ag-selwrap { margin-top: 9px; }
+.mbu-ag-subhead { font-size: 11.5px; color: var(--muted); margin-bottom: 5px; }
+.mbu-ag-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.mbu-sel-chip { display: inline-flex; align-items: center; gap: 4px; padding: 3px 4px 3px 7px; border-radius: 99px; background: var(--card); border: 1px solid var(--border-soft); font-size: 11.5px; max-width: 100%; }
+.mbu-sel-chip > span:not(.mbu-sel-plat) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 240px; }
+.mbu-sel-plat { color: var(--muted); font-size: 11px; }
+.mbu-chip-x { border: 0; background: transparent; color: var(--muted); cursor: pointer; font-size: 14px; line-height: 1; padding: 1px 5px; border-radius: 50%; }
+.mbu-chip-x:hover { color: var(--err); background: rgba(201,79,79,.1); }
+.mbu-ag-hint { font-size: 11.5px; color: var(--muted); line-height: 1.5; }
+.mbu-ag-form { margin-top: 10px; border-top: 1px dashed var(--border-soft); padding-top: 10px; }
+.mbu-ag-field { margin-bottom: 8px; }
+.mbu-ag-field label { display: block; font-size: 12px; font-weight: 600; color: var(--text); margin-bottom: 4px; }
+.mbu-ag-field input[type="text"], .mbu-ag-field select { width: 100%; padding: 6px 9px; border: 1px solid var(--border); border-radius: 7px; background: var(--card); color: var(--text); font-size: 12.5px; }
+.mbu-ag-autochk { font-size: 11.5px; color: var(--muted); margin-bottom: 6px; line-height: 1.5; }
+.mbu-ag-autochk[hidden] { display: none !important; }
+.mbu-ag-autochk label { display: flex; align-items: flex-start; gap: 5px; cursor: pointer; }
+.mbu-ag-preview { font-size: 11.5px; color: var(--muted); margin-bottom: 8px; }
+.mbu-ag-preview code { color: var(--point); background: var(--card); padding: 1px 5px; border-radius: 4px; }
+.mbu-ag-grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.mbu-ag-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.mbu-ag-msg { font-size: 11.5px; flex: 1; min-width: 180px; line-height: 1.45; }
+.mbu-ag-msg.ok { color: var(--ok); }
+.mbu-ag-msg.err { color: var(--err); }
+.mbu-ag-created { margin-top: 8px; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; background: rgba(61,138,95,.1); border-radius: 8px; padding: 7px 10px; font-size: 12px; }
+.mbu-ag-created[hidden] { display: none !important; }
+.mbu-ag-existing { margin-top: 12px; border-top: 1px solid var(--border-soft); padding-top: 10px; }
+.mbu-gl-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 5px 0; border-bottom: 1px dashed var(--border-soft); font-size: 12px; }
+.mbu-gl-row:last-child { border-bottom: 0; }
+.mbu-gl-name { font-weight: 600; }
+.mbu-gl-id { font-size: 10.5px; color: var(--point); background: var(--card); padding: 1px 5px; border-radius: 4px; }
+.mbu-gl-acts { margin-left: auto; display: inline-flex; gap: 5px; }
+.mbu-gl-acts .mbu-btn { padding: 2px 8px; font-size: 11px; }
+
+@media (max-width: 680px) {
+  .mbu-ag-grid2 { grid-template-columns: 1fr; gap: 0; }
+  .mbu-ag-plat { max-width: 100px; }
+}
 .mpick-cur { align-items: center; }
 .mpick-cur .mico { width: 18px; height: 18px; }
 .chip .mico { margin-right: 5px; vertical-align: -3px; }

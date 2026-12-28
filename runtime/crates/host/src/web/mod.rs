@@ -394,6 +394,9 @@ async fn handle_conn(mut stream: TcpStream, kernel: Arc<Kernel>) -> anyhow::Resu
         ("POST", "/api/magpie-plugins/action") => api::magpie_plugins_action(&mut stream, &kernel, &body).await,
         ("POST", "/api/magpie-plugins/login") => api::magpie_plugins_login_start(&mut stream, &body).await,
         ("GET", "/api/magpie-plugins/login-status") => api::magpie_plugins_login_status(&mut stream, query).await,
+        ("POST", "/api/magpie-plugins/login-input") => api::magpie_plugins_login_input(&mut stream, &body).await,
+        ("POST", "/api/magpie-plugins/login-open") => api::magpie_plugins_login_open(&mut stream, &body).await,
+        ("POST", "/api/magpie-plugins/login-cancel") => api::magpie_plugins_login_cancel(&mut stream, &body).await,
         // 自更新（SELF-UPDATE-2）：GET 查进度/版本，POST 触发交接换血。交接等待中的新进程
         // 拒绝再次自更新（409）——递归交接只会叠加等待链，没有意义。
         ("GET", "/api/self/update") => api::self_update_status(&mut stream).await,

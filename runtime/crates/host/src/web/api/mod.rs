@@ -51,7 +51,8 @@ pub(super) use misc::post_models;
 // 扩展 → Magpie 插件管理（追加在末尾，不破坏 publish→skills 连续锚点）。
 mod magpie_plugins;
 pub(super) use magpie_plugins::{
-    magpie_plugins_action, magpie_plugins_list, magpie_plugins_login_start,
+    magpie_plugins_action, magpie_plugins_list, magpie_plugins_login_cancel,
+    magpie_plugins_login_input, magpie_plugins_login_open, magpie_plugins_login_start,
     magpie_plugins_login_status,
 };
 

@@ -499,9 +499,9 @@ def models(payload: dict) -> dict:
         ctx = m.get("context_length") or m.get("context_window")
         if isinstance(ctx, int) and not isinstance(ctx, bool) and ctx > 0:
             ent["ctx_limit"] = ctx
-        if mid.startswith("auto/"):
-            # 网关路由组模型（auto/<slug>）：UI 单列一个「auto（路由组）」栏，不与平台组混列
-            # （owned_by 只是它默认落到的平台，不是分组归属）
+        if mid.startswith("auto/") or mid.startswith("group/"):
+            # 网关路由组模型（auto/<model> 同名自动组，group/<id> 自定义跨平台路由组）：
+            # UI 单列一个「auto（路由组）」栏，不与平台组混列（owned_by 只是默认落点平台，不是归属）
             ent["route"] = "auto"
         meta.append(ent)
     out: dict = {"ok": True, "models": ids}

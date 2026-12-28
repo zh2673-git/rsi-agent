@@ -170,6 +170,17 @@
     return p ? p.name : (id || "外部 CLI");
   }
 
+  // 外部 Agent 厂家 Logo：Claude Code / Codex / Gemini CLI / OpenCode / Qwen Code 专属标，
+  // 其余预设回退统一 platformIconKey 或首字母方块。
+  function presetLogoHtml(pid, cls) {
+    const map = { claude: "claudecode", codex: "codex", gemini: "gemini", opencode: "opencode", qwen: "qwen" };
+    const key = map[String(pid || "").toLowerCase()] || (window.RSI_PLATFORM_ICON_KEY ? window.RSI_PLATFORM_ICON_KEY(pid) : "");
+    const svg = (key && window.RSI_ICON_SVG) ? window.RSI_ICON_SVG(key, cls || "vico excli-logo") : "";
+    if (svg) return svg;
+    const ch = String(presetName(pid) || pid || "A").trim().slice(0, 1).toUpperCase();
+    return '<span class="' + (cls || "vico excli-logo") + ' mico-mono excli-logo-mono">' + esc(ch) + "</span>";
+  }
+
   function toolKey(ev) {
     if (ev && ev.id != null && String(ev.id) !== "") return String(ev.id);
     return String((ev && ev.round) || 1) + "|" + String((ev && ev.name) || "");
@@ -605,7 +616,7 @@
         const tag = custom ? "自定义" : (item.available ? "已就绪" : "未检测");
         return (
           '<button type="button" class="excli-pcard' + (sel ? " sel" : "") + '" data-act="pick-preset" data-preset-id="' + esc(item.id) + '">' +
-            '<div class="excli-pc-top"><span>' + esc(item.name) + '</span><span style="font-size:10px;font-weight:400;color:var(--muted,#6e6a61)">' + tag + '</span></div>' +
+            '<div class="excli-pc-top"><span class="excli-pc-name">' + presetLogoHtml(item.id) + '<span>' + esc(item.name) + '</span></span><span style="font-size:10px;font-weight:400;color:var(--muted,#6e6a61)">' + tag + '</span></div>' +
             '<div class="excli-pc-proto">' + esc(item.proto || modeProto(item.mode)) + ' · ' + esc(item.mode) + '</div>' +
           "</button>"
         );
@@ -616,7 +627,7 @@
           '</span></div><div class="excli-presets">' + cards + "</div>";
     } else {
       presetBlock =
-        '<div class="excli-notebox" style="margin-top:0">预设：<b>' + esc(p ? p.name : f.preset_id || "—") + "</b>（<code>" + esc(f.preset_id) + "</code>） · 协议模式固定为 <code>" + esc(mode) + "</code>。预设与模式创建后不可修改。</div>";
+        '<div class="excli-notebox" style="margin-top:0"><span class="excli-pc-name" style="display:inline-flex;vertical-align:middle;margin-right:4px">' + presetLogoHtml(f.preset_id) + '</span>预设：<b>' + esc(p ? p.name : f.preset_id || "—") + "</b>（<code>" + esc(f.preset_id) + "</code>） · 协议模式固定为 <code>" + esc(mode) + "</code>。预设与模式创建后不可修改。</div>";
     }
 
     let html =
@@ -1121,7 +1132,7 @@
             (s.needs_resume ? '<span class="excli-badge warn" title="上一轮被取消/超时或 ACP 退出，下一轮将尝试恢复会话">需恢复</span>' : "") +
           "</div>" +
           '<div class="excli-si-cwd" title="' + esc(cwdTxt) + '">' + esc(cwdTxt) + "</div>" +
-          '<div class="excli-si-foot"><span>' + esc(presetName(s.preset_id)) + '</span><span>' + esc(relTime(s.updated_at)) + "</span></div>" +
+          '<div class="excli-si-foot"><span class="excli-si-preset">' + presetLogoHtml(s.preset_id, "vico excli-logo sm") + '<span>' + esc(presetName(s.preset_id)) + '</span></span><span>' + esc(relTime(s.updated_at)) + "</span></div>" +
         "</button>"
       );
     }).join("");
@@ -1443,7 +1454,7 @@
           : "";
         html +=
           '<div class="excli-msg assistant"><div class="excli-acard">' +
-            '<div class="excli-ameta"><span class="excli-brand-dot"></span><span>' + esc(brand) + "</span>" + (secs ? "<span>用时 " + esc(secs) + "</span>" : "") + "</div>" +
+            '<div class="excli-ameta">' + presetLogoHtml(rec ? rec.preset_id : "", "vico excli-logo sm") + '<span>' + esc(brand) + "</span>" + (secs ? "<span>用时 " + esc(secs) + "</span>" : "") + "</div>" +
             think +
             '<div class="excli-atext">' + richTextHtml(ev.answer) + "</div>" +
           "</div></div>";

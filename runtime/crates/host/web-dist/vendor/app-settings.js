@@ -452,6 +452,12 @@ const ICONS = {
   buddy: { v: "0 0 24 24", c: "#0052D9", d: '<circle cx="12" cy="7.4" r="4.2"/><path d="M3.4 22c0-4.75 3.85-8.6 8.6-8.6s8.6 3.85 8.6 8.6z"/>' },
   kilo: { v: "0 0 24 24", c: "#6C4CF1", d: '<path d="M3.4 2.4h4.2v19.2H3.4z"/><path d="M9.3 12 16.6 2.4h5.1L14.4 12l7.3 9.6h-5.1z"/>' },
   kiro: { v: "0 0 24 24", c: "#7C3AED", d: '<path d="M12 1.8a10.2 10.2 0 1 0 0 20.4 10.2 10.2 0 0 0 0-20.4zm0 3.1a7.1 7.1 0 1 1 0 14.2 7.1 7.1 0 0 1 0-14.2z"/><circle cx="12" cy="12" r="3.2"/>' },
+  // Claude Code / Codex 官方图标（path 自带品牌 fill，不受外层 CSS fill 覆盖）
+  claudecode: { v: "0 0 24 24", c: "#D97757", d: '<path clip-rule="evenodd" d="M20.998 10.949H24v3.102h-3v3.028h-1.487V20H18v-2.921h-1.487V20H15v-2.921H9V20H7.488v-2.921H6V20H4.487v-2.921H3V14.05H0V10.95h3V5h17.998v5.949zM6 10.949h1.488V8.102H6v2.847zm10.51 0H18V8.102h-1.49v2.847z" fill="#D97757" fill-rule="evenodd"/>' },
+  codex: { v: "0 0 24 24", c: "#5B6CFF", d: '<path d="M19.503 0H4.496A4.496 4.496 0 000 4.496v15.007A4.496 4.496 0 004.496 24h15.007A4.496 4.496 0 0024 19.503V4.496A4.496 4.496 0 0019.503 0z" fill="#fff"/><path d="M9.064 3.344a4.578 4.578 0 012.285-.312c1 .115 1.891.54 2.673 1.275.01.01.024.017.037.021a.09.09 0 00.043 0 4.55 4.55 0 013.046.275l.047.022.116.057a4.581 4.581 0 012.188 2.399c.209.51.313 1.041.315 1.595a4.24 4.24 0 01-.134 1.223.123.123 0 00.03.115c.594.607.988 1.33 1.183 2.17.289 1.425-.007 2.71-.887 3.854l-.136.166a4.548 4.548 0 01-2.201 1.388.123.123 0 00-.081.076c-.191.551-.383 1.023-.74 1.494-.9 1.187-2.222 1.846-3.711 1.838-1.187-.006-2.239-.44-3.157-1.302a.107.107 0 00-.105-.024c-.388.125-.78.143-1.204.138a4.441 4.441 0 01-1.945-.466 4.544 4.544 0 01-1.61-1.335c-.152-.202-.303-.392-.414-.617a5.81 5.81 0 01-.37-.961 4.582 4.582 0 01-.014-2.298.124.124 0 00.006-.056.085.085 0 00-.027-.048 4.467 4.467 0 01-1.034-1.651 3.896 3.896 0 01-.251-1.192 5.189 5.189 0 01.141-1.6c.337-1.112.982-1.985 1.933-2.618.212-.141.413-.251.601-.33.215-.089.43-.164.646-.227a.098.098 0 00.065-.066 4.51 4.51 0 01.829-1.615 4.535 4.535 0 011.837-1.388zm3.482 10.565a.637.637 0 000 1.272h3.636a.637.637 0 100-1.272h-3.636zM8.462 9.23a.637.637 0 00-1.106.631l1.272 2.224-1.266 2.136a.636.636 0 101.095.649l1.454-2.455a.636.636 0 00.005-.64L8.462 9.23z" fill="url(#rsi-codex-grad)"/><defs><linearGradient gradientUnits="userSpaceOnUse" id="rsi-codex-grad" x1="12" x2="12" y1="3" y2="21"><stop stop-color="#B1A7FF"/><stop offset=".5" stop-color="#7A9DFF"/><stop offset="1" stop-color="#3941FF"/></linearGradient></defs><rect x=".35" y=".35" width="23.3" height="23.3" rx="4.2" fill="none" stroke="#CFC9BA" stroke-width=".7"/>' },
+  joyclaw: { v: "0 0 24 24", c: "#E1251B", d: '<rect x="1" y="1" width="22" height="22" rx="5" fill="#E1251B"/><text x="12" y="15.6" text-anchor="middle" font-family="Arial,sans-serif" font-size="8.5" font-weight="700" fill="#ffffff">JD</text>' },
+  huawei: { v: "0 0 24 24", c: "#CF0A2C", d: '<g fill="#CF0A2C"><ellipse cx="12" cy="5.5" rx="1.5" ry="4.2"/><ellipse cx="12" cy="5.5" rx="1.5" ry="4.2" transform="rotate(32 12 14)"/><ellipse cx="12" cy="5.5" rx="1.5" ry="4.2" transform="rotate(64 12 14)"/><ellipse cx="12" cy="5.5" rx="1.5" ry="4.2" transform="rotate(96 12 14)"/><ellipse cx="12" cy="5.5" rx="1.5" ry="4.2" transform="rotate(-32 12 14)"/><ellipse cx="12" cy="5.5" rx="1.5" ry="4.2" transform="rotate(-64 12 14)"/><ellipse cx="12" cy="5.5" rx="1.5" ry="4.2" transform="rotate(-96 12 14)"/><rect x="7.5" y="17.6" width="9" height="2" rx="1"/></g>' },
+  zcode: { v: "0 0 24 24", c: "#3859FF", d: '<path d="M5 3h14.5a1 1 0 0 1 .8 1.6L10.2 17H20v4H4.5a1 1 0 0 1-.8-1.6L12.8 7H5z"/>' },
   dots: { v: "0 0 24 24", c: "#8C8678", d: '<circle cx="5" cy="12" r="2.1"/><circle cx="12" cy="12" r="2.1"/><circle cx="19" cy="12" r="2.1"/>' },
   route: { v: "0 0 24 24", c: "#C26A45", d: '<path d="M2 5h4v14H2z"/><path d="M8 11h5v2H8z"/><path d="M13 5.5h4.5v5H13z"/><path d="M13 13.5h4.5v5H13z"/>' },
   // 具体模型品牌（模型 id 推断用）：带 stroke 的几何统一写内联 style="fill:none"，
@@ -510,6 +516,22 @@ const PLATFORM_ICONS = {
   "xai": "grok",
   "cohere": "cohere",
   "ollama": "local",
+  "workbuddy-ai": "buddy",
+  "qoder-team": "qoder",
+  "trae-global": "trae",
+  "claudecode": "claudecode",
+  "claude-code": "claudecode",
+  "codex": "codex",
+  "codex-cli": "codex",
+  "gemini-cli": "gemini",
+  "joyclaw": "joyclaw",
+  "jd": "joyclaw",
+  "zcode": "zcode",
+  "z-ai": "zhipu",
+  "officeace": "huawei",
+  "huawei": "huawei",
+  "dumate": "baidu",
+  "dumate-plus": "baidu",
 };
 
 // 预设卡片用哪个图标：icon 字段优先；本地网关在 presets.py 里 icon 为空，
@@ -519,10 +541,35 @@ function presetIconKey(p) {
   if (p.icon) return p.icon;
   return /^https?:\/\/(127\.0\.0\.1|localhost|::1|\[::1\])(:\d+)?/i.test(p.base_url || "") ? "local" : "";
 }
+// 平台 id / magpie 图标名 → ICONS key：先精确查表，再去 `-color` 等后缀，最后按厂商词根模糊归一。
+// 这样新装的渠道变体（如 qoder-pro、workbuddy-ai）也能自动带上正确的厂家 Logo。
 function platformIconKey(p) {
-  // 路由组栏不是「平台」，但组头也该有个图标（同一套视觉）；ICONS.route 已存在。
+  const raw = String(p || "").trim().toLowerCase();
   if (p === MPICK_ROUTE_GROUP) return "route";
-  return PLATFORM_ICONS[String(p || "").toLowerCase()] || "";
+  if (!raw) return "";
+  if (PLATFORM_ICONS[raw]) return PLATFORM_ICONS[raw];
+  if (ICONS[raw] && raw !== "dots") return raw;
+  const clean = raw.replace(/-(color|brand|text|icon)$/, "");
+  if (PLATFORM_ICONS[clean]) return PLATFORM_ICONS[clean];
+  if (ICONS[clean] && clean !== "dots") return clean;
+  const fam = [
+    ["workbuddy", "buddy"], ["codebuddy", "buddy"], ["buddy", "buddy"],
+    ["qoder", "qoder"], ["trae", "trae"], ["qwen", "qwen"], ["dashscope", "qwen"],
+    ["deepseek", "deepseek"], ["moonshot", "moonshot"], ["kimi", "moonshot"],
+    ["claudecode", "claudecode"], ["claude-code", "claudecode"], ["claude", "claude"],
+    ["codex", "codex"], ["openai", "openai"], ["anthropic", "claude"],
+    ["gemini", "gemini"], ["google", "gemini"], ["modelscope", "modelscope"],
+    ["opencode", "opencode"], ["kiro", "kiro"], ["kilo", "kilo"],
+    ["zhipu", "zhipu"], ["glm", "zhipu"], ["bigmodel", "zhipu"], ["zcode", "zcode"],
+    ["volc", "volcengine"], ["doubao", "volcengine"], ["hunyuan", "hunyuan"],
+    ["minimax", "minimax"], ["baidu", "baidu"], ["dumate", "baidu"],
+    ["joyclaw", "joyclaw"], ["huawei", "huawei"], ["openrouter", "openrouter"],
+    ["silicon", "siliconcloud"], ["mistral", "mistral"], ["llama", "llama"], ["grok", "grok"],
+  ];
+  for (const [kw, key] of fam) {
+    if (clean.indexOf(kw) !== -1) return key;
+  }
+  return "";
 }
 
 // 统一渲染。key 查不到返回 ""（调用方退回首字母方块，不留空位）。
@@ -531,6 +578,28 @@ function iconSvg(key, cls) {
   if (!o) return "";
   return `<svg class="${cls || "vico"}" viewBox="${o.v}" style="--ico-c:${o.c || "currentColor"}" aria-hidden="true">${o.d}</svg>`;
 }
+
+// 渠道/插件 Logo 统一渲染：插件自带 data:image 图标优先（如 JoyClaw 官方红标），
+// 其次按 provider id / magpie 图标名映射内联品牌 SVG，最后退回首字母色块（与模型 Logo 同风格）。
+const PROVIDER_LOGO_COLORS = ["#5B6CFF", "#0E9F8A", "#C26A45", "#8B5CF6", "#D97757", "#2F855A", "#B7791F", "#3B6E8C"];
+function providerLogoHtml(providerId, icon, name, cls) {
+  const c = cls || "vico mico";
+  const ic = String(icon || "").trim();
+  if (ic.indexOf("data:image/") === 0 && ic.length < 250000) {
+    return `<img class="${escAttr(c)} provider-img-logo" src="${escAttr(ic)}" alt="" aria-hidden="true" />`;
+  }
+  const key = platformIconKey(providerId) || platformIconKey(ic);
+  const svg = iconSvg(key, c);
+  if (svg) return svg;
+  const label = String(name || providerId || ic || "?").trim();
+  let h = 0;
+  for (let i = 0; i < label.length; i++) h = (h * 31 + label.charCodeAt(i)) >>> 0;
+  const ch = (label[0] || "?").toUpperCase();
+  return `<span class="${escAttr(c)} mico-mono" style="background:${PROVIDER_LOGO_COLORS[h % PROVIDER_LOGO_COLORS.length]}" aria-hidden="true">${esc(ch)}</span>`;
+}
+window.RSI_ICON_SVG = iconSvg;
+window.RSI_PLATFORM_ICON_KEY = platformIconKey;
+window.RSI_PROVIDER_LOGO = providerLogoHtml;
 
 // 具体模型 → 品牌图标 key。为什么必须看模型名本身：网关（如本地 magpie 的 112 个模型）
 // 所有 /v1/models 项 owned_by 都是 system，platform 无法区分 deepseek/glm/minimax；
@@ -563,8 +632,8 @@ function modelBrandKey(model, platform) {
       if (re.test(s)) return key;
     }
   }
-  // auto/xxx 路由组没认出具体品牌 → 画路由图标；否则回退平台图标
-  if (/^auto\//i.test(s)) return "route";
+  // auto/xxx 或 group/xxx 路由组没认出具体品牌 → 画路由图标；否则回退平台图标
+  if (/^(auto|group)\//i.test(s)) return "route";
   return platformIconKey(platform) || (platform === "openai" ? "openai" : "");
 }
 
@@ -573,7 +642,7 @@ function modelLogoHtml(model, platform, cls) {
   const key = modelBrandKey(model, platform);
   const svg = iconSvg(key, cls || "mico");
   if (svg) return svg;
-  const s = String(model || "?").replace(/^auto\//i, "");
+  const s = String(model || "?").replace(/^(auto|group)\//i, "");
   let h = 0;
   for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
   const c = MLOGO_COLORS[h % MLOGO_COLORS.length];
@@ -582,6 +651,7 @@ function modelLogoHtml(model, platform, cls) {
 }
 window.RSI_MODEL_ICON_KEY = modelBrandKey;
 window.RSI_MODEL_LOGO = modelLogoHtml;
+window.RSI_PICK_MODEL = function (m) { mpickSelect(m); };
 
 
 function mpickStore(k) { try { return JSON.parse(localStorage.getItem(k) || "null"); } catch (e) { return null; } }
@@ -601,7 +671,7 @@ function mpickPlatform(name) {
   const m = mpickState.meta.get(name) || {};
   // route 标记来自 adapter 的 models_meta；adapter 未重启（或站点无 meta）时按 id 前缀兜底，
   // 保证「路由组」栏位在降级态也不与平台栏混在一起。
-  if (m.route === "auto" || (!m.platform && name.indexOf("auto/") === 0)) return MPICK_ROUTE_GROUP;
+  if (m.route === "auto" || (!m.platform && (name.indexOf("auto/") === 0 || name.indexOf("group/") === 0))) return MPICK_ROUTE_GROUP;
   return m.platform || (name.indexOf("/") > 0 ? name.split("/")[0] : "其他");
 }
 function mpickSelect(name) {
@@ -1172,42 +1242,173 @@ $("upstream-quotas").addEventListener("click", (e) => {
 // 为什么不在前端写死渠道表：渠道是插件能力，装了什么就有什么；写死必然与用户机器漂移
 // （曾出现「MiniMax 登录入口」在插件里根本不存在），也会漏掉新装插件。
 let checkinProvidersLoaded = false;
+// 设置页「本地网关 → 登录渠道」与扩展「模型与积分」共用同一份后端摘要、同一套交互式登录面板。
+// 卡片里的登录框 DOM 缓存在 upLoginBoxes，重绘渠道列表时把已有登录框原样挂回卡片，不丢正在填的密钥。
+const upLoginBoxes = new Map();
+let checkinProvidersTs = 0;
+
+function defaultMethodLabel(methods) {
+  const ui = window.RSI_MagpieUI;
+  const m = ui ? ui.defaultMethod(methods) : (Array.isArray(methods) && methods[0]);
+  return m ? m.label : "";
+}
+
+function ensureUpLoginBox(pid, label) {
+  if (upLoginBoxes.has(pid)) return upLoginBoxes.get(pid);
+  if (!window.RSI_MagpieUI) return null;
+  const box = window.RSI_MagpieUI.createLoginBox({
+    provider: pid,
+    label,
+    onSettled: (st) => {
+      if (st.status === "done") {
+        flash("llm-flash", true, `${label} 登录成功，正在刷新模型目录与账号…`);
+        api("POST", "/api/magpie-plugins/action", { action: "refresh_models" }).catch(() => {});
+        autoSyncModels(lastSyncedModel);
+      } else if (st.message) {
+        flash("llm-flash", st.status === "cancelled", `${label}：${st.message}`);
+      }
+      refreshCheckinAccounts();
+      refreshUpstream();
+      window.dispatchEvent(new CustomEvent("rsi:magpie-changed", { detail: { provider: pid, source: "settings" } }));
+    },
+  });
+  upLoginBoxes.set(pid, box);
+  return box;
+}
+
 async function refreshCheckinProviders(force) {
   const box = $("upstream-login-btns");
   if (!box) return;
-  if (checkinProvidersLoaded && !force) return;
+  // 原来一次性 latch（checkinProvidersLoaded 一旦 true 永不重拉）导致扩展装新插件后设置页不同步。
+  // 改为 force 立即拉、非 force 有 15 秒 TTL（与后端缓存同节拍），且打开设置抽屉强制拉一次。
+  if (!force && checkinProvidersLoaded && Date.now() - checkinProvidersTs < 15000) return;
   try {
     const v = await api("GET", "/api/upstream/providers");
     const list = Array.isArray(v.providers) ? v.providers : [];
     box.textContent = "";
     for (const p of list) {
       const label = p.name || p.id;
+      const card = document.createElement("div");
+      card.className = "up-ch-card";
+      card.setAttribute("data-up-prov", p.id);
+
+      const head = document.createElement("div");
+      head.className = "up-ch-head";
+      const logoHtml = window.RSI_PROVIDER_LOGO
+        ? window.RSI_PROVIDER_LOGO(p.id, p.icon || "", label, "vico mico up-ch-logo")
+        : "";
+      head.innerHTML = `${logoHtml}<b class="up-ch-name">${esc(label)}</b><span class="up-ch-id">${esc(p.id)}</span>`
+        + `<span class="up-ch-badge ${p.signedIn ? "ok" : ""}">${p.signedIn ? "已登录" : "未登录"}</span>`
+        + (p.modelCount ? `<span class="up-ch-mcnt">${p.modelCount} 模型</span>` : "");
+      card.appendChild(head);
+
+      const methods = Array.isArray(p.methods) ? p.methods : [];
+      if (methods.length && window.RSI_MagpieUI) {
+        const defIdx = window.RSI_MagpieUI.defaultMethodIndex(methods);
+        const sel = document.createElement("select");
+        sel.className = "up-ch-sel";
+        sel.setAttribute("data-up-method", "");
+        methods.forEach((m, i) => {
+          const o = document.createElement("option");
+          o.value = m.label;
+          o.textContent = window.RSI_MagpieUI.methodOptionLabel(m);
+          o.title = m.label + "\n" + window.RSI_MagpieUI.methodTip(m);
+          if (i === defIdx) o.selected = true;
+          sel.appendChild(o);
+        });
+        card.appendChild(sel);
+
+        const tip = document.createElement("div");
+        tip.className = "up-ch-tip";
+        tip.textContent = window.RSI_MagpieUI.methodTip(methods[defIdx] || methods[0]);
+        card.appendChild(tip);
+        sel.onchange = () => {
+          const m = methods.find((x) => x.label === sel.value) || methods[0];
+          tip.textContent = window.RSI_MagpieUI.methodTip(m);
+        };
+      }
+
+      const row = document.createElement("div");
+      row.className = "up-ch-btns";
       const b = document.createElement("button");
       b.type = "button";
-      b.className = "btn ghost";
+      b.className = "btn ghost up-ch-login";
+      b.setAttribute("data-up-login", p.id);
       if (p.usable) {
         b.textContent = `登录 ${label} 账号`;
-        b.onclick = () => loginProvider(p.id, label, b);
+        b.onclick = () => loginProvider(p.id, label, b, card, () => (card.querySelector("[data-up-method]") || {}).value || "");
       } else {
-        // 该渠道的 method 需要交互输入（api key / 企业域名），Host 子进程 stdin=null 做不了
         b.textContent = `登录 ${label} 账号（需终端）`;
         b.disabled = true;
-        b.title = `${label} 的登录方式需要交互输入，请在终端执行：magpie plugin login ${p.id}`;
+        b.title = `该 provider 未声明可登录方式，可在终端尝试：magpie plugin login ${p.id}`;
       }
-      box.appendChild(b);
+      row.appendChild(b);
+
+      if (p.signedIn) {
+        const lb = document.createElement("button");
+        lb.type = "button";
+        lb.className = "btn ghost tiny up-ch-logout";
+        lb.textContent = "退出登录";
+        lb.onclick = async () => {
+          if (!confirm(`确定退出 ${label} 的登录态？（不会删除插件）`)) return;
+          lb.disabled = true;
+          try {
+            await api("POST", "/api/magpie-plugins/action", { action: "logout", provider: p.id });
+            await refreshCheckinProviders(true);
+            refreshCheckinAccounts();
+            window.dispatchEvent(new CustomEvent("rsi:magpie-changed", { detail: { provider: p.id, source: "settings" } }));
+          } catch (e) {
+            flash("llm-flash", false, `退出登录失败：${e.message}`);
+          } finally { lb.disabled = false; }
+        };
+        row.appendChild(lb);
+      }
+      card.appendChild(row);
+
+      const slot = document.createElement("div");
+      slot.className = "up-ch-login-slot";
+      const existingBox = upLoginBoxes.get(p.id);
+      if (existingBox && !existingBox.el.hidden) slot.appendChild(existingBox.el);
+      card.appendChild(slot);
+
+      box.appendChild(card);
     }
     if (!list.length) box.textContent = "未发现可登录渠道（检查 magpie 插件是否安装）";
     checkinProvidersLoaded = true;
+    checkinProvidersTs = Date.now();
   } catch { checkinProvidersLoaded = false; }
 }
-async function loginProvider(pid, label, btn) {
-  btn.disabled = true; btn.textContent = `${label} 登录中…（在弹窗完成登录后自动恢复）`;
-  flash("llm-flash", true, `${label} 登录窗已弹出——在窗口里完成验证，关窗后自动刷新账号。`);
-  try { await api("POST", `/api/upstream/login?provider=${encodeURIComponent(pid)}`); flash("llm-flash", true, `${label} 登录流程结束，正在刷新账号…`); }
-  catch (e) { flash("llm-flash", false, `${label} 登录流程提前退出：${e.message}（若窗口里已完成登录，稍后自动刷新即可确认）`); }
-  btn.disabled = false; btn.textContent = `登录 ${label} 账号`;
-  refreshCheckinAccounts(); refreshUpstream();
+
+async function loginProvider(pid, label, btn, card, getMethod) {
+  const lbox = ensureUpLoginBox(pid, label);
+  if (!lbox) return;
+  const chosen = (getMethod && getMethod()) || defaultMethodLabel([]);
+  // 必须把登录框挂进当前卡片的 slot，否则 lbox.el 不在 DOM 里用户看不到输入面板
+  const slot = (card && card.querySelector(".up-ch-login-slot")) || $("upstream-login-btns");
+  if (slot && lbox.el.parentNode !== slot) slot.appendChild(lbox.el);
+  lbox.el.hidden = false;
+  btn.disabled = true;
+  const prevText = btn.textContent;
+  btn.textContent = `${label} 登录启动中…`;
+  flash("llm-flash", true, `${label} 登录已启动：请在当前渠道卡片内完成授权或输入密钥。`);
+  try {
+    await lbox.start(chosen || undefined);
+  } catch (e) {
+    const mEl = lbox.el.querySelector("[data-mbu-lmsg]");
+    if (mEl) mEl.textContent = `${label} 登录启动失败：${e.message}`;
+    flash("llm-flash", false, `${label} 登录启动失败：${e.message}`);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = prevText || `登录 ${label} 账号`;
+  }
 }
+
+window.addEventListener("rsi:magpie-changed", (e) => {
+  if (e && e.detail && e.detail.source === "settings") return;
+  // 扩展里装卸/开关插件或登录完成时，设置侧渠道清单与账号列表同步刷新
+  refreshCheckinProviders(true);
+  refreshCheckinAccounts();
+});
 function renderCheckinState(text, cls) {
   const st = $("checkin-state");
   st.textContent = text;
@@ -1226,8 +1427,9 @@ async function refreshCheckinAccounts() {
       // （iconSvg + platformIconKey），查不到才退回首字母方块。
       const box = $("upstream-checkin-accounts");
       box.innerHTML = list.map(a => {
-        const ico = iconSvg(platformIconKey(a.agent), "vico up-acc-i")
-          || `<span class="vico vico-none up-acc-i">${esc(String(a.agent || "?").slice(0, 1))}</span>`;
+        const ico = window.RSI_PROVIDER_LOGO
+          ? window.RSI_PROVIDER_LOGO(a.agent, "", a.agent, "vico up-acc-i")
+          : iconSvg(platformIconKey(a.agent), "vico up-acc-i");
         const off = a.active ? "" : `<span class="up-acc-off">未激活</span>`;
         const qs = (a.windows ?? []).map(w => `${w.name ?? "积分"} 剩 ${f(w.remaining) ?? "?"}`).join("，");
         return `<div class="up-acc-r" title="${escAttr(a.agent || "")}">${ico}`
@@ -1417,6 +1619,7 @@ let rgState = { groups: [], options: null, loaded: false, loading: false, pendin
 function rgFlash(ok, msg) { flash("rg-flash", ok, msg); }
 
 async function rgLoad() {
+  ensureRgBuilder();
   const box = $("rg-list");
   // 在飞期间的第二次 rgLoad 不能直接丢：建/改/删/恢复组之后紧跟的那次刷新，正是「把新
   // 状态读回来」的那一次；丢掉它界面就停在旧列表（实测：flash 说建组成功，列表里却没有
@@ -1448,20 +1651,8 @@ async function rgLoad() {
 
 // 下拉只在首次填充（用户可能已经点选过，重填会丢选择）。
 function rgFillOptions() {
-  const o = rgState.options;
-  if (!o) return;
-  const rsel = $("rg-routing"), ssel = $("rg-stays");
-  if (!rsel.options.length) {
-    rsel.innerHTML = (o.routings || []).map((r) => `<option value="${escAttr(r)}">${esc(r)}</option>`).join("");
-    rsel.value = "smart";
-  }
-  if (!ssel.options.length) {
-    ssel.innerHTML = (o.stays || []).map((s) => `<option value="${escAttr(s)}">${esc(s)}</option>`).join("");
-    ssel.value = "auto";
-  }
-  const sel = $("rg-members");
-  if (sel.options.length) return;
-  sel.innerHTML = (o.models || []).map((m) => `<option value="${escAttr(m)}">${esc(m)}</option>`).join("");
+  // 成员多选下拉已升级为共享的「搜索 + 勾选」Auto 组构建器（vendor/magpie-ui.js），
+  // 这里保留空函数以兼容旧调用点，不再去写已移除的 #rg-members。
 }
 
 // 一组一行。27 个可见组各占一个 .ov 高块正是「很乱」的来源：用户来这一栏通常只问
@@ -1495,8 +1686,9 @@ function rgRender() {
         .map((m) => {
           // 成员 chip 带供应商图标：一组里常挂多家（deepseek/qwen/kimi），只有文本 id 时
           // 得逐字读才知道是谁。key 查不到退回首字母方块，不留空位。
-          const ico = iconSvg(platformIconKey(m.provider), "vico rg-mem-i")
-            || `<span class="vico vico-none rg-mem-i">${esc(String(m.id || "?").slice(0, 1))}</span>`;
+          const ico = window.RSI_PROVIDER_LOGO
+            ? window.RSI_PROVIDER_LOGO(m.provider, "", m.provider, "vico rg-mem-i")
+            : iconSvg(platformIconKey(m.provider), "vico rg-mem-i");
           return `<span class="rg-mem" title="${escAttr(m.provider || "")}">${ico}${esc(m.id)}${m.selected ? ICO.check : ""}</span>`;
         })
         .join(" ");
@@ -1604,8 +1796,7 @@ function rgRenderMissing() {
   if (!box) return;
   const hide = () => { box.hidden = true; box.innerHTML = ""; };
   const cur = curModelName();
-  if (!cur.startsWith("auto/")) return hide();
-  const tail = cur.slice(5);
+  if (!cur.startsWith("auto/")) return hide();  const tail = cur.slice(5);
   if (rgState.groups.some((g) => g.visible && g.public_id === cur)) return hide();
   // 还没读过组列表：目录里有它 = 上次同步时组还在，先不喊；目录里没有（自定义输入）
   // = 必须读一次才能判断，否则会在没证据的情况下报「组不存在」。
@@ -1666,70 +1857,39 @@ async function rgQuickCreate(tail) {
   } catch (e) { rgFlash(false, "建组失败：" + e.message); }
 }
 
-// 编辑：把当前组载入表单（id 不可改——改 id 等于换一个组，应该新建）。
+// 编辑：载入共享的 Auto 组构建器（自动展开路由组面板并滚到编辑器）。
+let rgBuilder = null;
+function ensureRgBuilder() {
+  if (rgBuilder || !$("rg-builder") || !window.RSI_MagpieUI) return rgBuilder;
+  rgBuilder = window.RSI_MagpieUI.createAutoGroupBuilder($("rg-builder"), {
+    showGroupList: false,
+    onCreated: async (publicId) => {
+      await rgLoad();
+      if (publicId) {
+        await autoSyncModels(publicId);
+        if (window.RSI_PICK_MODEL) window.RSI_PICK_MODEL(publicId);
+      }
+    },
+    onPick: (id) => {
+      if (window.RSI_PICK_MODEL) window.RSI_PICK_MODEL(id);
+      rgFlash(true, `已把当前模型设为 ${id}（点底部「保存」后随新对话生效）`);
+    },
+  });
+  return rgBuilder;
+}
+
 function rgEdit(internal) {
   const g = rgState.groups.find((x) => x.internal_id === internal);
   if (!g) return;
   rgState.editing = internal;
-  $("rg-form-title").textContent = `编辑 ${g.public_id}（内部 id 不变）`;
-  $("rg-name").value = g.name || "";
-  // 成员可能不在网关目录里（组是历史配置、模型已下线）——这些必须以额外 option 出现，
-  // 否则「载入表单 → 直接保存」会静默把这些成员删掉。
-  const sel = $("rg-members");
-  const known = new Set([...sel.options].map((o) => o.value));
-  for (const m of g.members || []) {
-    if (known.has(m.id)) continue;
-    const o = document.createElement("option");
-    o.value = m.id; o.textContent = m.id + "（不在当前目录）";
-    sel.appendChild(o);
-    known.add(m.id);
-  }
-  const ids = new Set((g.members || []).map((m) => m.id));
-  for (const o of sel.options) o.selected = ids.has(o.value);
-  if (g.routing && [...$("rg-routing").options].some((o) => o.value === g.routing)) $("rg-routing").value = g.routing;
-  if (g.stays && [...$("rg-stays").options].some((o) => o.value === g.stays)) $("rg-stays").value = g.stays;
-  $("rg-auto-field").hidden = true;
-  $("rg-create").textContent = "保存修改";
-  $("rg-cancel").hidden = false;
-  $("rg-name").focus();
-}
-
-function rgCancelEdit() {
-  rgState.editing = "";
-  $("rg-form-title").textContent = "新建组";
-  $("rg-name").value = "";
-  $("rg-auto").value = "";
-  $("rg-auto-field").hidden = false;
-  for (const o of $("rg-members").options) o.selected = false;
-  $("rg-create").textContent = "新建组";
-  $("rg-cancel").hidden = true;
-}
-
-async function rgSubmit() {
-  const name = $("rg-name").value.trim();
-  const members = [...$("rg-members").selectedOptions].map((o) => o.value);
-  if (!name) { rgFlash(false, "请填组名"); return; }
-  if (!members.length) { rgFlash(false, "至少选一个成员模型"); return; }
-  const body = { name, members, routing: $("rg-routing").value, stays: $("rg-stays").value };
-  const btn = $("rg-create");
-  const prev = btn.textContent;
-  const editing = rgState.editing;
-  btn.disabled = true; btn.textContent = editing ? "保存中…" : "创建中…";
-  try {
-    if (editing) {
-      const v = await api("PUT", "/api/routegroups/" + encodeURIComponent(editing), body);
-      rgFlash(true, `已保存 ${(v.group && v.group.public_id) || editing}`);
-    } else {
-      const autoModel = $("rg-auto").value.trim();
-      if (autoModel) body.auto_model = autoModel;
-      const v = await api("POST", "/api/routegroups", body);
-      rgFlash(true, `已建组 ${(v.group && v.group.public_id) || name}`);
-    }
-    rgCancelEdit();
-    await rgLoad();
-    autoSyncModels(lastSyncedModel);
-  } catch (e) { rgFlash(false, (editing ? "保存失败：" : "建组失败：") + e.message); }
-  btn.disabled = false; btn.textContent = rgState.editing ? "保存修改" : prev;
+  const body = $("sec-routegroups");
+  const head = $("rg-head");
+  if (body) body.hidden = false;
+  if (head) head.classList.remove("closed");
+  const b = ensureRgBuilder();
+  if (b) b.loadGroup(internal);
+  const holder = $("rg-builder");
+  if (holder && holder.scrollIntoView) holder.scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
 
 async function rgRemove(internal) {
@@ -1771,12 +1931,11 @@ document.addEventListener("click", (e) => {
   if (!$("rg-head")) return;
   // 组列表要跑 `magpie groups` + 逐组 `group show` 子进程（实测 1~2 秒），
   // 所以只在打开设置或切到 LLM 页签时读，不在脚本加载时就打。
-  $("gear").addEventListener("click", () => { if (!rgState.loaded) rgLoad(); });
+  $("gear").addEventListener("click", () => { if (!rgState.loaded) rgLoad(); refreshCheckinProviders(true); });
   document.querySelectorAll('#drawer .tabs button[data-tab="llm"]')
-    .forEach((b) => b.addEventListener("click", () => rgLoad()));
-  $("rg-create").onclick = rgSubmit;
-  $("rg-cancel").onclick = rgCancelEdit;
-  $("rg-reload").onclick = () => rgLoad();
+    .forEach((b) => b.addEventListener("click", () => { rgLoad(); refreshCheckinProviders(true); }));
+  ensureRgBuilder();
+  $("rg-reload").onclick = () => { rgLoad(); if (rgBuilder) rgBuilder.refresh(true); };
   // 模型下拉被自动同步重建（option 全换）时重新判定 auto 组是否存在：
   // 自动同步是改 DOM 而不是派发 change 事件，所以监听 DOM 变化才收得到。
   new MutationObserver(() => rgRenderMissing()).observe($("llm-model"), { childList: true });

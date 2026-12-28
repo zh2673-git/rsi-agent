@@ -283,8 +283,9 @@
         </div>
         <div class="hint" id="upstream-quotas" hidden style="margin-top:-2px"></div>
         <div class="field" id="upstream-checkin-field" hidden>
-          <label>账号签到</label>
-          <span id="upstream-login-btns"></span>
+          <label>渠道登录与账号签到（与 Magpie 插件实时同步）</label>
+          <p class="hint" style="margin:0 0 8px">这里与左侧「扩展 → 模型与积分」共用同一份插件清单，每次打开设置都会同步最新安装的渠道插件。点「登录 / 重登」后在该渠道卡片内直接完成网页授权或密钥输入。</p>
+          <div id="upstream-login-btns" class="up-channels"></div>
           <button type="button" class="btn" id="upstream-checkin">一键领取积分</button>
           <span class="up-state" id="checkin-state">账号状态：检测中…</span>
         </div>
@@ -297,22 +298,15 @@
              挑一个）。组只存在于 Magpie providers.json，故整块只在 base_url 指向回环网关时
              出现（app-settings.js setRouteGroupVisible，由 refreshUpstream 驱动）。
              前端只调 Host /api/routegroups*；Host 用 Command::args 调 CLI，不拼 shell。 -->
-        <div class="poolhead collapsible" id="rg-head" hidden><span class="chev"></span><span class="plabel">路由组（auto/* · 本地网关）</span><span class="pcnt" id="rg-cnt"></span></div>
+        <div class="poolhead collapsible" id="rg-head" hidden><span class="chev"></span><span class="plabel">Auto / 自定义路由组（跨平台模型自由组合 · 本地网关）</span><span class="pcnt" id="rg-cnt"></span></div>
         <div class="poolbody" id="sec-routegroups" hidden>
-          <p class="hint"><code>auto/&lt;model&gt;</code> 是网关路由组：成员是真实模型，网关按 routing 策略挑一个。组有两套 id——内部 id 是规范化的 <code>auto-&lt;slug&gt;</code>，public 尾段保留原始大小写/下划线/点号，两者不能互相反推，所以下面都显示出来；删除/恢复一律按内部 id 精确指向，避免误删内置组。</p>
-          <!-- 自动配对（app-settings.js rgRenderPair）：目录里新到的真实模型 vs 现有
-               auto 组成员，只列差异，点「补进」才写网关。目录为空或没缺口时整块隐藏。 -->
+          <p class="hint">路由组把多个平台的模型合成一个模型名供你选定，后台由网关按策略在各平台自动路由。<b>自定义组（推荐）</b>可自由取名如 <code>deepseek-4.1-flash</code>、任意勾选不同平台模型，生成 <code>group/…</code> 模型名；也可勾选同名 auto 模式生成 <code>auto/&lt;model&gt;</code>。删除/恢复一律按内部 id 精确指向。</p>
           <div class="ov" id="rg-pair" hidden></div>
-          <input id="rg-q" placeholder="筛选：组名或成员模型，如 glm / kimi / trae">
+          <input id="rg-q" placeholder="筛选已有路由组：组名或成员模型，如 deepseek / glm / trae">
           <div id="rg-list"><p class="hint">展开后读取…</p></div>
           <div class="ov" id="rg-missing" hidden></div>
-          <div class="poolhint" id="rg-form-title">新建组</div>
-          <div class="field"><label>组名</label><input id="rg-name" placeholder="MiniMax M3.1 Flash"></div>
-          <div class="field"><label>成员模型（Ctrl/⌘ 点选多选；必须是网关目录里的真实模型 id）</label><select id="rg-members" multiple size="8"></select></div>
-          <div class="field"><label>routing（网关挑成员的策略）</label><select id="rg-routing"></select></div>
-          <div class="field"><label>stays（会话粘性）</label><select id="rg-stays"></select></div>
-          <div class="field" id="rg-auto-field"><label>auto 目标（选填：填裸模型名 → 建成 public <code>auto/&lt;model&gt;</code>）</label><input id="rg-auto" placeholder="minimax-m3.1-flash"></div>
-          <div class="row"><button class="btn" id="rg-create">新建组</button><button class="btn ghost" id="rg-cancel" hidden>取消编辑</button><button class="btn ghost" id="rg-reload">刷新</button><span class="flash" id="rg-flash"></span></div>
+          <div id="rg-builder" style="margin-top:10px"></div>
+          <div class="row"><button class="btn ghost" id="rg-reload">刷新</button><span class="flash" id="rg-flash"></span></div>
         </div>
       </div>
       <div class="poolhead collapsible"><span class="chev"></span><span class="plabel">生图模型</span><span class="pcnt" id="media-img-cnt"></span></div>
@@ -585,6 +579,7 @@
 <script src="/vendor/app-files.js" defer></script>
 <script src="/vendor/app-settings-manifest.js" defer></script>
 <script src="/vendor/app-pinyin.js" defer></script>
+<script src="/vendor/magpie-ui.js" defer></script>
 <script src="/vendor/app-settings.js" defer></script>
 <script src="/vendor/app-settings-shell.js" defer></script>
 <script src="/vendor/app-events.js" defer></script>

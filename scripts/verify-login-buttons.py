@@ -77,7 +77,7 @@ def read_ui_buttons(page, port: int, gw_port: int) -> dict:
     return page.evaluate(
         """() => ({
             fieldHidden: document.querySelector('#upstream-checkin-field').hidden,
-            buttons: Array.from(document.querySelectorAll('#upstream-login-btns button')).map(b => ({
+            buttons: Array.from(document.querySelectorAll('#upstream-login-btns [data-up-login]')).map(b => ({
                 text: (b.textContent || '').trim(),
                 disabled: !!b.disabled,
                 title: (b.getAttribute('title') || '')
