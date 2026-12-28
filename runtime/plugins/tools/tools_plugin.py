@@ -381,8 +381,11 @@ class ToolsPlugin:
         global _ENABLED
         has_enabled = "enabled" in payload
         has_extra = "extra_dirs" in payload
-        if not has_enabled and not has_extra:
-            return _err("configure 需至少提供 enabled 或 extra_dirs 之一", code="K400")
+        has_ag = "auto_grant" in payload
+        if not has_enabled and not has_extra and not has_ag:
+            return _err("configure 需至少提供 enabled、extra_dirs 或 auto_grant 之一", code="K400")
+        if has_ag and not isinstance(payload.get("auto_grant"), bool):
+            return _err("auto_grant 必须是布尔值", code="K400", field="auto_grant")
         canon_extra: list[str] | None = None
         if has_extra:
             raw_dirs = payload.get("extra_dirs")
@@ -418,9 +421,13 @@ class ToolsPlugin:
                 os.environ["WORKSPACE_EXTRA_DIRS"] = json.dumps(canon_extra, ensure_ascii=False)
             else:
                 os.environ.pop("WORKSPACE_EXTRA_DIRS", None)
+        if has_ag:
+            os.environ["WORKSPACE_AUTO_GRANT"] = "1" if payload["auto_grant"] else "0"
         out = {"ok": True, "enabled": sorted(_ENABLED)}
         if canon_extra is not None:
             out["extra_dirs"] = canon_extra
+        if has_ag:
+            out["auto_grant"] = payload["auto_grant"]
         return out
 
     # ── R9：技能工具（命令通道，语言无关） ──────────────────────────────────

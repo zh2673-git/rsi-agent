@@ -12,6 +12,17 @@
 mod api;
 mod files;
 mod gateway;
+pub mod approvals;
+pub mod bots;
+pub mod chat_core;
+pub mod dsh;
+pub mod ext_util;
+pub mod extbridge;
+pub mod external;
+pub mod mobile;
+pub mod rpc_stdio;
+pub mod topics;
+pub mod worktrees;
 
 use crate::frontend::Frontend;
 use agent_kernel_sdk::{Envelope, PluginId};
@@ -95,6 +106,7 @@ impl WebFrontend {
     pub async fn serve_listener(listener: TcpListener, kernel: Arc<Kernel>) -> anyhow::Result<()> {
         let local = listener.local_addr()?;
         tracing::info!("web 网关就绪: http://{local}（事件流式会话，SSE 实时 + 刷新重放恢复）");
+        mobile::init_on_boot(kernel.clone());
         loop {
             let (stream, _peer) = listener.accept().await?;
             let kernel = kernel.clone();
@@ -125,7 +137,7 @@ impl Frontend for WebFrontend {
 /// `vendor/<rel>` 以「路径段校验（无 `..`、无反斜杠、无空段）+ 扩展名白名单」放行，
 /// 既覆盖目录树又保证只可能落到 web-dist/vendor/ 下的静态资源。
 fn web_dist_file(name: &str) -> Option<PathBuf> {
-    const ALLOWED: &[&str] = &["index.html", "style.css", "app.js"];
+    const ALLOWED: &[&str] = &["index.html", "style.css", "app.js", "mobile.html"];
     const VENDOR_EXTS: &[&str] = &["js", "css", "json", "ttf", "woff", "woff2"];
     let rel: PathBuf = if ALLOWED.contains(&name) {
         PathBuf::from(name)
@@ -163,6 +175,13 @@ fn web_dist_file(name: &str) -> Option<PathBuf> {
         }
     }
     candidates.into_iter().find(|p| p.exists())
+}
+
+/// 供手机窄路由监听器复用静态白名单读取（绝不放宽白名单规则）。
+pub(super) fn read_static_bytes(name: &str) -> Option<(&'static str, Vec<u8>)> {
+    let p = web_dist_file(name)?;
+    let bytes = std::fs::read(p).ok()?;
+    Some((static_content_type(name), bytes))
 }
 
 /// 静态资源 content-type：顶层三件走既有映射；vendor 按扩展名（W11）。
@@ -312,6 +331,7 @@ async fn handle_conn(mut stream: TcpStream, kernel: Arc<Kernel>) -> anyhow::Resu
         ("GET", "/") | ("GET", "/index.html") => serve_static(&mut stream, "index.html").await,
         ("GET", "/style.css") => serve_static(&mut stream, "style.css").await,
         ("GET", "/app.js") => serve_static(&mut stream, "app.js").await,
+        ("GET", "/m") | ("GET", "/mobile") | ("GET", "/mobile.html") => serve_static(&mut stream, "mobile.html").await,
         // W11：vendor 静态树（monaco 编辑器等），web_dist_file 内做段级校验 + 扩展名白名单
         ("GET", r) if r.starts_with("/vendor/") => {
             serve_static(&mut stream, r.trim_start_matches('/')).await
@@ -547,30 +567,12 @@ async fn handle_conn(mut stream: TcpStream, kernel: Arc<Kernel>) -> anyhow::Resu
             json_resp(&mut stream, 200, resp).await
         }
         ("POST", "/api/chat/cancel") => {
-            // P2/T1：取消运行中的 chat。转发 agent-loop `cancel` op（置位取消标志，
-            // 循环在轮次边界收敛为 K499）。不等待 chat 结束，立即返回。
-            // R1 补强：并行向 llm-adapter dispatch `abort`——流式生成逐帧检查命中即关流，
-            // 单轮长生成无需等轮次边界（llm-adapter 已为 Concurrent 语义，可即时受理）。
             let session = parse_query(query).get("session").cloned().unwrap_or_default();
             if session.is_empty() {
                 return json_resp(&mut stream, 400, bad_request("缺 session 参数", Some("session"))).await;
             }
-            match dispatch_or_err(&kernel, "agent-loop", json!({"op": "cancel", "session_id": session})).await {
-                Ok(_) => {
-                    if let Err(e) =
-                        dispatch_or_err(&kernel, "llm-adapter", json!({"op": "abort", "session_id": session})).await
-                    {
-                        tracing::warn!(session = %session, "llm-adapter abort dispatch failed（轮次边界取消仍有效）: {e}");
-                    }
-                    json_resp(
-                        &mut stream,
-                        200,
-                        json!({"ok": true, "session_id": session, "note": "取消信号已置位；流式生成中断或轮次边界收敛"}),
-                    )
-                    .await
-                }
-                Err(e) => json_resp(&mut stream, 502, e).await,
-            }
+            let v = chat_core::cancel_session(&kernel, &session).await;
+            json_resp(&mut stream, 200, v).await
         }
         ("POST", "/api/chat/rollback") => {
             // R2 回滚：按「第 N 条 user 消息」（0 基）截断——memory 插件原子回滚
@@ -625,162 +627,17 @@ async fn handle_conn(mut stream: TcpStream, kernel: Arc<Kernel>) -> anyhow::Resu
             let req: Value = match serde_json::from_slice(&body) {
                 Ok(v) => v,
                 Err(e) => {
-                    return respond(
-                        &mut stream,
-                        400,
-                        "application/json; charset=utf-8",
-                        json!({"ok": false, "error": {"code": "K400", "message": format!("body 非法 JSON: {e}")}})
-                            .to_string()
-                            .as_bytes(),
-                    )
-                    .await
+                    return json_resp(&mut stream, 400, bad_request(format!("body 非法 JSON: {e}"), None)).await;
                 }
             };
-            let Some(session) = req.get("session_id").and_then(Value::as_str) else {
-                return respond(
-                    &mut stream,
-                    400,
-                    "application/json; charset=utf-8",
-                    json!({"ok": false, "error": {"code": "K400", "message": "缺 session_id"}})
-                        .to_string()
-                        .as_bytes(),
-                )
-                .await;
-            };
-            let Some(message) = req.get("message").and_then(Value::as_str) else {
-                return respond(
-                    &mut stream,
-                    400,
-                    "application/json; charset=utf-8",
-                    json!({"ok": false, "error": {"code": "K400", "message": "缺 message"}})
-                        .to_string()
-                        .as_bytes(),
-                )
-                .await;
-            };
-            // ── P2 `@` 派活消歧（插在 chat_payload 构造之前）──
-            // 命中已注册 agent → 改派 `agents.call`（跨实例，与模型侧 call_agent 共用同一份
-            // fail-closed 判据）；否则原路进本机 chat。**绝不吞消息**：派活失败回落本机并说明
-            // 原因，一条打错的 `@` 不该让用户的话消失。
-            // 带附件时不派活：`agents.call` 没有附件通道，静默丢掉用户的文件比不派活更糟。
-            let has_atts = req
-                .get("attachments")
-                .and_then(Value::as_array)
-                .map(|a| !a.is_empty())
-                .unwrap_or(false);
-            let mut chat_message = message.to_string();
-            if !has_atts {
-                match crate::agents::resolve_at(message) {
-                    crate::agents::AtDispatch::Agent { name, body } => {
-                        // 正文为空（用户只打了 `@名字`）时整条原话发过去：空 message 在
-                        // agents.call 侧是 K400，而用户的本意只是「叫它一下」。
-                        let body = if body.trim().is_empty() { message.to_string() } else { body };
-                        // session_id = 「本会话#to-目标」：同一对（会话, agent）的连续对话落在
-                        // 同一个远端会话里（对面记得上一句），不同 UI 会话之间不串台。
-                        let payload = json!({
-                            "op": "call",
-                            "name": name,
-                            "message": body,
-                            "session_id": format!("{session}#to-{name}"),
-                        });
-                        let resp = kernel
-                            .dispatch(Envelope::new(PluginId::new("agents"), payload))
-                            .await
-                            .unwrap_or_else(|e| {
-                                json!({"ok": false, "error": {"code": "K500", "message": e.to_string()}})
-                            });
-                        if resp.get("ok") == Some(&json!(true)) {
-                            let answer = resp.get("answer").cloned().unwrap_or(Value::Null);
-                            // 答复发生在**另一个实例**里，不会进本窗口的 SSE——必须由 host 往
-                            // 本会话 trace 补两条事件，否则用户只看到自己那句话、对面答得再好
-                            // 也看不见（前端只认 trace，不读本响应体）。
-                            let events = json!([
-                                {"type": "user", "text": message, "dispatch_to": name},
-                                {"type": "agent_call", "agent": name, "answer": answer,
-                                 "session_id": resp.get("session_id").cloned().unwrap_or(Value::Null),
-                                 "elapsed_ms": resp.get("elapsed_ms").cloned().unwrap_or(Value::Null)},
-                            ]);
-                            if let Err(e) = kernel
-                                .dispatch(Envelope::new(
-                                    PluginId::new("memory"),
-                                    json!({"op": "trace.append", "session_id": session, "events": events}),
-                                ))
-                                .await
-                            {
-                                tracing::warn!(agent = %name, "派活成功但 trace 写入失败（答复只在响应体里）: {e}");
-                            }
-                            return json_resp(
-                                &mut stream,
-                                200,
-                                json!({"ok": true, "dispatched": true, "agent": name, "answer": answer}),
-                            )
-                            .await;
-                        }
-                        // 回落：原因写进正文（前端从 trace 的 user 事件取正文，本响应体不参与
-                        // 渲染），用户与本机模型都看得见「这条为什么变成了本机对话」。
-                        let why = resp
-                            .get("error")
-                            .and_then(|e| e.get("message"))
-                            .and_then(Value::as_str)
-                            .unwrap_or("派活失败");
-                        chat_message = format!("{message}\n\n（@{} 派活失败：{}；本条已按本机对话处理）", name, why);
-                    }
-                    crate::agents::AtDispatch::Unknown { name } => {
-                        // 名字打错 / 实例没建：不派活，但必须说明——否则用户以为派成功了。
-                        chat_message = format!(
-                            "{message}\n\n（未找到名为 {} 的 agent；本条按本机对话处理。可先新建该实例，或检查名字拼写）",
-                            name
-                        );
-                    }
-                    crate::agents::AtDispatch::None => {}
-                }
+            let (status, v) = chat_core::execute_chat(&kernel, &req).await;
+            json_resp(&mut stream, status, v).await
+        }
+        (_, r) if extbridge::is_extension_route(r) => {
+            match extbridge::route(&kernel, method.as_str(), r, &query, &body).await {
+                Some((status, v)) => json_resp(&mut stream, status, v).await,
+                None => json_resp(&mut stream, 404, json!({"ok": false, "error": {"code": "K404", "message": format!("no extension route: {method} {r}")}})).await,
             }
-            // R3 附件（可选）：[{name, mime, data_b64}]——校验形状与体量上限后透传
-            // agent-loop（构造多模态 user 消息）。非法/超限 = 确定性 K400，不静默丢弃。
-            let mut chat_payload = json!({"op": "chat", "session_id": session, "user_text": chat_message});
-            // Q6：续跑（被插队打断后自动回头）不重复落库/重放 user 消息——被打断那轮
-            // 已在 chat_run 开头 append 过 user 消息并发出 trace user 事件，重发会造成
-            // memory 多一条 user、前端多一个气泡。resume=true 让 chat_run 跳过这两步，
-            // 直接用已有工作集继续（见 chat.rs resume 分支）。
-            if req.get("resume").and_then(Value::as_bool) == Some(true) {
-                chat_payload["resume"] = json!(true);
-            }
-            // 0.3.2 上下文控制：仅本轮（none/off/本轮）→ 透传 agent-loop 跳过历史/压缩/裁剪；
-            // dispatch 模式下再附带一段极简调度状态（在办 + 最近回执），避免调度台「失忆」。
-            let ctx_mode = req.get("context_mode").and_then(Value::as_str).unwrap_or("");
-            let ctx_off = matches!(
-                ctx_mode.trim().to_ascii_lowercase().as_str(),
-                "none" | "off" | "本轮" | "only" | "local"
-            );
-            if ctx_off {
-                chat_payload["context_mode"] = json!("none");
-                if crate::config::current_mode() == crate::config::MODE_DISPATCH {
-                    let note = crate::dispatch::minimal_state_note(session);
-                    if !note.trim().is_empty() {
-                        chat_payload["context_note"] = json!(note);
-                    }
-                }
-            }
-            if let Some(att) = req.get("attachments") {
-                match api::validate_attachments(att) {
-                    Ok(Some(list)) => {
-                        chat_payload["attachments"] = list;
-                    }
-                    Ok(None) => {}
-                    Err(e) => return json_resp(&mut stream, 400, e).await,
-                }
-            }
-            let resp = kernel
-                .dispatch(Envelope::new(PluginId::new("agent-loop"), chat_payload))
-                .await
-                .unwrap_or_else(|e| json!({"ok": false, "error": {"code": "K500", "message": e.to_string()}}));
-            respond(
-                &mut stream,
-                200,
-                "application/json; charset=utf-8",
-                resp.to_string().as_bytes(),
-            )
-            .await
         }
         _ => {
             respond(
@@ -820,7 +677,13 @@ fn bad_request(msg: impl Into<String>, field: Option<&str>) -> Value {
 async fn respond(stream: &mut TcpStream, status: u16, content_type: &str, body: &[u8]) -> anyhow::Result<()> {
     let reason = match status {
         200 => "OK",
+        202 => "Accepted",
         400 => "Bad Request",
+        401 => "Unauthorized",
+        403 => "Forbidden",
+        409 => "Conflict",
+        500 => "Internal Server Error",
+        502 => "Bad Gateway",
         404 => "Not Found",
         _ => "Error",
     };

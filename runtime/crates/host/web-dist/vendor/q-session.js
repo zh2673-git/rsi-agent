@@ -336,7 +336,7 @@ async function postChatDirect(sid, item) {
         // Q6：pendingResume = 被插队打断后回头续跑。带 resume:true 让服务端跳过
         // 重复落库/重放 user 消息（否则前端多一个气泡、memory 多一条 user 轮次）。
         // 0.3.2：上下文模式随队列条目携带（"none" = 仅本轮，不带历史；缺省 full）
-        body: JSON.stringify({ session_id: sid, message: item.text, ...(item.ctx === "none" ? { context_mode: "none" } : {}), ...(item.atts && item.atts.length ? { attachments: item.atts } : {}), ...(item.pendingResume ? { resume: true } : {}) }),
+        body: JSON.stringify({ session_id: sid, message: item.text, ...(item.ctx === "none" ? { context_mode: "none" } : {}), ...(item.agentPreset && item.agentPreset !== "standard" ? { agent_preset: item.agentPreset } : {}), ...(item.atts && item.atts.length ? { attachments: item.atts } : {}), ...(item.pendingResume ? { resume: true } : {}) }),
       });
       const v = await r.json();
       if (v && v.error && v.error.code === "K409") {
@@ -516,7 +516,8 @@ async function interruptAndSend() {
   const ctx = typeof window.__rsiTakeComposerCtx === "function" ? window.__rsiTakeComposerCtx() : "full";
   const s = qState(session);
   // Q5：队列驻留后 index 0 是「执行中」，新条插到它之后，否则会把执行中的行顶成待发。
-  s.queue.splice(s.draining ? 1 : 0, 0, { text, atts, ctx });
+  const agentPreset = typeof window.__rsiComposerAgentPreset === "function" ? window.__rsiComposerAgentPreset() : "standard";
+  s.queue.splice(s.draining ? 1 : 0, 0, { text, atts, ctx, agentPreset });
   queueOpen = true; renderQueue();
   // Q6：Alt+Enter 同样是「插队打断」——被打断那条要回头续跑，不能当用户停止丢掉。
   markRunningInterrupted(session);

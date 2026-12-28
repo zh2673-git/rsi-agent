@@ -45,6 +45,7 @@ mod secrets;
 mod skills;
 mod subagent;
 mod tools_defer; // G 轮：按需装载工具（deferred：schema 不进清单，load_tools 报名后下发）
+mod presets; // 原生 Agent 预设与 PTC（run_code）工具呈现运行时
 mod turn;        // G 轮：回合对象（turn_id + trace 游标区间 + paused 暂停态 + 补播视图）
 mod tools_exec;
 mod trace;

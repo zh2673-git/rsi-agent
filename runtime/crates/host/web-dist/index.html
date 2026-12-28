@@ -6,6 +6,13 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23e6906c'/%3E%3Cstop offset='.56' stop-color='%23d97757'/%3E%3Cstop offset='1' stop-color='%23b0563a'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='8' fill='url(%23g)'/%3E%3Cg fill='none' stroke='%23fbf7ef' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12.5 23.5V8.5'/%3E%3Cpath d='M12.5 8.5h4.6a4.5 4.5 0 0 1 0 9h-4.6'/%3E%3Cpath d='M16.4 17.5l5.2 6'/%3E%3C/g%3E%3C/svg%3E">
   <title>react-agent</title>
 <link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/vendor/orca-hub.css">
+<link rel="stylesheet" href="/vendor/app-worktrees.css">
+<link rel="stylesheet" href="/vendor/app-bots.css">
+<link rel="stylesheet" href="/vendor/app-external.css">
+<link rel="stylesheet" href="/vendor/app-dsh.css">
+<link rel="stylesheet" href="/vendor/app-topics.css">
+<link rel="stylesheet" href="/vendor/app-mobile-hub.css">
 <style>body[data-mode="solo"] #dispatch-list{display:none}</style>
 </head>
 <body>
@@ -44,6 +51,33 @@
     <button type="button" data-sb="skills" title="技能管理：新建 / 安装 / 编辑技能"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/></svg><span>技能</span></button>
     <button type="button" data-sb="mobile" title="手机远程控制：QQ / 钉钉 IM 机器人通道"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/></svg><span>手机</span></button>
     <button type="button" data-sb="dirs" title="跨目录授权：允许文件工具直接读写工作区外的目录（不必绕道 bash）"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 11v5M9.5 13.5h5"/></svg><span>目录</span></button>
+  </div>
+
+  <!-- Orca 式扩展工作区面板：工作树 / Bots / 子话题 / 外部 CLI / DSH / 手机远控 / 待处理审批 -->
+  <div class="orchub" id="orchub" aria-label="扩展工作台">
+    <div class="orchub-grid">
+      <button type="button" data-orchub="worktrees" title="Git 工作树：新建/打开实例/休眠/未合并保护/Diff 预览">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="5" r="2"/><circle cx="18" cy="6" r="2"/><circle cx="6" cy="19" r="2"/><path d="M6 7v10M18 8c0 5-12 2-12 8"/></svg><span>工作树</span>
+      </button>
+      <button type="button" data-orchub="bots" title="Bots：SOUL 人格 / MEMORY 记忆 / 专属技能 / 隔离 Worker">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="6" width="16" height="14" rx="3"/><path d="M12 2v4M8 11h.01M16 11h.01M9 15h6"/></svg><span>Bots</span>
+      </button>
+      <button type="button" data-orchub="topics" title="子话题：/side 旁聊、/fork 分叉、关闭重开与非破坏归档">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="12" cy="19" r="2.5"/><path d="M6 8.5c0 5 6 3 6 8M18 8.5c0 5-6 3-6 8"/></svg><span>子话题</span>
+      </button>
+      <button type="button" data-orchub="external" title="外部 IDE/CLI：Claude Code / Codex / Gemini / OpenCode（ACP 与原生协议）">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M13 15h4"/></svg><span>外部 CLI</span>
+      </button>
+      <button type="button" data-orchub="dsh" title="DeepSeek Harness：headless / acp / sdk / sdk-preset 多模式">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></svg><span>DSH</span>
+      </button>
+      <button type="button" data-orchub="mobile" title="手机远程控制：局域网扫码配对、发消息与权限审批">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="2.5" width="10" height="19" rx="2"/><path d="M10 5h4M11 18.5h2"/></svg><span>手机远控</span>
+      </button>
+      <button type="button" data-orchub="approvals" class="orchub-needs" title="Needs You：待你回答的 Agent 提问与工具权限审批">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M10 21h4"/></svg><span>待处理</span><em class="orchub-badge" id="orchub-needs-badge" hidden>0</em>
+      </button>
+    </div>
   </div>
 
   <!-- C 轮：左栏改为布局驱动的章节装配（任务 / 指标 / 灵感，顺序由 kind 钉死）。
@@ -121,6 +155,16 @@
           <option value="full">完整</option>
           <option value="none">仅本轮</option>
           <option value="new">新会话</option>
+        </select>
+      </label>
+      <label class="cbar-pill" id="cpreset-pill" title="Agent 原生模式（跑在 rsi-agent 内核内，非外部 dsh）：Standard 标准全工具；PTC 用 run_code 在程序里批量调工具，省轮次省上下文；极简终端 仅 bash；纯对话 不带工具；计划模式 只读勘察后提交方案待确认">
+        <span class="cbar-k">Agent</span>
+        <select id="composer-agent-preset" aria-label="Agent 模式">
+          <option value="standard">Standard</option>
+          <option value="ptc">PTC</option>
+          <option value="minimal">极简终端</option>
+          <option value="chat">纯对话</option>
+          <option value="plan">计划模式</option>
         </select>
       </label>
       <span class="cbar-hint" id="composer-hint"></span>
@@ -321,10 +365,15 @@
       <!-- 跨目录授权（tools.extra_dirs）：允许 read_file/write_file/edit_file/list_dir/grep/symbols 直接读写授权目录 -->
       <div class="xdirs-box" id="xdirs-box">
         <div class="row" style="justify-content:space-between; margin-bottom:6px">
-          <b style="font-size:13px">跨目录授权（tools.extra_dirs）</b>
-          <button type="button" class="btn ghost" id="tools-extra-add">+ 添加目录…</button>
+          <b style="font-size:13px">跨目录访问与授权（tools.extra_dirs）</b>
+          <span class="row" style="gap:10px;margin:0">
+            <label class="hint" style="margin:0;display:inline-flex;align-items:center;gap:4px;cursor:pointer" title="开启后越界目录自动放行并持久记入 extra_dirs（下次启动也有效），无需手动添加">
+              <input type="checkbox" id="tools-auto-grant"> 自动放行并记忆
+            </label>
+            <button type="button" class="btn ghost" id="tools-extra-add">+ 添加目录…</button>
+          </span>
         </div>
-        <p class="hint" style="margin:0 0 8px">主工作区之外的目录授权后，<code>read_file / write_file / edit_file / list_dir / grep</code> 直接读写（传该目录内的绝对路径即可），不再被 <code>PATH_OUTSIDE_WORKSPACE</code> 挡住而绕道 bash。<code>.git</code>、核心运行体与子代理写限制仍然生效；保存即热生效并落盘 config.json。</p>
+        <p class="hint" style="margin:0 0 8px">默认开启「自动放行并记忆」：模型直接传主工作区外的绝对路径即可读写，首次碰到的新目录自动授权并写入下方列表与 <code>config.json</code>，不再报 <code>PATH_OUTSIDE_WORKSPACE</code> 逼模型绕道 bash。<code>.git</code>/.ssh 私钥/宿主 config.json/核心运行体仍保护，写入自动 .bak 备份并记 diff。关闭开关则恢复严格白名单。</p>
         <div id="tools-extra-list" class="chips" style="flex-wrap:wrap"></div>
       </div>
       <div id="tools-list"></div>
@@ -563,5 +612,12 @@
 <script src="/vendor/app-macro.js" defer></script>
 <!-- 工作台增强（模型双栏选择器 / 跨目录授权浮层 / 左栏快捷入口；须在 settings、shell、sessions 之后加载） -->
 <script src="/vendor/app-workbench.js" defer></script>
+<script src="/vendor/app-worktrees.js" defer></script>
+<script src="/vendor/app-bots.js" defer></script>
+<script src="/vendor/app-external.js" defer></script>
+<script src="/vendor/app-dsh.js" defer></script>
+<script src="/vendor/app-topics.js" defer></script>
+<script src="/vendor/app-mobile-hub.js" defer></script>
+<script src="/vendor/orca-hub.js" defer></script>
 </body>
 </html>

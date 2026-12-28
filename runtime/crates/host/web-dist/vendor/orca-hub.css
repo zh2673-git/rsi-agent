@@ -1,0 +1,15 @@
+/* Orca 式左栏扩展面板（统一入口网格），配色全部沿用 style.css :root 变量 */
+.orchub { margin: 6px 8px 8px; padding: 6px; border: 1px solid var(--border-soft); border-radius: 10px; background: var(--card); }
+.orchub-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
+.orchub-grid button { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-height: 44px; padding: 5px 2px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--text); font-size: 11px; line-height: 1.2; cursor: pointer; transition: background .15s, border-color .15s; }
+.orchub-grid button:hover { background: var(--card-2); border-color: var(--border-soft); }
+.orchub-grid button svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.orchub-grid button[data-orchub="approvals"] { grid-column: span 2; flex-direction: row; min-height: 32px; gap: 5px; }
+.orchub-grid .orchub-badge { min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px; background: var(--point); color: #fff; font-style: normal; font-size: 10px; line-height: 16px; text-align: center; }
+.orchub-grid .orchub-badge[hidden] { display: none !important; }
+@media (max-width: 1100px) { .orchub-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+
+/* 跨模块共用的极简 toast（各模块也可用自己的内联提示） */
+.rsi-ext-toast-wrap { position: fixed; right: 18px; bottom: 76px; z-index: 12000; display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
+.rsi-ext-toast { max-width: 380px; padding: 9px 13px; border-radius: 9px; border: 1px solid var(--border); background: var(--paper, var(--panel)); color: var(--text); box-shadow: 0 8px 28px rgba(0,0,0,.14); font-size: 12.5px; line-height: 1.45; }
+.rsi-ext-toast.err { border-color: var(--err); color: var(--err); }

@@ -421,6 +421,110 @@ export const memoryPlugin: Plugin = {
         persist(sessionId, []);
         return { ok: true };
       }
+      case "fork": {
+        // 会话分叉（Orca Fork from this response）：把源会话的工作集消息与 trace 事件
+        // 按可选 max_user_turns 截到第 N 个用户轮次边界，写入**新** session_id，不碰源会话。
+        const src = String(payload.from_session_id ?? "").trim();
+        if (!src) return err("from_session_id is required");
+        const maxTurns = typeof payload.max_user_turns === "number" && payload.max_user_turns > 0
+          ? Math.floor(payload.max_user_turns) : undefined;
+        let msgs = loadIfAbsent(src).slice();
+        if (maxTurns !== undefined) {
+          let count = 0;
+          let cut = msgs.length;
+          for (let i = 0; i < msgs.length; i++) {
+            if (msgs[i].role === "user") {
+              count++;
+              if (count > maxTurns) { cut = i; break; }
+            }
+          }
+          msgs = msgs.slice(0, cut);
+          // 保证以完整 user/assistant 边界收尾（去掉无应答的尾部 tool 及其携带 tool_calls 的 assistant）
+          while (msgs.length) {
+            const last = msgs[msgs.length - 1];
+            const hasTc = Array.isArray(last.tool_calls) && last.tool_calls.length > 0;
+            if (last.role === "tool" || hasTc) msgs.pop(); else break;
+          }
+        }
+        sessions.set(sessionId, msgs);
+        persist(sessionId, msgs);
+        // trace 复制：按第 (maxTurns+1) 个 user 事件之前的完整行截断，避免半截回合重放进新会话。
+        try {
+          const srcTrace = traceFile(src);
+          const text = fs.readFileSync(srcTrace, "utf8");
+          let kept = text.split("\n").filter(Boolean);
+          if (maxTurns !== undefined) {
+            let u = 0;
+            for (let i = 0; i < kept.length; i++) {
+              try {
+                const e = JSON.parse(kept[i]) as Record<string, unknown>;
+                if (e.type === "user") { u++; if (u > maxTurns) { kept = kept.slice(0, i); break; } }
+              } catch { /* 跳过坏行 */ }
+            }
+          }
+          if (kept.length > 0) {
+            fs.mkdirSync(tracesDir(), { recursive: true });
+            const dst = traceFile(sessionId);
+            const tmp = `${dst}.tmp-${process.pid}`;
+            fs.writeFileSync(tmp, kept.join("\n") + "\n", "utf8");
+            fs.renameSync(tmp, dst);
+            traceIdx.delete(dst);
+          }
+        } catch { /* 源 trace 不存在时仅分叉工作集 */ }
+        {
+          const idx = loadIndex();
+          const srcTitle = idx.sessions.find((s) => s.id === src)?.title ?? "";
+          const title = String(payload.title ?? "").trim() || srcTitle;
+          let it = idx.sessions.find((s) => s.id === sessionId);
+          if (!it) { it = { id: sessionId, title, updated_at: Date.now(), event_count: 0, last_cursor: 0 }; idx.sessions.unshift(it); }
+          it.title = title;
+          it.updated_at = Date.now();
+          try {
+            const total = traceOffsets(traceFile(sessionId)).length;
+            it.event_count = total; it.last_cursor = total;
+          } catch { it.event_count = msgs.length; it.last_cursor = msgs.length; }
+          idx.sessions.sort((a, b) => b.updated_at - a.updated_at);
+          saveIndex(idx);
+        }
+        return { ok: true, count: msgs.length, session_id: sessionId };
+      }
+      case "rename": {
+        // 仅改索引标题（不写 trace，不触发前端重放），供自定义话题名回显到 /api/sessions。
+        const title = String(payload.title ?? "").slice(0, 120);
+        const idx = loadIndex();
+        let it = idx.sessions.find((s) => s.id === sessionId);
+        if (!it) {
+          it = { id: sessionId, title, updated_at: Date.now(), event_count: 0, last_cursor: 0 };
+          idx.sessions.unshift(it);
+        }
+        it.title = title;
+        saveIndex(idx);
+        return { ok: true, title };
+      }
+      case "archive": {
+        // 非破坏性归档：工作集/trace/sidecar 全部移入 dataDir/archive/<safe>-<ts>/，可随时人工找回。
+        const safe = sessionId.replace(/[^A-Za-z0-9._-]/g, "_");
+        const dir = path.join(dataDir(), "archive", `${safe}-${Date.now()}`);
+        let moved = 0;
+        for (const f of [sessionFile(sessionId), traceFile(sessionId), eventFile(sessionId)]) {
+          try {
+            if (fs.existsSync(f)) {
+              fs.mkdirSync(dir, { recursive: true });
+              fs.renameSync(f, path.join(dir, path.basename(f)));
+              moved++;
+            }
+          } catch (e) {
+            console.error(`[memory] 归档文件失败 ${f}: ${e}`);
+          }
+        }
+        sessions.delete(sessionId);
+        sessionTouched.delete(sessionId);
+        traceIdx.delete(traceFile(sessionId));
+        const idx = loadIndex();
+        idx.sessions = idx.sessions.filter((s) => s.id !== sessionId);
+        saveIndex(idx);
+        return { ok: true, archived_to: moved > 0 ? dir : null, moved };
+      }
       case "summarize": {
         // 上下文压缩（Phase 2-2）：摘要 + 最近 keep_last 条。防撕裂：切片后丢弃
         // 开头的孤儿 tool 消息（其 assistant(tool_calls) 载体已被裁掉）。

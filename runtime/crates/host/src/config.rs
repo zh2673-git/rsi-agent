@@ -701,6 +701,9 @@ pub const AGENT_ENV_MAP: &[(&str, &str)] = &[
     ("role", "AGENT_ROLE"),
     ("system_prompt_file", "AGENT_SYSTEM_PROMPT_FILE"),
     ("appendix", "AGENT_SKILLS_APPENDIX"),
+    // 原生 DeepSeek Harness 风格 Agent 预设与工具呈现（standard/ptc/minimal/chat/plan；native/ptc/both）。
+    ("agent_preset", "AGENT_PRESET"),
+    ("tool_presentation", "AGENT_TOOL_PRESENTATION"),
 ];
 
 /// agent 段的**数组型**键 → env（P1）：`skills_allow` / `tools_allow` / `bash_allow`。
@@ -797,6 +800,10 @@ pub fn apply_config_file_to_env() -> usize {
         if let Ok(s) = serde_json::to_string(&items) {
             set("WORKSPACE_EXTRA_DIRS", s);
         }
+    }
+    // tools.auto_grant（默认 true）：跨目录自动放行并持久记入 extra_dirs；false 关闭恢复严格白名单。
+    if let Some(ag) = cfg.get("tools").and_then(|t| t.get("auto_grant")).and_then(Value::as_bool) {
+        set("WORKSPACE_AUTO_GRANT", if ag { "1".into() } else { "0".into() });
     }
     // 多专业 agent 能力收窄（P0/P1）：`agent.skills_allow` / `agent.tools_allow` 是**字符串
     // 数组**，而 agent 段的通用循环（下面 `AGENT_ENV_MAP` 那段）用 `other => other.to_string()`

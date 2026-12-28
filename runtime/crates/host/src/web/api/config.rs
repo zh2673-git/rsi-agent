@@ -88,6 +88,18 @@ fn apply_agent_to_env(agent: &Value) -> Result<usize, String> {
         if v.is_null() {
             continue;
         }
+        if k == "agent_preset" {
+            let ok = v.as_str().map(|s| matches!(s, "standard" | "ptc" | "minimal" | "chat" | "plan")).unwrap_or(false);
+            if !ok {
+                return Err("agent.agent_preset 需为 standard / ptc / minimal / chat / plan".into());
+            }
+        }
+        if k == "tool_presentation" {
+            let ok = v.as_str().map(|s| matches!(s, "native" | "ptc" | "both")).unwrap_or(false);
+            if !ok {
+                return Err("agent.tool_presentation 需为 native / ptc / both".into());
+            }
+        }
         if AGENT_NUMERIC_KEYS.contains(&k.as_str()) {
             let ok = v.is_number() || v.as_str().map(|s| s.trim().parse::<f64>().is_ok()).unwrap_or(false);
             if !ok {
@@ -169,6 +181,8 @@ fn agent_config_view() -> Value {
         "appendix": std::env::var("AGENT_SKILLS_APPENDIX").ok().filter(|s| !s.trim().is_empty()),
         "skills_allow": env_list("AGENT_SKILLS_ALLOW"),
         "tools_allow": env_list("AGENT_TOOLS_ALLOW"),
+        "agent_preset": std::env::var("AGENT_PRESET").ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "standard".into()),
+        "tool_presentation": std::env::var("AGENT_TOOL_PRESENTATION").ok().filter(|s| !s.trim().is_empty()),
     })
 }
 
@@ -461,6 +475,7 @@ pub(crate) async fn get_config(stream: &mut TcpStream, kernel: &Kernel) -> anyho
                 "llm": {"provider": provider, "model": model, "base_url": base_url, "ollama_host": ollama_host, "key": key_view},
                 "tools": tools,
                 "tools_extra_dirs": extra_dirs_view(&cfg),
+                "tools_auto_grant": std::env::var("WORKSPACE_AUTO_GRANT").map(|v| v != "0").unwrap_or_else(|_| cfg.get("tools").and_then(|t| t.get("auto_grant")).and_then(Value::as_bool).unwrap_or(true)),
                 "mcp": {"servers": mcp_servers, "declared": mcp_decl_merge},
                 "skills_count": skills_count,
                 "agent": agent_config_view(),
@@ -494,18 +509,28 @@ fn apply_host_extra_dirs_env(dirs: &[String]) {
 }
 
 fn extra_dirs_view(cfg: &Value) -> Value {
+    // env 与 config.json tools.extra_dirs 并集：自动授权由工具进程直接落盘 config.json，
+    // host env 可能尚未刷新，两边合并保证设置面板实时显示完整已授权目录。
+    let mut out: Vec<Value> = Vec::new();
+    let mut push_str = |s: &str| {
+        let t = clean_str_path(s.trim());
+        if !t.is_empty() && !out.iter().any(|v| v.as_str().map(|x| x.eq_ignore_ascii_case(&t)).unwrap_or(false)) {
+            out.push(Value::String(t));
+        }
+    };
     if let Ok(raw) = std::env::var("WORKSPACE_EXTRA_DIRS") {
-        if let Ok(arr) = serde_json::from_str::<Value>(&raw) {
-            if arr.is_array() {
-                return arr;
+        if let Ok(arr) = serde_json::from_str::<Vec<String>>(&raw) {
+            for s in &arr {
+                push_str(s);
             }
         }
     }
-    cfg.get("tools")
-        .and_then(|t| t.get("extra_dirs"))
-        .filter(|v| v.is_array())
-        .cloned()
-        .unwrap_or_else(|| json!([]))
+    if let Some(arr) = cfg.get("tools").and_then(|t| t.get("extra_dirs")).and_then(Value::as_array) {
+        for s in arr.iter().filter_map(Value::as_str) {
+            push_str(s);
+        }
+    }
+    Value::Array(out)
 }
 
 /// PUT /api/config：llm → llm-adapter configure（env 热应用）；tools → tools configure（白名单替换）；
@@ -548,16 +573,27 @@ pub(crate) async fn put_config(stream: &mut TcpStream, kernel: &Kernel, body: &[
     // → 同步 host WORKSPACE_EXTRA_DIRS（供 /files 与下次 spawn）→ 落盘 config.json。
     // enabled 与 extra_dirs 可独立提交（仅改授权目录时不触碰工具白名单）。
     let mut saved_extra_dirs: Option<Vec<String>> = None;
+    let mut saved_auto_grant: Option<bool> = None;
     if let Some(tools) = tools {
         let has_enabled = tools.get("enabled").map(|v| v.is_array()).unwrap_or(false);
         let has_extra = tools.get("extra_dirs").is_some();
-        if !has_enabled && !has_extra {
-            return json_resp(stream, 400, bad_request("tools 需含 enabled 数组或 extra_dirs 数组", Some("enabled"))).await;
+        let has_ag = tools.get("auto_grant").is_some();
+        if !has_enabled && !has_extra && !has_ag {
+            return json_resp(stream, 400, bad_request("tools 需含 enabled、extra_dirs 或 auto_grant", Some("enabled"))).await;
+        }
+        if let Some(agv) = tools.get("auto_grant") {
+            let Some(ag) = agv.as_bool() else {
+                return json_resp(stream, 400, bad_request("tools.auto_grant 必须是布尔值", Some("auto_grant"))).await;
+            };
+            saved_auto_grant = Some(ag);
         }
         if tools.get("enabled").is_some() && !has_enabled {
             return json_resp(stream, 400, bad_request("tools.enabled 必须是数组", Some("enabled"))).await;
         }
         let mut payload = json!({"op": "configure"});
+        if let Some(ag) = saved_auto_grant {
+            payload["auto_grant"] = json!(ag);
+        }
         if let Some(enabled) = tools.get("enabled").filter(|v| v.is_array()) {
             payload["enabled"] = enabled.clone();
         }
@@ -606,6 +642,9 @@ pub(crate) async fn put_config(stream: &mut TcpStream, kernel: &Kernel, body: &[
             }
             Err(e) => return json_resp(stream, 400, e).await,
         }
+        if let Some(ag) = saved_auto_grant {
+            std::env::set_var("WORKSPACE_AUTO_GRANT", if ag { "1" } else { "0" });
+        }
     }
     // agent 段（P5/E1）：数值轻校验 → env 热应用（失败即 400 不落盘）
     // 双模式（0.3.0）：切换 mode 时把预设字段一起落盘（prompt / tools_allow / bash_allow），
@@ -651,6 +690,9 @@ pub(crate) async fn put_config(stream: &mut TcpStream, kernel: &Kernel, body: &[
         }
         if let Some(dirs) = saved_extra_dirs.clone() {
             cur["extra_dirs"] = json!(dirs);
+        }
+        if let Some(ag) = saved_auto_grant {
+            cur["auto_grant"] = json!(ag);
         }
         cfg["tools"] = cur;
     }

@@ -714,6 +714,13 @@ impl AgentLoopPlugin {
     pub(super) async fn chat_run(&self, env: &Envelope, req: &ChatReq) -> Value {
         // E3：运行参数快照（每次 chat 解析一次；Web 热通道语义不变——改 env 下轮生效）。
         let cfg = AgentLoopConfig::from_env(self.max_rounds);
+        // 子代理（depth>0）未显式指定预设时固定 standard：避免主会话选了 chat（无工具）/minimal 经
+        // 全局 AGENT_PRESET 传染给 task 派出的工作子代理导致无法读写代码。
+        let preset_plan = if req.depth > 0 && req.agent_preset.is_none() && req.tool_presentation.is_none() {
+            super::presets::PresetPlan::resolve(Some("standard"), Some("native"))
+        } else {
+            super::presets::PresetPlan::resolve(req.agent_preset.as_deref(), req.tool_presentation.as_deref())
+        };
         // 回合开始时间：兜底产物扫描的新鲜度基准（见 turn_starts 字段注释）
         self.turn_starts
             .lock()
@@ -897,6 +904,14 @@ impl AgentLoopPlugin {
         // 构造顺序，改动面最小；且它是本段最后写进 system 的内容，位置最靠近对话。
         if let Some(sec) = req.handoff.as_deref().and_then(handoff_section) {
             append_to_system(&mut messages, &sec);
+        }
+        // 会话级人格/背景注入（Bot SOUL.md/MEMORY.md、旁路子话题背景）：同样放 system 尾部，
+        // 不写 user 历史；内容为空时跳过，缺省行为与既有调用方逐字节一致。
+        if let Some(extra) = req.system_extra.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            append_to_system(&mut messages, &format!("\n\n{extra}"));
+        }
+        if let Some(psec) = preset_plan.prompt_section() {
+            append_to_system(&mut messages, &psec);
         }
         // 同波次多工具调用纪律（P1-D/P2）：实测 3518 次工具调用 / 2397 轮 = **1.47 调用/轮**，
         // 而内核波次并发上限为 8（chat.rs 的 wave，`join_all` 真并发）——**内核不缺能力，
@@ -1084,6 +1099,9 @@ test), then give the final answer — do not re-read everything you already read
         // 会漏出清单（「装了却看不见」是本仓库踩过的老坑）。
         // 为什么只挡 MCP：技能工具通常 1-3 件且刚 load_skill 就期待可见；MCP 才是
         // 「多而少用」的形态。默认策略在 tools guest 侧声明（见 tools_plugin.py）。
+        if preset_plan.preset == super::presets::AgentPreset::Minimal {
+            tools.retain(|t| t.name == "bash");
+        }
         let mut deferred_names: Vec<String> = tools
             .iter()
             .filter(|t| t.deferred == Some(true))
@@ -1135,6 +1153,8 @@ test), then give the final answer — do not re-read everything you already read
                 );
             }
         }
+        let inner_tools = preset_plan.shape_catalog(&mut tools, &mut visible);
+        let preset_rt = super::presets::PresetRuntime::new(preset_plan, inner_tools, &tools, &visible);
         // P0：下发清单按名字排序，保证跨轮/跨会话字节一致（缓存前缀稳定）。
         tools.sort_by(|a, b| a.name.cmp(&b.name));
         visible.sort_by(|a, b| a.name.cmp(&b.name));
@@ -1273,7 +1293,7 @@ test), then give the final answer — do not re-read everything you already read
             // 剥掉后它只剩「说话」这一个动作，被迫交出已完成/未完成。
             // G 轮按需装载：下发 `visible`（deferred 工具不在其中）。若模型上一轮
             // 调过 load_tools，清单已在本轮开头按报名并回 `visible`（见下方 loaded 并集）。
-            let round_tools: Option<&[ToolSpec]> = if wrap_up.is_some() { None } else { Some(&visible[..]) };
+            let round_tools: Option<&[ToolSpec]> = if wrap_up.is_some() || preset_rt.plan.no_tools() { None } else { Some(&visible[..]) };
             if let Some(h) = &hb {
                 h.beat_llm();
             }
@@ -1583,6 +1603,7 @@ test), then give the final answer — do not re-read everything you already read
                 .filter(|n| (2..=128).contains(n))
                 .unwrap_or_else(|| self.manifest.max_inflight.unwrap_or(8))
                 .max(1);
+            let mut plan_exit_md_all: Option<String> = None;
             for group in resp.tool_calls.chunks(wave) {
                 // 停车检查点②'：波次间取消。工具执行可能很长（bash 等到命令超时 / 技能
                 // 工具 60s / web_search 引擎链），若只在轮末检查，「点了停止后台还在跑」
@@ -1602,11 +1623,12 @@ test), then give the final answer — do not re-read everything you already read
                     // P4b：按 tool_call id 取本批切分后的额度快照（非本批 task 调用为空）。
                     let snap = budget_snaps.get(&tc.id).cloned();
                     let deferred_ref = &deferred_names;
+                    let preset_rt_ref = &preset_rt;
                     async move {
                         if let Some(v) = cached {
                             return (v, 0u64);
                         }
-                        self.act_exec(env, &req.session_id, req.depth, tc, snap, deferred_ref).await
+                        self.act_exec(env, &req.session_id, req.depth, tc, snap, deferred_ref, rounds, preset_rt_ref).await
                     }
                 });
                 let done = futures::future::join_all(execs).await;
@@ -1614,6 +1636,13 @@ test), then give the final answer — do not re-read everything you already read
                 // G 轮：本波次里模型通过 load_tools 报名的工具名（自下一轮起下发 schema）
                 let mut newly_visible: Vec<String> = Vec::new();
                 for (tc, (result, ms)) in group.iter().zip(done) {
+                    if tc.name == super::presets::RESERVED_EXIT_PLAN_MODE
+                        && result.get("exit_plan_mode") == Some(&json!(true))
+                    {
+                        if let Some(p) = result.get("plan").and_then(Value::as_str) {
+                            plan_exit_md_all = Some(p.to_string());
+                        }
+                    }
                     // R9/R9b：load_skill 或 skill_install 成功 → 已启用工具并入后续轮次清单
                     //（skill_loaded 事件已在 act_exec 内发出；HashSet 去重防重复并入）
                     if (tc.name == RESERVED_LOAD_SKILL || tc.name == RESERVED_SKILL_INSTALL)
@@ -1774,6 +1803,15 @@ test), then give the final answer — do not re-read everything you already read
                 return json!({"ok": false, "error": {"code": "K503", "message": "memory.append 连续失败 3 次，熔断本轮（防工作集与持久层静默分叉）"}});
             }
             messages.extend(round_msgs);
+            // 计划模式 exit_plan_mode：round_msgs（含该次工具调用与结果）已落持久层，
+            // 直接以完整 Markdown 计划作为本轮最终答复收尾，等待用户确认。
+            if let Some(plan_md) = plan_exit_md_all.take() {
+                self.trace(env, &req.session_id, json!({"type": "plan_proposed", "round": rounds})).await;
+                let mut final_resp = resp.clone();
+                final_resp.content = Some(plan_md);
+                final_resp.tool_calls.clear();
+                return self.finish(env, &req.session_id, final_resp, rounds, steps, sid, usage, llm_ms, std::mem::take(&mut round_reasonings), &cfg, llm_calls, retries, tool_failures, None, None).await;
+            }
             if let Some(h) = &hb {
                 h.beat_observe();
             }

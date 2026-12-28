@@ -796,7 +796,7 @@ async function send(presetText, presetAtts) {
   // 队列按原序恢复（新消息排在最后）。不解除的话 send 之后队列还是停着，
   // 用户看到「我发了新指令却什么都没发生」。
   s.queue.forEach((it) => { it.halted = false; });
-  s.queue.push({ text, atts, ctx });
+  s.queue.push({ text, atts, ctx, agentPreset: composerAgentPreset });
   queueOpen = true; renderQueue();
   saveQueue(session);            // Q7：入队即落盘，刷新/关标签页不丢这条
   if (!s.draining) drain(session);
@@ -892,14 +892,28 @@ input.focus();
 // 模式：调度 / Solo（PUT /api/config 热生效，设置页 agent.mode 同步）。
 // 上下文：完整 / 仅本轮（POST /api/chat 带 context_mode=none）/ 新会话（一次性新建 sid）。
 const CTX_KEY = "ra.ctxmode";
+const AGENT_PRESET_KEY = "ra.agentpreset";
+const AGENT_PRESET_LABELS = {
+  standard: "Standard（标准全工具）",
+  ptc: "PTC（run_code 代码批量调工具）",
+  minimal: "极简终端（仅 bash）",
+  chat: "纯对话（不带工具）",
+  plan: "计划模式（只读勘察 + 提交方案）",
+};
 let composerCtx = "full";
 try { const v = localStorage.getItem(CTX_KEY); if (v === "none" || v === "full") composerCtx = v; } catch {}
+let composerAgentPreset = "standard";
+try { const v = localStorage.getItem(AGENT_PRESET_KEY); if (v && Object.prototype.hasOwnProperty.call(AGENT_PRESET_LABELS, v)) composerAgentPreset = v; } catch {}
 let composerMode = "dispatch";
 let composerPendingNew = false;
+
+window.__rsiComposerAgentPreset = () => composerAgentPreset;
 
 function composerContextMode() { return composerCtx === "none" ? "none" : "full"; }
 function composerSyncUI() {
   const ms = $("composer-mode"), cs = $("composer-context"), hint = $("composer-hint");
+  const aps = $("composer-agent-preset");
+  if (aps) aps.value = composerAgentPreset;
   if (ms) ms.value = composerMode;
   if (cs) cs.value = composerPendingNew ? "new" : composerCtx;
   document.body.dataset.mode = composerMode;
@@ -972,6 +986,17 @@ function initComposerControls() {
     try { localStorage.setItem(CTX_KEY, composerCtx); } catch {}
     composerSyncUI();
   };
+  const aps = $("composer-agent-preset");
+  if (aps) {
+    aps.value = composerAgentPreset;
+    aps.onchange = () => {
+      const v = aps.value;
+      composerAgentPreset = Object.prototype.hasOwnProperty.call(AGENT_PRESET_LABELS, v) ? v : "standard";
+      try { localStorage.setItem(AGENT_PRESET_KEY, composerAgentPreset); } catch {}
+      composerSyncUI();
+      if (typeof setStatus === "function") setStatus("下一条消息起使用 Agent 模式：" + (AGENT_PRESET_LABELS[composerAgentPreset] || composerAgentPreset));
+    };
+  }
 }
 initComposerControls();
 

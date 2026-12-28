@@ -283,6 +283,19 @@ pub(super) fn file_allowed_roots() -> Vec<std::path::PathBuf> {
             }
         }
     }
+    // 工具侧自动授权落盘的 tools.extra_dirs：host env 未必同步刷新，这里现读配置合并，
+    // 保证自动放行过的目录立刻可以在右侧并排预览（无需重启 host）。
+    let cfg = config::load_config();
+    if let Some(arr) = cfg.get("tools").and_then(|t| t.get("extra_dirs")).and_then(serde_json::Value::as_array) {
+        for s in arr.iter().filter_map(serde_json::Value::as_str) {
+            if let Ok(c) = std::fs::canonicalize(s.trim()) {
+                let c = clean_canon_path(&c);
+                if !out.iter().any(|r| os_normcase(r) == os_normcase(&c)) {
+                    out.push(c);
+                }
+            }
+        }
+    }
     out
 }
 

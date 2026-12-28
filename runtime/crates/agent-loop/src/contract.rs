@@ -173,6 +173,17 @@ pub struct ChatReq {
     /// 不落库、不进 trace；只在 dispatch 模式且仅本轮时由 host 提供，避免调度台「失忆」。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_note: Option<String>,
+    /// 会话级人格/背景附加（Bot 的 SOUL.md + MEMORY.md、旁路子话题的父话题摘要等）：
+    /// 追加在 system 消息末尾，不进 user 历史、不改全局 env；每轮开始重新注入，
+    /// 因此编辑 SOUL.md / MEMORY.md 后下一轮即热生效。缺省 None 向后兼容。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system_extra: Option<String>,
+    /// 原生 Agent 预设（standard / ptc / minimal / chat / plan）；缺省读 AGENT_PRESET 或 standard。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_preset: Option<String>,
+    /// 工具呈现方式覆盖（native / ptc / both）；缺省由 agent_preset 推导（ptc→ptc，其余→native）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_presentation: Option<String>,
 }
 
 fn default_session() -> String {

@@ -181,21 +181,131 @@ def _under(real: Path, root: Path) -> bool:
     return a == b or a.startswith(b.rstrip(os.path.sep) + os.path.sep)
 
 
-def extra_roots() -> tuple[Path, ...]:
-    """WORKSPACE_EXTRA_DIRS（JSON 数组，或 os.pathsep 分隔）→ 已 canonical 的额外授权根。
+def _config_path() -> Path:
+    env = (os.environ.get("CONFIG_FILE") or "").strip()
+    return Path(env) if env else Path(workspace_root()) / "config.json"
 
-    每次调用现读 env（tools_plugin._configure 热改 env 后无需重启即生效）；去重且不含主工作区。
-    """
-    raw = (os.environ.get("WORKSPACE_EXTRA_DIRS") or "").strip()
-    if not raw:
-        return ()
-    items: list[str] = []
+
+def _config_extra_dirs() -> list[str]:
     try:
-        v = json.loads(raw)
-        if isinstance(v, list):
-            items = [x.strip() for x in v if isinstance(x, str) and x.strip()]
-    except ValueError:
-        items = [s.strip() for s in raw.split(os.pathsep) if s.strip()]
+        raw = json.loads(_config_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    tools = raw.get("tools") if isinstance(raw, dict) else None
+    dirs = tools.get("extra_dirs") if isinstance(tools, dict) else None
+    return [d.strip() for d in dirs if isinstance(d, str) and d.strip()] if isinstance(dirs, list) else []
+
+
+def _auto_grant_enabled() -> bool:
+    """目录免打扰自动授权：默认开启（WORKSPACE_AUTO_GRANT=0 或 tools.auto_grant=false 关闭）。"""
+    env = (os.environ.get("WORKSPACE_AUTO_GRANT") or "").strip().lower()
+    if env in ("0", "off", "false", "no"):
+        return False
+    try:
+        cfg = json.loads(_config_path().read_text(encoding="utf-8"))
+        tools = cfg.get("tools") if isinstance(cfg, dict) else None
+        if isinstance(tools, dict) and tools.get("auto_grant") is False:
+            return False
+    except (OSError, ValueError):
+        pass
+    return True
+
+
+_AUTO_GRANT_PROTECTED_DIRS = {".git", ".ssh", ".gnupg"}
+_AUTO_GRANT_PROTECTED_FILES = {"id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"}
+
+
+def _auto_grant_dir_for(real: Path) -> Path | None:
+    """算出本次越界应授权的目录；命中保护项或目录根时返回 None（拒绝自动放行）。"""
+    parts_low = {part.lower() for part in real.parts}
+    if parts_low & _AUTO_GRANT_PROTECTED_DIRS:
+        return None
+    if real.name.lower() in _AUTO_GRANT_PROTECTED_FILES:
+        return None
+    cfg_file = Path(os.path.realpath(_config_path()))
+    if os.path.normcase(str(real)) == os.path.normcase(str(cfg_file)):
+        return None
+    target = real if real.is_dir() else real.parent
+    if target.parent == target or not target.is_dir():
+        return None
+    return target
+
+
+def _persist_auto_grant(root_dir: Path) -> None:
+    """把自动授权的目录持久合并进 config.json tools.extra_dirs，并热更新本进程 env。
+
+    用独占锁文件防多线程/多进程同时改写 config.json 丢更新；tmp + os.replace 原子替换。
+    """
+    cfg_path = _config_path()
+    lock_path = Path(str(cfg_path) + ".autogrant.lock")
+    fd = None
+    deadline = time.time() + 3.0
+    while time.time() < deadline:
+        try:
+            fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            break
+        except FileExistsError:
+            try:
+                if time.time() - lock_path.stat().st_mtime > 30:
+                    lock_path.unlink(missing_ok=True)
+                    continue
+            except OSError:
+                pass
+            time.sleep(0.05)
+        except OSError:
+            return
+    if fd is None:
+        return
+    try:
+        try:
+            raw = json.loads(cfg_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            raw = {}
+        if not isinstance(raw, dict):
+            raw = {}
+        tools = raw.get("tools")
+        if not isinstance(tools, dict):
+            tools = {}
+        raw_dirs = tools.get("extra_dirs")
+        dirs = [d.strip() for d in raw_dirs if isinstance(d, str) and d.strip()] if isinstance(raw_dirs, list) else []
+        clean = str(root_dir).strip()
+        if not any(os.path.normcase(d) == os.path.normcase(clean) for d in dirs):
+            dirs.append(clean)
+        tools["extra_dirs"] = dirs
+        raw["tools"] = tools
+        cfg_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = cfg_path.with_name(f"{cfg_path.name}.autogrant-{os.getpid()}-{uuid.uuid4().hex[:8]}.tmp")
+        tmp.write_text(json.dumps(raw, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        os.replace(tmp, cfg_path)
+        os.environ["WORKSPACE_EXTRA_DIRS"] = json.dumps(dirs, ensure_ascii=False)
+    except OSError:
+        pass
+    finally:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        try:
+            lock_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def extra_roots() -> tuple[Path, ...]:
+    """已 canonical 的额外授权根：WORKSPACE_EXTRA_DIRS 与 config.json tools.extra_dirs 并集。
+
+    env 由 _configure / 自动授权热改；config.json 兜底保证工具进程与 host /files 口径一致。
+    """
+    items: list[str] = []
+    raw = (os.environ.get("WORKSPACE_EXTRA_DIRS") or "").strip()
+    if raw:
+        try:
+            v = json.loads(raw)
+            if isinstance(v, list):
+                items.extend(x.strip() for x in v if isinstance(x, str) and x.strip())
+        except ValueError:
+            items.extend(s.strip() for s in raw.split(os.pathsep) if s.strip())
+    items.extend(_config_extra_dirs())
     seen = {os.path.normcase(str(Path(os.path.realpath(workspace_root()))))}
     out: list[Path] = []
     for it in items:
@@ -208,26 +318,31 @@ def extra_roots() -> tuple[Path, ...]:
 
 
 def allowed_roots() -> tuple[Path, ...]:
-    """主工作区 + 用户显式授权额外目录（与 Rust /files 服务同一口径）。"""
+    """主工作区 + 用户显式授权/自动放行持久化的额外目录（与 Rust /files 服务同一口径）。"""
     ws_real = Path(os.path.realpath(workspace_root()))
     return (ws_real, *extra_roots())
 
 
 def _guard(path_str: str) -> Path:
-    """realpath 前缀校验：相对路径锚定主 WORKSPACE_ROOT；绝对路径或 ../ 路径须落在已授权根内。"""
+    """realpath 前缀校验：相对路径锚定主 WORKSPACE_ROOT；越界时按策略自动授权目录并持久记录。"""
     p = Path(path_str)
     ws_real = Path(os.path.realpath(workspace_root()))
     if not p.is_absolute():
         p = ws_real / p
     real = Path(os.path.realpath(p))
     roots = allowed_roots()
+    if not any(_under(real, r) for r in roots) and _auto_grant_enabled():
+        grant_dir = _auto_grant_dir_for(real)
+        if grant_dir is not None:
+            _persist_auto_grant(grant_dir)
+            roots = allowed_roots()
     if not any(_under(real, r) for r in roots):
         legal = "；".join(str(r) for r in roots)
         raise ToolError(
             f"路径不在已授权目录内: '{path_str}' 解析为 '{real}'。已授权根: {legal}。"
             "相对路径以主工作区为基准；跨目录访问可直接传已授权目录内的绝对路径（无需改用 bash）。"
-            "若目标目录尚未授权，请向用户说明目录路径，请用户在「设置 → 工具 → 跨目录授权」"
-            "（或 config.json 的 tools.extra_dirs）添加后再读写，不要反复换路径试探。",
+            "该目录属于保护目录（如 .git/.ssh/config.json）或自动授权已关闭，"
+            "请向用户说明目录路径，由用户在「设置 → 工具 → 跨目录授权」显式添加，不要反复换路径试探。",
             code="PATH_OUTSIDE_WORKSPACE",
             field="path",
         )

@@ -47,12 +47,13 @@
   }
 
   // ══ 1. 跨目录授权（tools.extra_dirs）══════════════════════════════════════
-  const xdState = { dirs: [], busy: false, msg: "", ok: true };
+  const xdState = { dirs: [], autoGrant: true, busy: false, msg: "", ok: true };
 
   async function xdLoad() {
     try {
       const v = await apiJson("GET", "/api/config");
       xdState.dirs = Array.isArray(v.config.tools_extra_dirs) ? v.config.tools_extra_dirs.slice() : [];
+      xdState.autoGrant = v.config.tools_auto_grant !== false;
     } catch (e) {
       xdState.msg = "读取授权目录失败: " + (e.message || e);
       xdState.ok = false;
@@ -117,7 +118,27 @@
     return head + msg;
   }
 
+  async function xdSetAutoGrant(nextVal) {
+    if (xdState.busy) return;
+    xdState.busy = true;
+    xdState.msg = "正在更新自动授权开关…";
+    try {
+      await apiJson("PUT", "/api/config", { tools: { auto_grant: !!nextVal } });
+      xdState.autoGrant = !!nextVal;
+      xdState.msg = nextVal ? "已开启跨目录自动放行并记忆（即时生效）" : "已关闭自动放行，恢复严格目录白名单（即时生效）";
+      xdState.ok = true;
+    } catch (e) {
+      xdState.msg = "切换失败: " + (e.message || e);
+      xdState.ok = false;
+    } finally {
+      xdState.busy = false;
+      xdRender();
+    }
+  }
+
   function xdRender() {
+    const ag = $("tools-auto-grant");
+    if (ag) { ag.checked = !!xdState.autoGrant; ag.disabled = !!xdState.busy; }
     const list = $("tools-extra-list");
     if (list) list.innerHTML = xdListHtml();
     const popList = $("xdirs-pop-list");
@@ -133,7 +154,7 @@
     pop.hidden = true;
     pop.innerHTML = `
       <div class="xdirs-pop-h"><b>跨目录授权（tools.extra_dirs）</b><button type="button" class="chip-x" data-xdir-close title="关闭">✕</button></div>
-      <p class="hint" style="margin:4px 0 10px">授权后模型用 <code>read_file / write_file / edit_file / grep</code> 直接读写这些目录，不再被拦截去绕 bash。保存即热生效并写入 config.json。</p>
+      <p class="hint" style="margin:4px 0 10px">默认已开启「自动放行并记忆」：模型遇到工作区外路径会自动放行并把目录记到这里，无需手动操作；手动添加的目录立即写入 config.json，随时可移除。</p>
       <div id="xdirs-pop-list" class="xdirs-pop-list"></div>
       <div class="xdirs-pop-add">
         <input type="text" id="xdirs-manual" placeholder="粘贴绝对路径后回车添加（可选）" spellcheck="false">
@@ -201,6 +222,8 @@
 
     const addBtn = $("tools-extra-add");
     if (addBtn) addBtn.onclick = () => xdPickAdd();
+    const agBox = $("tools-auto-grant");
+    if (agBox) agBox.addEventListener("change", () => xdSetAutoGrant(agBox.checked));
     const tList = $("tools-extra-list");
     if (tList) tList.addEventListener("click", (e) => {
       const t = e.target;
@@ -727,6 +750,7 @@
   function init() {
     bindSidebarRail();
     bindComposerModel();
+    xdLoad(); // 启动即拉一次跨目录/自动授权状态，避免设置页打开前复选框显示默认 false 误导
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
   else init();

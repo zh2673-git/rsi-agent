@@ -152,6 +152,8 @@ impl AgentLoopPlugin {
         tc: &ToolCall,
         budget_snap: Option<super::subagent::BudgetSnap>,
         deferred: &[String],
+        round: u32,
+        preset_rt: &super::presets::PresetRuntime,
     ) -> (Value, u64) {
         let started = Instant::now();
         // 闸⑤（工具白名单 `AGENT_TOOLS_ALLOW`）：白名单外的工具**不许执行**，不只是不许看见。
@@ -165,7 +167,7 @@ impl AgentLoopPlugin {
         // 显式列出。这条取舍的代价是「收窄的工具白名单必须把保留工具也写进去」，
         // 换来的是「白名单就是全部可调工具」这一个可验证的语义。
         let gate_cfg = AgentLoopConfig::from_env(self.max_rounds);
-        if !super::skills::tool_allowed(&gate_cfg, &tc.name) {
+        if !super::presets::is_meta_transport_tool(&tc.name) && !super::skills::tool_allowed(&gate_cfg, &tc.name) {
             let allow = gate_cfg.tools_allow.clone().unwrap_or_default();
             self.trace(
                 src,
@@ -177,7 +179,36 @@ impl AgentLoopPlugin {
             super::secrets::scrub_value(&mut denied);
             return (denied, started.elapsed().as_millis() as u64);
         }
-        let result = if tc.name == RESERVED_ASK_USER {
+        if preset_rt.pure_ptc_hidden.contains(&tc.name) {
+            let denied = json!({
+                "ok": false,
+                "error": {
+                    "code": "PTC_USE_RUN_CODE",
+                    "message": format!("当前为纯 PTC 模式，{} 不能直接调用。请改用 run_code，在 program 里写 `const r = await tools.{}(...); return ...;`。", tc.name, tc.name),
+                }
+            });
+            return (denied, started.elapsed().as_millis() as u64);
+        }
+        if preset_rt.plan_read_only() && !super::presets::plan_allows_tool(&tc.name) {
+            let denied = json!({
+                "ok": false,
+                "error": {
+                    "code": "PLAN_MODE_READ_ONLY",
+                    "message": format!("计划模式为只读模式：{} 已被执行闸禁用。请用 read_file / list_dir / grep 勘察后通过 exit_plan_mode 提交计划。", tc.name),
+                }
+            });
+            return (denied, started.elapsed().as_millis() as u64);
+        }
+        let result = if tc.name == super::presets::RESERVED_RUN_CODE {
+            self.run_ptc_code(src, session_id, round, tc, preset_rt).await
+        } else if tc.name == super::presets::RESERVED_EXIT_PLAN_MODE {
+            let p = tc.arguments.get("plan").and_then(Value::as_str).unwrap_or("").trim();
+            if p.is_empty() {
+                json!({"ok": false, "error": {"code": "K400", "field": "plan", "message": "exit_plan_mode 需非空参数 {\"plan\": Markdown 计划}"}})
+            } else {
+                json!({"ok": true, "exit_plan_mode": true, "plan": p})
+            }
+        } else if tc.name == RESERVED_ASK_USER {
             // G 轮：向用户提问并暂停回合。此处只**校验并回显**问题文本——真正的
             // 暂停由 chat 侧在波次末判定（act_exec 单条工具不知道本轮还有没有别
             // 的调用要跑，也不该知道：暂停是回合级决策，不是工具级副作用）。
