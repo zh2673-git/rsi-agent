@@ -647,6 +647,8 @@
   // 极小静音 WAV：在点 📞 的同一手势里播一次，把这个 <audio> 解锁，
   // 之后由代码触发的自动朗读才不会被浏览器自动播放策略拦掉。
   const SILENT_WAV = "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
+  // 中文朗读优先用的本机 SAPI 音色（Windows 自带 zh-CN）。拿不到音频再退回 host 配置音色。
+  const ZH_VOICE = "Microsoft Huihui Desktop";
   function ttsAudioEl() {
     if (!S.ttsAudio) {
       try { S.ttsAudio = new Audio(); S.ttsAudio.preload = "auto"; } catch (_) { S.ttsAudio = null; }
@@ -1137,6 +1139,34 @@ function stopSpeaking(silent) {
   if (!silent) toast("已停止朗读");
 }
 
+// 拆句：把一段回答切成可以分别合成的短句（每句 <=90 字，按句末标点切）。
+// 目的：整段 46 字一次合成要等 0.33s，一段 300 字的回答要等 2s+ 才出声；
+// 拆句后第一句就能按 0.2-0.3s 的节奏先开口，后面的句子边播边合成（流水线）。
+function splitSpeakChunks(text) {
+  const raw = String(text || "").replace(/```[\s\S]*?```/g, "（代码块省略）").trim();
+  const out = [];
+  const END = "。！？!?；;…\n";
+  let cur = "";
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    cur += ch;
+    const atEnd = END.indexOf(ch) >= 0;
+    if ((atEnd && cur.trim().length >= 6) || cur.length >= 90) {
+      const t = cur.trim();
+      if (t) out.push(t);
+      cur = "";
+    }
+  }
+  const tail = cur.trim();
+  if (tail) out.push(tail);
+  const merged = [];
+  for (const t of out) {
+    if (merged.length && t.length <= 10) merged[merged.length - 1] += t;   // 太碎的尾巴并不值得一次请求
+    else merged.push(t);
+  }
+  return merged.length ? merged : (raw ? [raw] : []);
+}
+
 // B3 朗读：先问 host 的 voice 插件（本地 SAPI / 云端），拿到音频就用 <audio> 播；
 // 拿不到（插件未加载 / 依赖没装 / 非 Windows）退回浏览器 speechSynthesis。
 async function speakText(text, btn) {
@@ -1160,24 +1190,53 @@ async function speakText(text, btn) {
   const watchdog = setTimeout(finish, Math.min(120000, 20000 + clip.length * 130));
   const settle = () => { clearTimeout(watchdog); finish(); };
   try {
-    const d = await api("/api/mobile/voice", "POST", { text: clip });
-    if (token !== S.speakToken) return;   // 等接口期间已被打断
-    const b64 = String((d && d.audio_b64) || "");
-    if (b64) {
-      const audio = ttsAudioEl() || new Audio();
-      audio.onended = settle;
-      audio.onerror = settle;
-      S.speaking = { audio, btn };
-      let played = false;
+    // 显式带中文音色：host 的 voice 插件若配的是英文音色（Zira/David）读中文只会吐 46 字节空 WAV，
+    // 前端拿到空 audio_b64 就退回浏览器 speechSynthesis（整段合成、延迟好几秒）。
+    // 先按中文音色请求，拿不到音频再退回「不带 voice」（用 host 配置的音色）重试一次。
+    const postVoice = (voice, t) => api("/api/mobile/voice", "POST", voice ? { text: t, voice } : { text: t });
+    const fetchChunk = async (t) => {
+      let d = await postVoice(ZH_VOICE, t);
+      if (token !== S.speakToken) return null;
+      let b64 = String((d && d.audio_b64) || "");
+      if (b64.length < 512) {
+        const d2 = await postVoice("", t);
+        if (token !== S.speakToken) return null;
+        const b2 = String((d2 && d2.audio_b64) || "");
+        if (b2.length >= 512) { d = d2; b64 = b2; }
+      }
+      return b64 ? { mime: (d && d.mime) || "audio/wav", b64 } : null;
+    };
+    const playOne = (audio, mime, b64) => new Promise((resolve) => {
+      let done = false;
+      const fin = (ok) => { if (done) return; done = true; audio.onended = null; audio.onerror = null; resolve(ok); };
+      audio.onended = () => fin(true);
+      audio.onerror = () => fin(false);
+      try { audio.src = "data:" + mime + ";base64," + b64; } catch (_) { fin(false); return; }
       try {
-        audio.src = "data:" + ((d && d.mime) || "audio/wav") + ";base64," + b64;
-        await audio.play();
-        played = true;
-      } catch (_) { played = false; }
-      if (played) return;                  // 播完由 onended → settle 收尾
-      // 自动播放被浏览器拦 / 音频坏了：不要静默卡死，落浏览器朗读兜底
-      if (token === S.speakToken) S.speaking = null;
+        const p = audio.play();
+        if (p && typeof p.then === "function") p.then(() => {}, () => fin(false));
+      } catch (_) { fin(false); }
+    });
+    const chunks = splitSpeakChunks(clip);
+    const audio = ttsAudioEl() || new Audio();
+    S.speaking = { audio, btn };
+    let next = chunks.length ? fetchChunk(chunks[0]).catch(() => null) : null;
+    let firstPlayed = false;
+    for (let i = 0; i < chunks.length; i++) {
+      const cur = await next;
+      if (token !== S.speakToken) return;   // 等接口期间已被打断
+      if (!cur) break;                      // 这句没合成出来：收尾（首句失败则落浏览器兜底）
+      // 下一句在本句开始播的同一时刻就去合成 —— 播完时音频已经在路上，句子之间不空档。
+      next = i + 1 < chunks.length ? fetchChunk(chunks[i + 1]).catch(() => null) : null;
+      S.speaking = { audio, btn };
+      const ok = await playOne(audio, cur.mime, cur.b64);
+      if (token !== S.speakToken) return;
+      if (!ok) break;
+      firstPlayed = true;
     }
+    if (firstPlayed) { settle(); return; }  // 全部句子播完 → 收尾并通知通话循环
+    // 自动播放被浏览器拦 / 音频坏了：不要静默卡死，落浏览器朗读兜底
+    if (token === S.speakToken) S.speaking = null;
   } catch (_) { /* 落回浏览器朗读 */ }
   if (token !== S.speakToken) return;
   if (!ttsSupported()) {
@@ -1864,7 +1923,7 @@ async function speakText(text, btn) {
     if (S.callOn) {
       S.callPhase = "listening";
       S.silenceStop = watchSilence(stream, rec);
-      toast("通话模式：请说话（说完停顿约 3.5 秒自动结束）");
+      toast("通话模式：请说话（说完停顿约 1.1 秒自动结束）");
     } else {
       toast("正在录音，再点一次结束");
     }
@@ -1900,7 +1959,7 @@ async function speakText(text, btn) {
         if (voiced > 0) voiced = Math.max(0, voiced - 150);
         if (spoken) {
           if (!quietSince) quietSince = now;
-          else if (now - quietSince > 3500) { stop(); stopRecording(true); }
+          else if (now - quietSince > 1100) { stop(); stopRecording(true); }
         }
       }
       if (!spoken && now - started > 30000) { stop(); stopRecording(true); } // 一直没说话也收尾（30s，给长句留余量）
@@ -1920,9 +1979,9 @@ async function speakText(text, btn) {
     const ans = String(S.lastAnswer || "").trim();
     if (!ans) return;
     if (S.running !== false) {
-      // 还在跑（可能工具轮途中途）：最多等 2.5s，超时也照念 —— 宁可早念，不可不念
+      // 还在跑（可能工具轮途中途）：最多等 0.6s，超时也照念 —— 宁可早念，不可不念
       if (!S.callSpeakWaitAt) S.callSpeakWaitAt = Date.now();
-      if (Date.now() - S.callSpeakWaitAt < 2500) return;
+      if (Date.now() - S.callSpeakWaitAt < 600) return;
     }
     S.callSpeakWaitAt = 0;
     S.answerPending = false;
@@ -1940,7 +1999,7 @@ async function speakText(text, btn) {
     S.callTimer = setTimeout(() => {
       S.callTimer = null;
       if (S.callOn && !S.recorder && !S.speaking) toggleMic();
-    }, 200);
+    }, 50);
   }
 
   function toggleCall() {

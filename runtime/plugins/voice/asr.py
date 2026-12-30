@@ -72,6 +72,13 @@ def _cloud_ready() -> bool:
 
 # ── 本地 ASR：faster-whisper ────────────────────────────────────────────────
 _MODEL_CACHE: dict = {}
+_VOICE_CACHE: dict = {}
+_WARM_LOCK: dict = {}
+
+# 中文场景用简体提示词：whisper 在粤语/繁体训练语料上常吐繁体（「三點」「語音延遲」），
+# 用简体 prompt 当解码前缀可把输出拉回简体；实测耗时与不加 prompt 持平（1.52s → 1.62s）。
+ZH_PROMPT = "以下是普通话的日常对话，可能夹带英文术语，请用简体中文原样转写，不要翻译。"
+DEFAULT_ASR_MODEL = "small"
 
 
 def _local_asr_available() -> tuple:
@@ -83,13 +90,47 @@ def _local_asr_available() -> tuple:
         return False, f"faster-whisper 不可用: {type(exc).__name__}"
 
 
+def _resolve_model(name: str) -> str:
+    """模型名可以是 faster-whisper 的名字（small/base/tiny），也可以直接是本地目录。
+
+    目录存在就原样交给 WhisperModel ——离线机 / 只下了某一份权重时不用再走 HF 下载。
+    """
+    name = (name or DEFAULT_ASR_MODEL).strip() or DEFAULT_ASR_MODEL
+    try:
+        if os.path.isdir(name):
+            return name
+    except OSError:
+        pass
+    return name
+
+
 def _get_model(name: str):
     """同一模型实例复用（加载一次 ~2-5s，每次重建会把手机等待拉长）。"""
+    name = _resolve_model(name)
     if name not in _MODEL_CACHE:
         from faster_whisper import WhisperModel
 
         _MODEL_CACHE[name] = WhisperModel(name, device="cpu", compute_type="int8")
     return _MODEL_CACHE[name]
+
+
+def _warm_model(name: str) -> None:
+    """后台预热：guest 启动后先把模型加载进 _MODEL_CACHE。
+
+    不预热的话「第一句」要多付 3-4s 的加载时间（转写本身只要 1.5s），
+    用户体感就是「第一次说话特别慢」。
+    """
+    name = _resolve_model(name)
+    if name in _MODEL_CACHE or _WARM_LOCK.get(name):
+        return
+    _WARM_LOCK[name] = True
+    try:
+        import threading
+
+        t = threading.Thread(target=_get_model, args=(name,), daemon=True)
+        t.start()
+    except Exception:  # noqa: BLE001 - 预热失败不影响正常调用
+        _WARM_LOCK.pop(name, None)
 
 
 def _local_transcribe(raw: bytes, suffix: str, language, model_name: str) -> dict:
@@ -98,8 +139,20 @@ def _local_transcribe(raw: bytes, suffix: str, language, model_name: str) -> dic
         fd, tmp_path = tempfile.mkstemp(suffix=suffix, prefix="rsi-asr-")
         with os.fdopen(fd, "wb") as f:
             f.write(raw)
+        model_name = _resolve_model(model_name)
         model = _get_model(model_name)
-        segments, info = model.transcribe(tmp_path, language=language, vad_filter=True)
+        lang = (str(language).lower() if language else "") or ""
+        zh = lang in ("", "zh", "zh-cn", "zh-tw", "chinese", "auto")
+        opts = dict(
+            language=language or None,
+            vad_filter=True,
+            beam_size=1,                        # 贪心解码：短句快 ~1.5-2x，中文短指令精度够用
+            condition_on_previous_text=False,   # 防止上一段错字滚雪球 / 复读循环
+            temperature=0.0,
+        )
+        if zh:
+            opts["initial_prompt"] = ZH_PROMPT
+        segments, info = model.transcribe(tmp_path, **opts)
         text = "".join(seg.text for seg in segments).strip()
         return {
             "ok": True,
@@ -212,6 +265,55 @@ def _local_tts_available() -> tuple:
     return True, "System.Speech（Windows SAPI）"
 
 
+def _installed_voices() -> list:
+    """[(name, culture)]，进程内缓存一次（查一次 powershell ~0.3s）。"""
+    if "voices" in _VOICE_CACHE:
+        return _VOICE_CACHE["voices"]
+    ps = (
+        "Add-Type -AssemblyName System.Speech;"
+        "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer;"
+        "$s.GetInstalledVoices() | ForEach-Object { $_.VoiceInfo.Name + '|' + $_.VoiceInfo.Culture.Name };"
+        "$s.Dispose();"
+    )
+    out: list = []
+    try:
+        encoded = base64.b64encode(ps.encode("utf-16-le")).decode("ascii")
+        proc = subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
+            capture_output=True,
+            timeout=20,
+            check=False,
+        )
+        for line in (proc.stdout or b"").decode("utf-8", "replace").splitlines():
+            if "|" in line:
+                name, culture = line.split("|", 1)
+                out.append((name.strip(), culture.strip()))
+    except Exception:  # noqa: BLE001 - 查不到就当没装中文音色，沿用配置
+        out = []
+    _VOICE_CACHE["voices"] = out
+    return out
+
+
+def _pick_voice(text: str, voice: str) -> str:
+    """中文文本配了非中文音色（如 Zira/David）时自动换本机中文音色。
+
+    为什么必须在插件里兜：SAPI 用英文音色读中文不报错，只吐 46 字节的空 WAV，
+    前端拿到空 audio_b64 就退回浏览器 speechSynthesis（整段合成 + 排队），
+    表现就是「回答早就出来了，声音要等好几秒才响」。
+    """
+    if not any("\u4e00" <= ch <= "\u9fff" for ch in text):
+        return voice
+    zh = [n for n, c in _installed_voices() if c.lower().startswith("zh")]
+    if not zh:
+        return voice
+    if voice in zh:
+        return voice
+    for n in zh:
+        if "huihui" in n.lower():
+            return n
+    return zh[0]
+
+
 def _local_synth(text: str, voice: str, fmt: str) -> dict:
     """用 System.Speech 合成 WAV，回 base64。走 -EncodedCommand 避免引号注入。"""
     fd, tmp_path = tempfile.mkstemp(suffix=".wav", prefix="rsi-tts-")
@@ -237,7 +339,12 @@ def _local_synth(text: str, voice: str, fmt: str) -> dict:
             check=False,
         )
         raw = pathlib.Path(tmp_path).read_bytes() if os.path.exists(tmp_path) else b""
-        if not raw:
+        if len(raw) < 2048:
+            # 空 WAV（只有 44-46 字节头）= 音色读不了这段文本；换中文音色重试一次
+            alt = _pick_voice(text, "")
+            if alt and alt != voice:
+                os.unlink(tmp_path) if os.path.exists(tmp_path) else None
+                return _local_synth(text, alt, fmt)
             err = (proc.stderr or b"").decode("utf-8", "replace")[:200]
             return {"ok": True, "audio_b64": "", "mime": "", "engine": "local:sapi", "note": f"本地 TTS 无输出: {err}"}
         return {
@@ -261,7 +368,13 @@ class VoicePlugin:
         return {"id": "voice", "version": "0.2.0", "api_version": "0.1"}
 
     def init(self, config) -> None:
-        pass
+        # 预热本地 ASR 模型（VOICE_ASR_MODEL 默认 small）：第一句不必再等 3-4s 加载。
+        # 云端引擎 / 没装 faster-whisper 时 _warm_model 自己会静默跳过。
+        try:
+            if _engine("asr") == "local":
+                _warm_model(_env("VOICE_ASR_MODEL", DEFAULT_ASR_MODEL))
+        except Exception:  # noqa: BLE001 - 预热失败不影响转写本身
+            pass
 
     def on_event(self, envelope: dict) -> dict:
         payload = envelope.get("payload") or {}
@@ -282,7 +395,7 @@ class VoicePlugin:
         local_ok, local_note = _local_asr_available()
         engine = _engine("asr")
         cloud_ok = _cloud_ready()
-        model = _env("VOICE_CLOUD_ASR_MODEL", "whisper-1") if engine == "cloud" else _env("VOICE_ASR_MODEL", "small")
+        model = _env("VOICE_CLOUD_ASR_MODEL", "whisper-1") if engine == "cloud" else _env("VOICE_ASR_MODEL", DEFAULT_ASR_MODEL)
         available = cloud_ok if engine == "cloud" else local_ok
         note = f"cloud → {_env('VOICE_CLOUD_BASE_URL') or '未配置'}" if engine == "cloud" else local_note
         return {
@@ -331,7 +444,7 @@ class VoicePlugin:
         ok, note = _local_asr_available()
         if not ok:
             return {"ok": True, "text": "", "engine": "local", "note": note}
-        model_name = str(payload.get("model") or _env("VOICE_ASR_MODEL", "small"))
+        model_name = str(payload.get("model") or _env("VOICE_ASR_MODEL", DEFAULT_ASR_MODEL))
         return _local_transcribe(raw, suffix, language, model_name)
 
     def _synth(self, payload: dict) -> dict:
@@ -352,7 +465,7 @@ class VoicePlugin:
         ok, note = _local_tts_available()
         if not ok:
             return {"ok": True, "audio_b64": "", "mime": "", "engine": "local", "note": note}
-        return _local_synth(text, voice or _env("VOICE_TTS_VOICE", ""), "wav")
+        return _local_synth(text, _pick_voice(text, voice or _env("VOICE_TTS_VOICE", "")), "wav")
 
     def destroy(self) -> None:
         pass
