@@ -391,6 +391,64 @@ fn firewall_status_json(port: u16) -> Value {
     }
 }
 
+/// 提权自修复：host 自己以普通权限运行时，netsh `set/add rule` 会因「需要提升」失败，
+/// 而用户又不想手敲脚本。这里弹一次 UAC（Start-Process -Verb RunAs），由一个临时
+/// PowerShell 脚本完成两件事：① 删掉拦本程序入站的 `react-agent-host` Block 规则
+/// （Windows 装完 exe 后自动给的不信任规则，只挂 Public）；② 把 `rsi-agent-mobile-<port>`
+/// 重建为 `Profile=Any` 的放行规则。脚本结果写临时文件，读回 "ok" 才算成功。
+/// 返回 None = 用户拒了 UAC / 没有 powershell / 执行失败，调用方回落到原来的响应。
+#[cfg(windows)]
+fn firewall_repair_elevated(port: u16) -> Option<Value> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let name = firewall_rule_name(port);
+    let dir = std::env::temp_dir();
+    let stamp = std::process::id();
+    let ps1 = dir.join(format!("rsi-agent-fw-{stamp}.ps1"));
+    let stamp_file = dir.join(format!("rsi-agent-fw-{stamp}.txt"));
+    let script = format!(
+        "$ErrorActionPreference = 'SilentlyContinue'\r\n\
+         Get-NetFirewallRule -DisplayName 'react-agent-host' |\r\n  \
+         Where-Object {{ $_.Direction -eq 'Inbound' -and $_.Action -eq 'Block' }} |\r\n  \
+         Remove-NetFirewallRule\r\n\
+         $allow = Get-NetFirewallRule -DisplayName '{name}' -ErrorAction SilentlyContinue\r\n\
+         if ($allow) {{ Set-NetFirewallRule -DisplayName '{name}' -Enabled True -Profile Any -Direction Inbound -Action Allow }}\r\n\
+         else {{ New-NetFirewallRule -DisplayName '{name}' -Direction Inbound -Action Allow -Protocol TCP -LocalPort {port} -Profile Any | Out-Null }}\r\n\
+         $still = @(Get-NetFirewallRule -DisplayName 'react-agent-host' | Where-Object {{ $_.Direction -eq 'Inbound' -and $_.Action -eq 'Block' }}).Count\r\n\
+         $rule = Get-NetFirewallRule -DisplayName '{name}' -ErrorAction SilentlyContinue\r\n\
+         if ($still -eq 0 -and $rule -and $rule.Action -eq 'Allow') {{ 'ok' | Out-File -FilePath '{out}' -Encoding ascii }}\r\n",
+        name = name,
+        port = port,
+        out = stamp_file.display()
+    );
+    if std::fs::write(&ps1, script).is_err() {
+        return None;
+    }
+    let ps = format!(
+        "Start-Process -FilePath 'powershell.exe' -Verb RunAs -WindowStyle Hidden -Wait -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File','{}')",
+        ps1.display()
+    );
+    let ok = std::process::Command::new("powershell.exe")
+        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &ps])
+        .creation_flags(CREATE_NO_WINDOW)
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    let _ = std::fs::remove_file(&ps1);
+    let repaired = ok
+        && std::fs::read_to_string(&stamp_file)
+            .map(|t| t.trim() == "ok")
+            .unwrap_or(false);
+    let _ = std::fs::remove_file(&stamp_file);
+    if repaired {
+        Some(json!({ "ok": true, "support": true, "rule": name, "port": port,
+                     "allowed": true, "already": false, "widened": true, "repaired": true,
+                     "note": "已通过 UAC 提权删除入站阻止规则，并重建 Profile=Any 的放行规则" }))
+    } else {
+        None
+    }
+}
+
 /// 幂等放行：规则已存在就直接返回 already=true，不重复 add。
 fn firewall_ensure(port: u16) -> (u16, Value) {
     let name = firewall_rule_name(port);
@@ -398,7 +456,21 @@ fn firewall_ensure(port: u16) -> (u16, Value) {
     {
         let show = run_netsh(&["advfirewall", "firewall", "show", "rule", &format!("name={name}")]);
         if show.is_ok() {
-            return (200, json!({ "ok": true, "support": true, "rule": name, "port": port, "allowed": true, "already": true }));
+            // 旧版规则只写了 profile=private,domain，在「公用(Public)」网络上不放行；
+            // 已存在也补一次 set，把覆盖范围补齐到 any（未提权时失败，改用提权修复）。
+            let widened = run_netsh(&[
+                "advfirewall", "firewall", "set", "rule",
+                &format!("name={name}"),
+                "new", "profile=any",
+            ]).is_ok();
+            if !widened {
+                // 规则在但改不动（host 未提权）：弹一次 UAC，由提权进程删掉拦我们程序
+                // 入站的 Block 规则并重建 profile=any 的放行规则——用户只需点一次「是」。
+                if let Some(v) = firewall_repair_elevated(port) {
+                    return (200, v);
+                }
+            }
+            return (200, json!({ "ok": true, "support": true, "rule": name, "port": port, "allowed": true, "already": true, "widened": widened }));
         }
         let port_s = port.to_string();
         match run_netsh(&[
@@ -406,7 +478,9 @@ fn firewall_ensure(port: u16) -> (u16, Value) {
             &format!("name={name}"),
             "dir=in", "action=allow", "protocol=TCP",
             &format!("localport={port_s}"),
-            "profile=private,domain",
+            // 任何网络配置文件都放行：Windows 常把家用 Wi-Fi 判成「公用(Public)」，
+            // 只写 private,domain 会导致手机扫码连不上（白屏）。
+            "profile=any",
         ]) {
             Ok(_) => (200, json!({ "ok": true, "rule": name, "port": port, "allowed": true, "already": false })),
             Err(e) => {
