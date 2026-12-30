@@ -417,6 +417,17 @@ impl HostConfig {
             "BOCHA_API_KEY",
             "BAIDU_API_KEY",
             "TAVILY_API_KEY",
+            // 语音陪练：voice 插件（env_preset=tools → passthrough）读这些选引擎；
+            // 本地 faster-whisper / Windows SAPI 与云端 OpenAI 兼容端点二选一（面板可选）。
+            "VOICE_ASR_ENGINE",
+            "VOICE_TTS_ENGINE",
+            "VOICE_CLOUD_BASE_URL",
+            "VOICE_CLOUD_API_KEY",
+            "VOICE_CLOUD_ASR_MODEL",
+            "VOICE_CLOUD_TTS_MODEL",
+            "VOICE_CLOUD_VOICE",
+            "VOICE_TTS_VOICE",
+            "VOICE_ASR_MODEL",
             // assets：资产目录
             "SKILLS_DIR",
             "PROMPTS_DIR",
@@ -927,6 +938,26 @@ pub fn apply_config_file_to_env() -> usize {
                         set("MEDIA_VIDEO_EXTRA", s.into());
                     }
                 }
+            }
+        }
+    }
+    // 语音陪练（voice 段 → VOICE_* env）：「设置 → 语音」里选本地 / 云端 ASR+TTS 引擎；
+    // voice 插件每次调用现读 env（plugins/voice/asr.py::_engine），故改后重启 host 生效。
+    // 语义同 media：空串 = 保持现状；cloud_api_key 明文只落本机 config.json，线上回显尾 4 位。
+    if let Some(voice) = cfg.get("voice").filter(|v| v.is_object()) {
+        for (key, env) in [
+            ("asr_engine", "VOICE_ASR_ENGINE"),
+            ("tts_engine", "VOICE_TTS_ENGINE"),
+            ("cloud_base_url", "VOICE_CLOUD_BASE_URL"),
+            ("cloud_api_key", "VOICE_CLOUD_API_KEY"),
+            ("cloud_asr_model", "VOICE_CLOUD_ASR_MODEL"),
+            ("cloud_tts_model", "VOICE_CLOUD_TTS_MODEL"),
+            ("cloud_voice", "VOICE_CLOUD_VOICE"),
+            ("tts_voice", "VOICE_TTS_VOICE"),
+            ("asr_model", "VOICE_ASR_MODEL"),
+        ] {
+            if let Some(v) = voice.get(key).and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                set(env, v.into());
             }
         }
     }

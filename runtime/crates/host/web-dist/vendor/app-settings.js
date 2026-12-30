@@ -151,6 +151,19 @@ async function loadConfig() {
     $("media-vid-extra").value = mv.extra && typeof mv.extra === "object" ? JSON.stringify(mv.extra) : "";
     // M 轮：媒体站点下拉（vendor/media-site.js）。此处字段已回显，base_url 可反查站点；
     // 脚本缺失时 typeof 判定跳过，面板退回纯手填，不报错。
+    // 语音陪练回显（voice 段 → 面板；cloud_api_key 只回掩码，留空 = 不修改）
+    const vc = c.voice ?? {};
+    $("voice-asr-engine").value = ["auto", "local", "cloud"].includes(vc.asr_engine) ? vc.asr_engine : "auto";
+    $("voice-tts-engine").value = ["auto", "local", "cloud"].includes(vc.tts_engine) ? vc.tts_engine : "auto";
+    $("voice-asr-model").value = vc.asr_model ?? "";
+    $("voice-tts-voice").value = vc.tts_voice ?? "";
+    $("voice-cloud-base").value = vc.cloud_base_url ?? "";
+    $("voice-cloud-key").value = "";
+    $("voice-cloud-key").placeholder = vc.cloud_api_key?.key_set ? `已设置（尾号 ${vc.cloud_api_key.key_tail}，留空不修改）` : "未设置";
+    $("voice-cloud-asr-model").value = vc.cloud_asr_model ?? "";
+    $("voice-cloud-tts-model").value = vc.cloud_tts_model ?? "";
+    $("voice-cloud-voice").value = vc.cloud_voice ?? "";
+    $("voice-cnt").textContent = vc.cloud_base_url ? "云端" : "本地";
     if (typeof initMediaSiteSelectors === "function") initMediaSiteSelectors();
     // 外部通道通用扩展点：整段回显为 JSON（敏感字段已是掩码），留空 = 未配置
     const chEl = $("channels-json");
@@ -1566,6 +1579,24 @@ async function saveMedia(kind, flashId) {
 }
 $("media-img-save").onclick = () => saveMedia("image", "media-img-flash");
 $("media-vid-save").onclick = () => saveMedia("video", "media-vid-flash");
+// ── 语音陪练保存：PUT voice 段（引擎枚举 + 云端端点；key 留空不提交 = 不修改）。
+// 持久通道：voice 插件在 spawn 时拿 env，故改后需重启 host。 ──
+$("voice-save").onclick = async () => {
+  const v = {};
+  for (const [key, id] of Object.entries({
+    asr_engine: "voice-asr-engine", tts_engine: "voice-tts-engine",
+    asr_model: "voice-asr-model", tts_voice: "voice-tts-voice",
+    cloud_base_url: "voice-cloud-base", cloud_asr_model: "voice-cloud-asr-model",
+    cloud_tts_model: "voice-cloud-tts-model", cloud_voice: "voice-cloud-voice",
+  })) { const val = $(id).value.trim(); if (val) v[key] = val; }
+  const vk = $("voice-cloud-key").value.trim();
+  if (vk) v.cloud_api_key = vk;
+  try {
+    await api("PUT", "/api/config", { voice: v });
+    flash("voice-flash", true, "已保存，重启 host 后生效");
+    loadConfig();
+  } catch (e) { flash("voice-flash", false, e.message); }
+};
 // ── IM 通道配置保存： PUT external_channels.im，密码留空不提交（后端空串不改）──
 $("im-save").onclick = async () => {
   const im = {};

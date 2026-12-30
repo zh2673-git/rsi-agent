@@ -8,9 +8,15 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
+
+// B6 外网入口：通过 cloudflared 隧道把窄监听器暴露成 https 公网地址，
+// 解决手机浏览器在 http://192.168.x.x 下不是安全上下文（MediaRecorder / crypto.subtle 被拒）的问题。
+// 不在宿主内引入 rustls，也不把手机服务直接暴露到公网端口。
+const CLOUDFLARED_BIN: &str = "cloudflared";
+const TUNNEL_HOST_KEY: &str = "tunnel_hostname";
 
 const DEFAULT_PORT: u16 = 8725;
 const MAX_HEADER_BYTES: usize = 32 * 1024;
@@ -39,6 +45,10 @@ struct MobileConfig {
     auto_start: bool,
     /// B5 TLS 模式：off（默认 http）| selfsigned（自签 https，需 scripts/mobile_tls.ps1）
     tls_mode: String,
+    /// B6 反向代理 / cloudflared 隧道的公网 Host 白名单（追加到本机/局域网白名单之后）。
+    host_allowlist: Vec<String>,
+    /// B6 隧道公网域名（如 xxx.trycloudflare.com），用于生成 https 手机入口。
+    tunnel_hostname: String,
 }
 
 struct RunningServer {
@@ -51,9 +61,17 @@ struct RunningServer {
 struct Shared {
     config: RwLock<MobileConfig>,
     server: Mutex<Option<RunningServer>>,
+    tunnel: Mutex<Option<RunningTunnel>>,
     last_bind_err: Mutex<Option<String>>,
     /// B1 限流：key = token 指纹（不存明文）→ (窗口起点 ms, 计数)。
     rate: Mutex<HashMap<String, (u64, usize)>>,
+}
+
+/// 一键隧道：宿主自己起 cloudflared，读到 trycloudflare 域名后自动写入配置。
+struct RunningTunnel {
+    host: String,
+    stop_tx: watch::Sender<bool>,
+    task: tokio::task::JoinHandle<()>,
 }
 
 fn shared() -> &'static Shared {
@@ -63,6 +81,7 @@ fn shared() -> &'static Shared {
         Shared {
             config: RwLock::new(cfg),
             server: Mutex::new(None),
+            tunnel: Mutex::new(None),
             last_bind_err: Mutex::new(None),
             rate: Mutex::new(HashMap::new()),
         }
@@ -83,8 +102,22 @@ fn persist_config(cfg: &MobileConfig) -> Result<(), String> {
             "token": cfg.token,
             "auto_start": cfg.auto_start,
             "tls_mode": cfg.tls_mode,
+            "host_allowlist": cfg.host_allowlist,
+            "tunnel_hostname": cfg.tunnel_hostname,
         }),
     )
+}
+
+fn parse_host_list(v: &Value) -> Vec<String> {
+    let arr = match v.get("host_allowlist").and_then(Value::as_array) {
+        Some(a) => a,
+        None => return Vec::new(),
+    };
+    arr.iter()
+        .filter_map(Value::as_str)
+        .filter_map(clean_hostname)
+        .take(16)
+        .collect()
 }
 
 fn load_config_from_disk() -> MobileConfig {
@@ -117,7 +150,13 @@ fn load_config_from_disk() -> MobileConfig {
         .filter(|s| !s.is_empty())
         .unwrap_or("off")
         .to_string();
-    let cfg = MobileConfig { enabled, port, bind_host, token, auto_start, tls_mode };
+    let host_allowlist = parse_host_list(&v);
+    let tunnel_hostname = v
+        .get(TUNNEL_HOST_KEY)
+        .and_then(Value::as_str)
+        .and_then(clean_hostname)
+        .unwrap_or_default();
+    let cfg = MobileConfig { enabled, port, bind_host, token, auto_start, tls_mode, host_allowlist, tunnel_hostname };
     if v.is_null() || v.get("token").and_then(Value::as_str).map(|s| s.len() < 24).unwrap_or(true) {
         if let Err(e) = persist_config(&cfg) {
             tracing::warn!("mobile-config 初始化落盘失败: {e}");
@@ -174,10 +213,23 @@ fn status_json() -> Value {
             urls.push(json!(specific));
         }
     }
+    // B6 公网隧道入口：cloudflared 自身终结 TLS，宿主仍只监听纯 HTTP；
+    // 这条 https 地址是安全上下文，手机浏览器可用录音/crypto.subtle。
+    let tunnel_host = if cfg.tunnel_hostname.is_empty() {
+        cfg.host_allowlist.iter().find(|h| h.contains('.')).cloned()
+    } else {
+        Some(cfg.tunnel_hostname.clone())
+    };
+    let public_url = tunnel_host.map(|host| format!("https://{host}/m#token={}", cfg.token));
+    if let Some(url) = &public_url {
+        urls.insert(0, json!(url.clone()));
+    }
     let local_entry = json!(local_url);
     if !urls.iter().any(|u| u == &local_entry) {
         urls.push(local_entry);
     }
+    // 有公网 https 入口时默认二维码/推送直接给安全上下文地址。
+    let mobile_url = public_url.unwrap_or(mobile_url);
     let last_err = shared()
         .last_bind_err
         .lock()
@@ -199,7 +251,276 @@ fn status_json() -> Value {
         "tls_mode": cfg.tls_mode,
         "upload_max_bytes": MAX_UPLOAD_BYTES,
         "rate_limit_per_min": RATE_LIMIT_PER_MIN,
+        "tunnel_hostname": cfg.tunnel_hostname,
+        "tunnel_running": running_tunnel_host().is_some(),
+        "cloudflared_found": cloudflared_bin_path().is_some(),
+        "firewall_rule": firewall_rule_name(port),
     })
+}
+
+/// B6 隧道状态：只回显配置与可执行文件探测结果，不持有公网密钥/令牌。
+fn tunnel_status_json() -> Value {
+    let cfg = current_config();
+    let public_url = if cfg.tunnel_hostname.is_empty() {
+        cfg.host_allowlist.iter().find(|h| h.contains('.')).cloned()
+    } else {
+        Some(cfg.tunnel_hostname.clone())
+    }
+    .map(|h| format!("https://{h}/m#token={}", cfg.token));
+    json!({
+        "ok": true,
+        "bin": CLOUDFLARED_BIN,
+        "bin_found": cloudflared_bin_path().is_some(),
+        "host_allowlist": cfg.host_allowlist,
+        "tunnel_hostname": cfg.tunnel_hostname,
+        "public_url": public_url,
+        "tls_mode": cfg.tls_mode,
+    })
+}
+
+fn cloudflared_bin_path() -> Option<String> {
+    let pathext = std::env::var("PATHEXT").unwrap_or_else(|_| ".EXE;.CMD;.BAT".into());
+    let exts: Vec<&str> = std::iter::once("")
+        .chain(pathext.split(';').filter(|s| !s.is_empty()))
+        .collect();
+    let dirs = std::env::var("PATH").unwrap_or_default();
+    for dir in dirs.split(';') {
+        let dir = dir.trim().trim_matches('"');
+        if dir.is_empty() {
+            continue;
+        }
+        for ext in &exts {
+            let candidate = std::path::Path::new(dir).join(format!("{CLOUDFLARED_BIN}{ext}"));
+            if candidate.is_file() {
+                return Some(candidate.to_string_lossy().into_owned());
+            }
+        }
+    }
+    None
+}
+
+/// 生成 cloudflared 一键命令预览（不含 token，不自动启动外部进程）。
+/// 公网 hostname 必须显式出现在 host_allowlist 或 tunnel_hostname 中，否则窄监听器会 403。
+fn tunnel_command_preview(hostname: &str, port: u16) -> Result<String, String> {
+    let host = clean_hostname(hostname).ok_or_else(|| "隧道域名非法".to_string())?;
+    if !host.contains('.') {
+        return Err("隧道域名必须带点号（如 xxx.trycloudflare.com）".into());
+    }
+    let cfg = current_config();
+    let allowed = cfg
+        .host_allowlist
+        .iter()
+        .any(|h| h.eq_ignore_ascii_case(&host))
+        || cfg
+            .tunnel_hostname
+            .eq_ignore_ascii_case(&host);
+    if !allowed {
+        return Err(format!("域名 {host} 不在 host_allowlist / tunnel_hostname 白名单，请先在配置中加入"));
+    }
+    Ok(format!(
+        "cloudflared tunnel --url http://127.0.0.1:{port}/ --http-host-header {host}"
+    ))
+}
+
+/// 从 cloudflared 启动日志里提取 trycloudflare 临时域名（只认白名单字符，避免命令注入）。
+fn extract_trycloudflare_host(log: &str) -> Option<String> {
+    for token in log.split_whitespace() {
+        let t = token.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '.' && c != ':');
+        let host = if let Some(rest) = t.strip_prefix("https://").or_else(|| t.strip_prefix("http://")) {
+            rest.split('/').next().unwrap_or("")
+        } else if t.starts_with("https:") || t.starts_with("http:") {
+            // 终端里 URL 可能被折行显示成 https:/xxx.trycloudflare.com
+            let rest = t.split_once(':').map(|(_, r)| r).unwrap_or("");
+            rest.trim_start_matches('/').split('/').next().unwrap_or("")
+        } else {
+            continue;
+        };
+        if host.ends_with(".trycloudflare.com") {
+            if let Some(clean) = clean_hostname(host) {
+                return Some(clean);
+            }
+        }
+    }
+    None
+}
+
+/// B7 防火墙放行：规则名里带端口，命中同名规则即等价于「该端口已放行」，
+/// 因此不必解析 netsh 的本地化输出（中文/英文都能用）。
+const FIREWALL_RULE_PREFIX: &str = "rsi-agent-mobile";
+
+fn firewall_rule_name(port: u16) -> String {
+    format!("{FIREWALL_RULE_PREFIX}-{port}")
+}
+
+/// 调 netsh 唯一入口：参数都是代码内常量/数字，不接用户输入，无注入面。
+#[cfg(windows)]
+fn run_netsh(args: &[&str]) -> Result<String, String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let out = std::process::Command::new("netsh")
+        .args(args)
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map_err(|e| format!("调用 netsh 失败: {e}"))?;
+    let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
+    text.push_str(&String::from_utf8_lossy(&out.stderr));
+    if out.status.success() {
+        Ok(text)
+    } else {
+        Err(text.trim().to_string())
+    }
+}
+
+fn firewall_status_json(port: u16) -> Value {
+    let name = firewall_rule_name(port);
+    #[cfg(windows)]
+    {
+        let exists = run_netsh(&["advfirewall", "firewall", "show", "rule", &format!("name={name}")]).is_ok();
+        json!({
+            "ok": true,
+            "supported": true,
+            "rule": name,
+            "port": port,
+            "allowed": exists,
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        json!({ "ok": true, "supported": false, "rule": name, "port": port, "allowed": false,
+                "reason": "仅 Windows 支持 netsh 防火墙放行" })
+    }
+}
+
+/// 幂等放行：规则已存在就直接返回 already=true，不重复 add。
+fn firewall_ensure(port: u16) -> (u16, Value) {
+    let name = firewall_rule_name(port);
+    #[cfg(windows)]
+    {
+        let show = run_netsh(&["advfirewall", "firewall", "show", "rule", &format!("name={name}")]);
+        if show.is_ok() {
+            return (200, json!({ "ok": true, "support": true, "rule": name, "port": port, "allowed": true, "already": true }));
+        }
+        let port_s = port.to_string();
+        match run_netsh(&[
+            "advfirewall", "firewall", "add", "rule",
+            &format!("name={name}"),
+            "dir=in", "action=allow", "protocol=TCP",
+            &format!("localport={port_s}"),
+            "profile=private,domain",
+        ]) {
+            Ok(_) => (200, json!({ "ok": true, "rule": name, "port": port, "allowed": true, "already": false })),
+            Err(e) => {
+                // netsh 需要管理员；未提权时输出里会有「需要提升」之类的本地化文本。
+                let hint = if e.contains("提升") || e.to_ascii_lowercase().contains("elevat") || e.contains("管理员") {
+                    "需要管理员权限：请以管理员身份重启桌面端，或手动执行 netsh advfirewall firewall add rule"
+                } else {
+                    "防火墙规则添加失败"
+                };
+                (400, ext_util::err("K400", format!("{hint}（netsh: {e}）")))
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        (400, ext_util::err("K400", "仅 Windows 支持防火墙一键放行"))
+    }
+}
+
+async fn tunnel_lock() -> tokio::sync::MutexGuard<'static, ()> {
+    static TL: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+    TL.get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await
+}
+
+fn running_tunnel_host() -> Option<String> {
+    shared()
+        .tunnel
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .map(|t| t.host.clone())
+}
+
+/// 一键隧道：宿主自己拉起 cloudflared，从日志里取临时域名并自动写回配置。
+/// 手机换到外网（非同 Wi-Fi）时不用手敲命令，点一下就有 https 入口。
+async fn tunnel_start(port: u16) -> Result<Value, String> {
+    let _g = tunnel_lock().await;
+    if running_tunnel_host().is_some() {
+        return Ok(tunnel_status_json());
+    }
+    let bin = cloudflared_bin_path().ok_or_else(|| {
+        "本机未找到 cloudflared，请先安装（winget install Cloudflare.cloudflared）".to_string()
+    })?;
+    let local = format!("http://127.0.0.1:{port}/");
+    let mut cmd = tokio::process::Command::new(&bin);
+    cmd.args(["tunnel", "--no-autoupdate", "--url", &local]);
+    cmd.stdin(std::process::Stdio::null());
+    cmd.stdout(std::process::Stdio::piped());
+    cmd.stderr(std::process::Stdio::piped());
+    #[cfg(windows)]
+    {
+        // tokio::process::Command 在 Windows 上有 inherent 的 creation_flags
+        cmd.creation_flags(0x0800_0000);
+    }
+    let mut child = cmd.spawn().map_err(|e| format!("启动 cloudflared 失败: {e}"))?;
+    let stderr = child.stderr.take().ok_or_else(|| "cloudflared 没有 stderr".to_string())?;
+    let mut lines = tokio::io::BufReader::new(stderr).lines();
+    let mut host: Option<String> = None;
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
+    while host.is_none() {
+        match tokio::time::timeout_at(deadline, lines.next_line()).await {
+            Ok(Ok(Some(line))) => {
+                if let Some(h) = extract_trycloudflare_host(&line) {
+                    host = Some(h);
+                }
+            }
+            _ => break,
+        }
+    }
+    let host = match host {
+        Some(h) => h,
+        None => {
+            let _ = child.kill().await;
+            return Err("cloudflared 30 秒内未返回 trycloudflare 域名（网络不通或端口未启动）".into());
+        }
+    };
+    update_config(|c| {
+        c.tunnel_hostname = host.clone();
+        if !c.host_allowlist.iter().any(|x| x.eq_ignore_ascii_case(&host)) {
+            c.host_allowlist.push(host.clone());
+        }
+    });
+    let (stop_tx, mut stop_rx) = watch::channel(false);
+    let task = tokio::spawn(async move {
+        // 把剩余 stderr 读掉，否则管道写满会把 cloudflared 卡死。
+        let drain = tokio::spawn(async move { while let Ok(Some(_)) = lines.next_line().await {} });
+        loop {
+            tokio::select! {
+                _ = stop_rx.changed() => {
+                    if *stop_rx.borrow() { let _ = child.kill().await; break; }
+                }
+                _ = child.wait() => break,
+            }
+        }
+        drain.abort();
+    });
+    shared()
+        .tunnel
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .replace(RunningTunnel { host, stop_tx, task });
+    Ok(tunnel_status_json())
+}
+
+async fn tunnel_stop() {
+    let _g = tunnel_lock().await;
+    let cur = shared().tunnel.lock().unwrap_or_else(|e| e.into_inner()).take();
+    if let Some(t) = cur {
+        let _ = t.stop_tx.send(true);
+        let _ = t.task.await;
+    }
+    update_config(|c| c.tunnel_hostname.clear());
 }
 
 async fn op_lock() -> tokio::sync::MutexGuard<'static, ()> {
@@ -306,6 +627,74 @@ pub async fn route(
     }
     match (method, route) {
         ("GET", "/api/mobile/status") => Some((200, status_json())),
+        ("GET", "/api/mobile/tunnel/status") => Some((200, tunnel_status_json())),
+        ("POST", "/api/mobile/tunnel/start") => {
+            let req: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
+            let cur = current_config();
+            let port = req
+                .get("port")
+                .and_then(Value::as_u64)
+                .filter(|p| *p <= u16::MAX as u64)
+                .map(|p| p as u16)
+                .unwrap_or(cur.port);
+            let listen_port = running_snapshot().map(|r| r.0).unwrap_or(port);
+            match tunnel_start(listen_port).await {
+                Ok(v) => Some((200, v)),
+                Err(e) => Some((400, err_k400(e))),
+            }
+        }
+        ("POST", "/api/mobile/tunnel/stop") => {
+            tunnel_stop().await;
+            Some((200, tunnel_status_json()))
+        }
+        ("GET", "/api/mobile/firewall/status") => {
+            let cur = current_config();
+            let port = running_snapshot().map(|r| r.0).unwrap_or(cur.port);
+            Some((200, firewall_status_json(port)))
+        }
+        ("POST", "/api/mobile/firewall/ensure") => {
+            let cur = current_config();
+            let port = running_snapshot().map(|r| r.0).unwrap_or(cur.port);
+            Some(firewall_ensure(port))
+        }
+        ("POST", "/api/mobile/tunnel/config") => {
+            let req: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
+            let allow_raw = req
+                .get("host_allowlist")
+                .and_then(Value::as_array)
+                .map(|arr| arr.iter().filter_map(Value::as_str).filter_map(clean_hostname).take(16).collect::<Vec<_>>());
+            let host_raw = req
+                .get(TUNNEL_HOST_KEY)
+                .and_then(Value::as_str)
+                .and_then(clean_hostname);
+            let cmd_preview = req.get("hostname").and_then(Value::as_str).map(|h| {
+                let port = current_config().port;
+                tunnel_command_preview(h, port)
+            });
+            if let Some(Err(e)) = cmd_preview.as_ref() {
+                return Some((400, err_k400(e.clone())));
+            }
+            let preview = cmd_preview.and_then(Result::ok);
+            let cfg = update_config(|c| {
+                if let Some(list) = allow_raw {
+                    c.host_allowlist = list;
+                }
+                if let Some(h) = host_raw {
+                    c.tunnel_hostname = h;
+                }
+            });
+            let mut resp = tunnel_status_json();
+            if let Some(obj) = resp.as_object_mut() {
+                obj.insert("config".into(), json!({
+                    "host_allowlist": cfg.host_allowlist,
+                    "tunnel_hostname": cfg.tunnel_hostname,
+                }));
+                if let Some(cmd) = preview {
+                    obj.insert("command_preview".into(), json!(cmd));
+                }
+            }
+            Some((200, resp))
+        }
         ("POST", "/api/mobile/server/start") => {
             let req: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
             let cur = current_config();
@@ -745,33 +1134,54 @@ async fn upload(_kernel: &Arc<Kernel>, query: &str, body: &[u8]) -> (u16, Value)
     (200, json!({ "ok": true, "upload": meta, "upload_max_bytes": MAX_UPLOAD_BYTES }))
 }
 
-/// B3 语音：把手机录的音频交给 voice 插件转写（fail-open，失败回空文本+note）。
+/// B3 语音：两路合一个端点。
+///   - 带 `audio_b64` → asr.transcribe（手机录音转文字）
+///   - 带 `text`       → tts.synth（host 侧合成语音，手机端用 <audio> 播）
+/// fail-open：插件缺失/依赖没装时回空 + note，前端退回浏览器能力（打字 / speechSynthesis）。
 async fn voice(kernel: &Arc<Kernel>, body: &[u8]) -> (u16, Value) {
     let req: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
-    let audio = req.get("audio_b64").and_then(Value::as_str).unwrap_or("").trim();
-    if audio.is_empty() {
-        return (400, err_k400("audio_b64 缺失"));
+    let text = req.get("text").and_then(Value::as_str).unwrap_or("").trim().to_string();
+    let audio = req.get("audio_b64").and_then(Value::as_str).unwrap_or("").trim().to_string();
+    if text.is_empty() && audio.is_empty() {
+        return (400, err_k400("audio_b64 或 text 缺失"));
+    }
+    if text.chars().count() > 2000 {
+        return (400, err_k400("text 超过 2000 字上限"));
     }
     if audio.len() > 16 * 1024 * 1024 {
         return (413, ext_util::err("K413", "音频超过 16MB 上限"));
     }
-    let payload = json!({
-        "op": "asr.transcribe",
-        "audio_b64": audio,
-        "mime": req.get("mime").cloned().unwrap_or(json!("audio/webm")),
-        "language": req.get("language").cloned().unwrap_or(Value::Null),
-    });
+    // 两个都给时按 asr 走（历史行为优先，老前端只发 audio_b64）。
+    let payload = if audio.is_empty() {
+        json!({
+            "op": "tts.synth",
+            "text": text,
+            "voice": req.get("voice").cloned().unwrap_or(Value::Null),
+        })
+    } else {
+        json!({
+            "op": "asr.transcribe",
+            "audio_b64": audio,
+            "mime": req.get("mime").cloned().unwrap_or(json!("audio/webm")),
+            "language": req.get("language").cloned().unwrap_or(Value::Null),
+        })
+    };
+    let empty_key = if audio.is_empty() { "audio_b64" } else { "text" };
     let resp = ext_util::dispatch(kernel, "voice", payload).await;
     if resp.get("ok").and_then(Value::as_bool) == Some(true) {
         return (200, resp);
     }
-    // 插件缺失/未装依赖：不等价于请求失败——把「不可用」原样带回，前端退回打字。
+    // 插件缺失/未装依赖：不等价于请求失败——把「不可用」原样带回，前端退回浏览器能力。
     let msg = resp
         .get("error")
         .and_then(|e| e.get("message"))
         .and_then(Value::as_str)
         .unwrap_or("语音插件不可用");
-    (200, json!({"ok": true, "text": "", "engine": "none", "note": msg}))
+    let mut degraded = json!({"ok": true, "engine": "none", "note": msg});
+    if let Some(obj) = degraded.as_object_mut() {
+        obj.insert(empty_key.to_string(), json!(""));
+    }
+    (200, degraded)
 }
 
 async fn voice_status(kernel: &Arc<Kernel>) -> (u16, Value) {
@@ -797,9 +1207,45 @@ fn sanitize_upload_name(raw: &str) -> String {
     cleaned
 }
 
-/// B1 Host 头校验（DNS rebinding 防线）：Host 的主机部分必须是本机回环 / 局域网 IP / 配置的绑定地址。
+/// 清洗代理/隧道 Host：去协议、去端口、去空白、转小写；拒绝非法字符与空值。
+fn clean_hostname(raw: &str) -> Option<String> {
+    let s = raw.trim();
+    if s.is_empty() {
+        return None;
+    }
+    let s = if s.len() >= 8 && s[..8].eq_ignore_ascii_case("https://") {
+        &s[8..]
+    } else if s.len() >= 7 && s[..7].eq_ignore_ascii_case("http://") {
+        &s[7..]
+    } else {
+        s
+    };
+    let s = strip_port(s.split('/').next().unwrap_or(s)).trim();
+    if s.is_empty() || s.len() > 253 {
+        return None;
+    }
+    if !s
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.' || c == '[' || c == ']')
+    {
+        return None;
+    }
+    Some(s.to_ascii_lowercase())
+}
+
+/// B1 Host 头校验（DNS rebinding 防线）：Host 的主机部分必须是本机回环 / 局域网 IP / 配置的绑定地址 / 显式白名单。
 /// 无 Host 头（HTTP/1.0 风格）一律拒绝——浏览器与手机 WebView 必带 Host。
 fn host_allowed(headers: &[(String, String)], port: u16, bind_host: &str, lan_ip: &str) -> bool {
+    host_allowed_with(headers, port, bind_host, lan_ip, &[])
+}
+
+fn host_allowed_with(
+    headers: &[(String, String)],
+    port: u16,
+    bind_host: &str,
+    lan_ip: &str,
+    extra: &[String],
+) -> bool {
     let host = headers
         .iter()
         .find(|(k, _)| k.eq_ignore_ascii_case("host"))
@@ -808,12 +1254,12 @@ fn host_allowed(headers: &[(String, String)], port: u16, bind_host: &str, lan_ip
     if host.is_empty() {
         return false;
     }
-    let allowed = allowed_hosts(port, bind_host, lan_ip);
+    let allowed = allowed_hosts(port, bind_host, lan_ip, extra);
     let host_only = strip_port(host);
     allowed.iter().any(|a| a.eq_ignore_ascii_case(host_only))
 }
 
-fn allowed_hosts(port: u16, bind_host: &str, lan_ip: &str) -> Vec<String> {
+fn allowed_hosts(port: u16, bind_host: &str, lan_ip: &str, extra: &[String]) -> Vec<String> {
     let mut names: Vec<String> = vec!["127.0.0.1".into(), "localhost".into(), "[::1]".into()];
     let b = bind_host.trim();
     if !b.is_empty() && b != "0.0.0.0" && b != "::" {
@@ -822,6 +1268,9 @@ fn allowed_hosts(port: u16, bind_host: &str, lan_ip: &str) -> Vec<String> {
     let ip = lan_ip.trim();
     if !ip.is_empty() && ip != "127.0.0.1" {
         names.push(ip.to_string());
+    }
+    for h in extra {
+        names.push(h.clone());
     }
     let _ = port;
     names.sort();
@@ -1071,8 +1520,14 @@ async fn handle_narrow_conn(mut stream: TcpStream, kernel: Arc<Kernel>) -> Resul
     let cfg_for_host = current_config();
     let lan_ip = ext_util::lan_ipv4();
     let port_now = running_snapshot().map(|r| r.0).unwrap_or(cfg_for_host.port);
-    if !host_allowed(&head.headers, port_now, &cfg_for_host.bind_host, &lan_ip) {
-        write_json_response(&mut stream, 403, ext_util::err("K403", "Host 不在本机/局域网白名单，疑似 DNS rebinding")).await;
+    if !host_allowed_with(
+        &head.headers,
+        port_now,
+        &cfg_for_host.bind_host,
+        &lan_ip,
+        &cfg_for_host.host_allowlist,
+    ) {
+        write_json_response(&mut stream, 403, ext_util::err("K403", "Host 不在白名单（本机/局域网/已配置隧道域名），疑似 DNS rebinding")).await;
         return Ok(());
     }
     // B1/B3 按路由定体量上限：上传 32MB、语音 24MB，其余 2MB。
@@ -1590,6 +2045,35 @@ mod tests {
         // 指定绑定地址时只认该地址 + 回环。
         assert!(host_allowed(&h("127.0.0.1:8725"), 8725, "192.168.1.9", "192.168.1.9"));
         assert!(!host_allowed(&h("evil.com"), 8725, "192.168.1.9", "192.168.1.9"));
+    }
+
+    #[test]
+    fn firewall_rule_name_is_port_scoped_and_stable() {
+        assert_eq!(firewall_rule_name(8725), "rsi-agent-mobile-8725");
+        assert_eq!(firewall_rule_name(8725), firewall_rule_name(8725), "同名规则才能幂等");
+        assert_ne!(firewall_rule_name(8725), firewall_rule_name(8726));
+        // 状态查询与放行用的是同一个名字，否则 show 永远查不到、每次都重复 add。
+        let st = firewall_status_json(8725);
+        assert_eq!(st.get("rule").and_then(Value::as_str), Some("rsi-agent-mobile-8725"));
+        assert_eq!(st.get("port").and_then(Value::as_u64), Some(8725));
+    }
+
+    #[test]
+    fn tunnel_host_allowlist_and_command_preview() {
+        let h = |v: &str| vec![("host".to_string(), v.to_string())];
+        let extra = vec!["abc.trycloudflare.com".into()];
+        assert!(host_allowed_with(&h("abc.trycloudflare.com"), 8725, "127.0.0.1", "192.168.1.9", &extra));
+        assert!(!host_allowed_with(&h("evil.trycloudflare.com"), 8725, "127.0.0.1", "192.168.1.9", &extra));
+        assert_eq!(
+            clean_hostname("HTTPS://Abc.TryCloudflare.Com:443/m"),
+            Some("abc.trycloudflare.com".into())
+        );
+        assert_eq!(clean_hostname("bad host/evil"), None);
+        assert_eq!(
+            extract_trycloudflare_host("log https://fresh-123.trycloudflare.com ok"),
+            Some("fresh-123.trycloudflare.com".into())
+        );
+        assert_eq!(extract_trycloudflare_host("no tunnel here"), None);
     }
 
     #[test]

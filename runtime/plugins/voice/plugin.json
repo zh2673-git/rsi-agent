@@ -5,7 +5,7 @@
   "capabilities": ["voice.asr"],
   "concurrent": true,
   "optional": true,
-  "env_preset": "none",
+  "env_preset": "tools",
   "probe": {
     "payload": {"op": "asr.status"},
     "timeout_secs": 15,

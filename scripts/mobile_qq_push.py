@@ -69,6 +69,15 @@ def lan_ip() -> str:
 def build_url(cfg: dict) -> tuple[str, int, str]:
     port = int(cfg.get("port") or 8725)
     token = str(cfg.get("token") or "")
+    host = str(cfg.get("tunnel_hostname") or "").strip().lower()
+    if not host:
+        for h in cfg.get("host_allowlist") or []:
+            if isinstance(h, str) and "." in h:
+                host = h.strip().lower()
+                break
+    if host:
+        # B6：cloudflared 隧道自带 https（安全上下文），手机端录音/crypto.subtle 可用。
+        return f"https://{host}/m#token={token}", port, token
     bind = str(cfg.get("bind_host") or "0.0.0.0")
     ip = "127.0.0.1" if bind in ("127.0.0.1", "localhost") else lan_ip()
     scheme = "https" if str(cfg.get("tls_mode") or "off") not in ("", "off") else "http"

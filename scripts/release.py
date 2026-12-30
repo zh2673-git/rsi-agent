@@ -286,7 +286,11 @@ def main() -> int:
     # （agent-loop `skills_appendix`），一条 500 字的 description 就是每轮对话的固定税；
     # 而 install 档只查结构、不查长度预算，故这里走 full 档。放在 commit 之前：坏技能
     # 不该先被提交、打 tag，再在发版中途失败（那时 tag 已经动了）。
-    run([sys.executable, "scripts/skill_validate.py", "--all", "--mode", "full"])
+    # 显式 --root：宿主进程会给子进程注入 SKILLS_DIR（指向安装树/用户技能目录），
+    # 不指定 root 时校验器会去查那份 43 个技能的目录、把一批既有 draft 技能的
+    # E_ACCEPTANCE_MISSING 当成本次发布的失败；预检要查的是仓库内 skills/。
+    run([sys.executable, "scripts/skill_validate.py", "--all", "--mode", "full",
+         "--root", str(REPO / "skills")])
 
     # 1. commit (explicit pathspec: never stage another session's stray files)
     if not ns.no_commit:

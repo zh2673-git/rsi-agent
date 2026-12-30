@@ -364,6 +364,22 @@
 
       <section class="mh-card">
         <div class="mh-card-head">
+          <h3>非同 Wi-Fi（外网）一键入口</h3>
+          <span class="mh-muted-sm" data-r="aux-meta">—</span>
+        </div>
+        <div class="mh-muted-sm" style="margin-bottom:8px">
+          手机换成流量/别的 Wi-Fi 时，只有 https 地址才能录音。下面的按钮由桌面端直接执行命令，不用你手敲 netsh 或 cloudflared。
+        </div>
+        <div class="mh-actions">
+          <button type="button" class="mh-btn mh-btn-primary" data-mh-act="fw-ensure">一键放行防火墙</button>
+          <button type="button" class="mh-btn" data-mh-act="tunnel-start">一键开启隧道</button>
+          <button type="button" class="mh-btn" data-mh-act="tunnel-stop" hidden>停止隧道</button>
+        </div>
+        <div class="mh-alert mh-alert-err" data-r="aux-err" hidden></div>
+      </section>
+
+      <section class="mh-card">
+        <div class="mh-card-head">
           <h3>扫码配对与访问链接</h3>
           <span class="mh-muted-sm" data-r="lan-meta">—</span>
         </div>
@@ -575,12 +591,13 @@
       }
       for (const u of list) {
         const isLocal = u.includes("://127.0.0.1:") || u.includes("://localhost:");
+        const isPublic = u.startsWith("https://") && !isLocal;
         const row = el("div", "mh-url-row" + (u === qrUrl ? " is-sel" : ""));
         const btnSel = el("button", "mh-url-select");
         btnSel.type = "button";
         btnSel.title = "设为二维码链接";
         btnSel.dataset.mhSelectUrl = u;
-        btnSel.appendChild(el("span", "mh-url-tag" + (isLocal ? " is-local" : ""), isLocal ? "本机" : "局域网"));
+        btnSel.appendChild(el("span", "mh-url-tag" + (isLocal ? " is-local" : (isPublic ? " is-public" : "")), isLocal ? "本机" : (isPublic ? "公网" : "局域网")));
         btnSel.appendChild(el("code", "mh-url-code", u));
         const actions = el("div", "mh-url-actions");
         const copyBtn = el("button", "mh-btn mh-btn-xs", "复制");
@@ -615,6 +632,20 @@
       const b = state.root.querySelector(`[data-mh-act="${act}"]`);
       if (b) b.disabled = !canOpen || (act === "copy-main" && !qrUrl);
     });
+
+    // 非同 Wi-Fi 一键区：按钮按隧道/cloudflared 可用性灰亮
+    const auxMeta = ref("aux-meta");
+    if (auxMeta) {
+      auxMeta.textContent = st.tunnel_running
+        ? "隧道运行中"
+        : (st.cloudflared_found ? "隧道未开启" : "未找到 cloudflared");
+    }
+    const fwBtn = state.root.querySelector('[data-mh-act="fw-ensure"]');
+    const tStart = state.root.querySelector('[data-mh-act="tunnel-start"]');
+    const tStop = state.root.querySelector('[data-mh-act="tunnel-stop"]');
+    if (fwBtn) fwBtn.disabled = state.busy;
+    if (tStart) tStart.disabled = state.busy || !st.cloudflared_found || !!st.tunnel_running;
+    if (tStop) tStop.hidden = !st.tunnel_running;
 
     // 预览 iframe
     const localUrl = st.local_url || "";
@@ -746,6 +777,70 @@
     }
   }
 
+  async function doFwEnsure() {
+    if (state.busy) return;
+    state.busy = true;
+    renderStatus();
+    const errBox = ref("aux-err");
+    if (errBox) errBox.hidden = true;
+    try {
+      const r = await api("/api/mobile/firewall/ensure", "POST", {});
+      if (r.ok && r.data && r.data.ok !== false) {
+        state.fw = r.data;
+        toast(r.data.already ? "防火墙已放行，无需重复添加" : "已添加防火墙放行规则：" + r.data.rule);
+      } else {
+        const msg = errText(r.data, r.status);
+        if (errBox) { errBox.hidden = false; errBox.textContent = msg; }
+        toast("放行失败：" + msg, true);
+      }
+    } catch (e) {
+      toast("放行请求失败：" + (e && e.message ? e.message : e), true);
+    } finally {
+      state.busy = false;
+      renderStatus();
+    }
+  }
+
+  async function doTunnelStart() {
+    if (state.busy) return;
+    state.busy = true;
+    renderStatus();
+    const errBox = ref("aux-err");
+    if (errBox) errBox.hidden = true;
+    try {
+      const r = await api("/api/mobile/tunnel/start", "POST", {});
+      if (r.ok && r.data && r.data.ok !== false) {
+        toast("隧道已开启：" + (r.data.public_url || r.data.tunnel_hostname || ""));
+        await refreshStatus(true);
+      } else {
+        const msg = errText(r.data, r.status);
+        if (errBox) { errBox.hidden = false; errBox.textContent = msg; }
+        toast("隧道开启失败：" + msg, true);
+      }
+    } catch (e) {
+      toast("隧道请求失败：" + (e && e.message ? e.message : e), true);
+    } finally {
+      state.busy = false;
+      renderStatus();
+    }
+  }
+
+  async function doTunnelStop() {
+    if (state.busy) return;
+    state.busy = true;
+    renderStatus();
+    try {
+      const r = await api("/api/mobile/tunnel/stop", "POST", {});
+      if (r.ok && r.data && r.data.ok !== false) toast("隧道已停止");
+      else toast("停止隧道失败：" + errText(r.data, r.status), true);
+    } catch (e) {
+      toast("停止隧道请求失败：" + (e && e.message ? e.message : e), true);
+    } finally {
+      state.busy = false;
+      await refreshStatus(true);
+    }
+  }
+
   function openImSettings() {
     closeModal();
     setTimeout(() => {
@@ -854,6 +949,15 @@
         }
         case "open-im":
           openImSettings();
+          break;
+        case "fw-ensure":
+          doFwEnsure();
+          break;
+        case "tunnel-start":
+          doTunnelStart();
+          break;
+        case "tunnel-stop":
+          doTunnelStop();
           break;
         default:
           break;

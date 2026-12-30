@@ -1091,32 +1091,49 @@
     return typeof window.speechSynthesis !== "undefined" && typeof window.SpeechSynthesisUtterance !== "undefined";
   }
 
-  function stopSpeaking(silent) {
-    if (!ttsSupported()) return;
-    try { window.speechSynthesis.cancel(); } catch (_) {}
-    if (S.speaking) {
-      try { S.speaking.btn && S.speaking.btn.classList.remove("on"); } catch (_) {}
-      S.speaking = null;
-    }
-    if (!silent) toast("已停止朗读");
+function stopSpeaking(silent) {
+  try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (_) {}
+  if (S.speaking) {
+    try { if (S.speaking.audio) { S.speaking.audio.pause(); S.speaking.audio.src = ""; } } catch (_) {}
+    try { S.speaking.btn && S.speaking.btn.classList.remove("on"); } catch (_) {}
+    S.speaking = null;
   }
+  if (!silent) toast("已停止朗读");
+}
 
-  function speakText(text, btn) {
-    if (!ttsSupported()) { toast("当前浏览器不支持朗读", true); return; }
-    const plain = String(text || "").replace(/```[\s\S]*?```/g, "（代码块省略）").trim();
-    if (!plain) return;
-    // 再点一次 = 打断（不是重头再读）。
-    if (S.speaking && S.speaking.btn === btn) { stopSpeaking(true); return; }
-    stopSpeaking(true);
-    const u = new window.SpeechSynthesisUtterance(plain.slice(0, 4000));
-    u.lang = "zh-CN";
-    u.rate = 1.02;
-    u.onend = () => { if (S.speaking && S.speaking.u === u) { try { btn.classList.remove("on"); } catch (_) {} S.speaking = null; } };
-    u.onerror = () => { if (S.speaking && S.speaking.u === u) { try { btn.classList.remove("on"); } catch (_) {} S.speaking = null; } };
-    S.speaking = { u, btn };
-    try { btn.classList.add("on"); } catch (_) {}
-    try { window.speechSynthesis.speak(u); } catch (e) { stopSpeaking(true); toast("朗读失败：" + (e && e.message ? e.message : e), true); }
-  }
+// B3 朗读：先问 host 的 voice 插件（本地 SAPI / 云端），拿到音频就用 <audio> 播；
+// 拿不到（插件未加载 / 依赖没装 / 非 Windows）退回浏览器 speechSynthesis。
+async function speakText(text, btn) {
+  const plain = String(text || "").replace(/```[\s\S]*?```/g, "（代码块省略）").trim();
+  if (!plain) return;
+  // 再点一次 = 打断（不是重头再读）。
+  if (S.speaking && S.speaking.btn === btn) { stopSpeaking(true); return; }
+  stopSpeaking(true);
+  try { btn.classList.add("on"); } catch (_) {}
+  const clip = plain.slice(0, 2000);
+  try {
+    const d = await api("/api/mobile/voice", "POST", { text: clip });
+    const b64 = String((d && d.audio_b64) || "");
+    if (b64) {
+      const audio = new Audio("data:" + ((d && d.mime) || "audio/wav") + ";base64," + b64);
+      const done = () => { if (S.speaking && S.speaking.audio === audio) { try { btn.classList.remove("on"); } catch (_) {} S.speaking = null; } };
+      audio.onended = done;
+      audio.onerror = done;
+      S.speaking = { audio, btn };
+      await audio.play();
+      return;
+    }
+  } catch (_) { /* 落回浏览器朗读 */ }
+  if (S.speaking && S.speaking.btn === btn) { try { btn.classList.remove("on"); } catch (_) {} S.speaking = null; }
+  if (!ttsSupported()) { try { btn.classList.remove("on"); } catch (_) {} toast("语音合成不可用（未装 TTS 依赖，且浏览器不支持朗读）", true); return; }
+  const u = new window.SpeechSynthesisUtterance(clip.slice(0, 4000));
+  u.lang = "zh-CN";
+  u.rate = 1.02;
+  u.onend = () => { if (S.speaking && S.speaking.u === u) { try { btn.classList.remove("on"); } catch (_) {} S.speaking = null; } };
+  u.onerror = () => { if (S.speaking && S.speaking.u === u) { try { btn.classList.remove("on"); } catch (_) {} S.speaking = null; } };
+  S.speaking = { u, btn };
+  try { window.speechSynthesis.speak(u); } catch (e) { stopSpeaking(true); toast("朗读失败：" + (e && e.message ? e.message : e), true); }
+}
 
   function buildSpeakBtn(text) {
     const b = el("button", "msg-speak", "🔊 朗读");
@@ -1726,6 +1743,7 @@
   async function toggleMic() {
     stopSpeaking(true); // B3：开始录音即打断朗读（避免喇叭声被麦克风录进去）
     if (S.recorder) { stopRecording(true); return; }
+    if (!window.isSecureContext) { toast("当前页面不是安全上下文（需 https 或 localhost），浏览器禁止录音", true); return; }
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === "undefined") {
       toast("当前浏览器不支持录音（需 https 或 localhost 环境）", true);
       return;

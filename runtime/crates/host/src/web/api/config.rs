@@ -298,6 +298,59 @@ fn media_config_view(cfg: &Value) -> Value {
     })
 }
 
+/// voice 段回显视图（GET /api/config）：语音陪练（ASR/TTS）选本地还是云端。
+/// 字段与 config.json `voice` 段一一对应；cloud_api_key 只回 key_set + 尾 4 位。
+fn voice_config_view(cfg: &Value) -> Value {
+    let sec = cfg.get("voice");
+    let mut out = serde_json::Map::new();
+    for (field, env) in [
+        ("asr_engine", "VOICE_ASR_ENGINE"),
+        ("tts_engine", "VOICE_TTS_ENGINE"),
+        ("asr_model", "VOICE_ASR_MODEL"),
+        ("tts_voice", "VOICE_TTS_VOICE"),
+        ("cloud_base_url", "VOICE_CLOUD_BASE_URL"),
+        ("cloud_api_key", "VOICE_CLOUD_API_KEY"),
+        ("cloud_asr_model", "VOICE_CLOUD_ASR_MODEL"),
+        ("cloud_tts_model", "VOICE_CLOUD_TTS_MODEL"),
+        ("cloud_voice", "VOICE_CLOUD_VOICE"),
+    ] {
+        let v = sec
+            .and_then(|s| s.get(field))
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .filter(|s| !s.is_empty())
+            .or_else(|| std::env::var(env).ok())
+            .unwrap_or_default();
+        if field == "cloud_api_key" {
+            // 敏感字段与 llm.key 同规则：只回 key_set + 尾 4 位，绝不回明文。
+            out.insert(field.into(), key_view(&v));
+        } else {
+            out.insert(field.into(), json!(v));
+        }
+    }
+    Value::Object(out)
+}
+
+/// voice 段校验：引擎只能 auto|local|cloud；cloud_base_url 非空须 http(s)://。
+fn validate_voice(voice: &Value) -> Result<(), String> {
+    let Some(sec) = voice.as_object() else { return Ok(()) };
+    for key in ["asr_engine", "tts_engine"] {
+        if let Some(v) = sec.get(key).and_then(Value::as_str) {
+            let s = v.trim().to_ascii_lowercase();
+            if !s.is_empty() && !matches!(s.as_str(), "auto" | "local" | "cloud") {
+                return Err(format!("voice.{key} 只能是 auto | local | cloud"));
+            }
+        }
+    }
+    if let Some(v) = sec.get("cloud_base_url").and_then(Value::as_str) {
+        let s = v.trim();
+        if !s.is_empty() && !s.starts_with("http://") && !s.starts_with("https://") {
+            return Err("voice.cloud_base_url 需以 http:// 或 https:// 开头".to_string());
+        }
+    }
+    Ok(())
+}
+
 /// external_channels 段回显视图：对每个通道段里的敏感字段
 /// （client_secret/token/key/api_key/password）只回 key_set + key_tail，绝不回明文；
 /// 非敏感字段原样回显。这是通用外部通道扩展点：宿主不绑定任何具体 IM 平台，
@@ -487,6 +540,7 @@ pub(crate) async fn get_config(stream: &mut TcpStream, kernel: &Kernel) -> anyho
                 "skills_count": skills_count,
                 "agent": agent_config_view(),
                 "media": media_config_view(&cfg),
+                "voice": voice_config_view(&cfg),
                 "external_channels": external_channels_view(&cfg),
                 "instance_name": std::env::var("REACT_INSTANCE_NAME").unwrap_or_default(),
             },
@@ -552,16 +606,18 @@ pub(crate) async fn put_config(stream: &mut TcpStream, kernel: &Kernel, body: &[
     let tools = req.get("tools").filter(|v| v.is_object());
     let agent = req.get("agent").filter(|v| v.is_object());
     let media = req.get("media").filter(|v| v.is_object());
+    // 语音陪练（voice 段）：只落盘 + 重启由持久通道生效（voice 插件在 spawn 时拿 env）。
+    let voice = req.get("voice").filter(|v| v.is_object());
     // §八 MCP：仅持久通道（server 子进程生命周期归 tools 插件 init/destroy，无热通道）。
     // PUT 落盘 config.json mcp_servers，改后需重启 host 生效。
     let mcp_servers = req.get("mcp_servers").filter(|v| v.is_object());
     // external_channels：通用外部通道配置段（IM 网关等消费方使用），只落盘不热应用。
     let external_channels = req.get("external_channels").filter(|v| v.is_object());
-    if llm.is_none() && tools.is_none() && agent.is_none() && mcp_servers.is_none() && media.is_none() && external_channels.is_none() {
+    if llm.is_none() && tools.is_none() && agent.is_none() && mcp_servers.is_none() && media.is_none() && external_channels.is_none() && voice.is_none() {
         return json_resp(
             stream,
             400,
-            bad_request("body 需含 llm / tools / agent / mcp_servers / media / external_channels 对象", None),
+            bad_request("body 需含 llm / tools / agent / mcp_servers / media / external_channels / voice 对象", None),
         )
         .await;
     }
@@ -737,6 +793,31 @@ pub(crate) async fn put_config(stream: &mut TcpStream, kernel: &Kernel, body: &[
             }
         }
         cfg["agent"] = cur;
+    }
+    // voice 段 merge（语音陪练）：先校验引擎枚举/URL 形态，再逐字段替换（空串/null 不覆盖
+    // 既有值——与 media「留空不修改」同规则）。
+    if let Some(voice) = voice.and_then(|v| v.as_object().cloned()) {
+        if let Err(msg) = validate_voice(&json!(voice)) {
+            return json_resp(
+                stream,
+                400,
+                json!({"ok": false, "error": {"code": "K400", "message": msg}}),
+            )
+            .await;
+        }
+        let mut cur = cfg.get("voice").cloned().unwrap_or_else(|| json!({}));
+        if cur.as_object().is_none() {
+            cur = json!({});
+        }
+        if let Some(dst) = cur.as_object_mut() {
+            for (k, v) in voice {
+                let empty = v.as_str().map(|s| s.trim().is_empty()).unwrap_or(false);
+                if !v.is_null() && !empty {
+                    dst.insert(k.clone(), v.clone());
+                }
+            }
+        }
+        cfg["voice"] = cur;
     }
     // media 段 merge（PLAN §九）：先宽松校验（url 形态/字符串类型），再逐字段替换
     // （null/空串不覆盖既有值——与 llm「留空不修改」同规则；清除配置请直接编辑 config.json）。
