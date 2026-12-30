@@ -370,6 +370,15 @@
         <div class="mh-muted-sm" style="margin-bottom:8px">
           手机换成流量/别的 Wi-Fi 时，只有 https 地址才能录音。下面的按钮由桌面端直接执行命令，不用你手敲 netsh 或 cloudflared。
         </div>
+        <div class="mh-chip-row" data-r="mode-row">
+          <span class="mh-muted-sm">接入方式：</span>
+          <button type="button" class="mh-chip" data-mh-mode="auto">自动（全部）</button>
+          <button type="button" class="mh-chip" data-mh-mode="lan">同 Wi-Fi</button>
+          <button type="button" class="mh-chip" data-mh-mode="tunnel">cloudflared 外网</button>
+          <button type="button" class="mh-chip" data-mh-mode="tailscale">Tailscale</button>
+          <button type="button" class="mh-chip" data-mh-mode="lt">localtunnel 外网</button>
+        </div>
+        <div class="mh-muted-sm" data-r="mode-hint" style="margin:4px 0 8px">自动：列出全部可用地址</div>
         <div class="mh-actions">
           <button type="button" class="mh-btn mh-btn-primary" data-mh-act="fw-ensure">一键放行防火墙</button>
           <button type="button" class="mh-btn" data-mh-act="tunnel-start">一键开启隧道</button>
@@ -459,6 +468,7 @@
     selectedUrl: "",
     previewUrl: "",
     busy: false,
+    mode: "auto",
     inputsTouched: false,
     timer: null,
     refreshSeq: 0,
@@ -581,13 +591,48 @@
 
     // URL 列表
     const urlsWrap = ref("urls");
-    const qrUrl = currentQrUrl();
+    const allUrls = (Array.isArray(st.urls) ? st.urls.filter((u) => typeof u === "string" && u) : [])
+      .concat(st.local_url ? [st.local_url] : []);
+    const modeOf = (u) => {
+      if (!u) return "other";
+      if (u.includes(".ts.net/")) return "tailscale";
+      // localtunnel（GitHub 开源，免注册）：*.loca.lt 走公网 https，不属于同 Wi-Fi
+      if (u.includes(".loca.lt/")) return "lt";
+      if (u.includes("trycloudflare.com") || (st.tunnel_hostname && u.includes("://" + st.tunnel_hostname + "/"))) return "tunnel";
+      if (u.includes("://127.0.0.1:") || u.includes("://localhost:")) return "local";
+      if (u.startsWith("https://")) return "lan";
+      return "other";
+    };
+    const modeList = state.mode === "auto" ? allUrls : allUrls.filter((u) => modeOf(u) === state.mode);
+    if (state.mode !== "auto" && state.selectedUrl && modeOf(state.selectedUrl) !== state.mode) state.selectedUrl = "";
+    const qrUrl = state.mode === "auto" ? currentQrUrl() : (state.selectedUrl || modeList[0] || "");
+    // 模式选择条：同 Wi-Fi / cloudflared / Tailscale / 自动
+    const modeRow = ref("mode-row");
+    if (modeRow) {
+      for (const b of Array.from(modeRow.querySelectorAll("[data-mh-mode]"))) {
+        b.classList.toggle("is-on", b.dataset.mhMode === state.mode);
+      }
+    }
+    const modeHint = ref("mode-hint");
+    if (modeHint) {
+      const map = {
+        auto: "自动：列出全部可用地址",
+        lan: "同 Wi-Fi（局域网 https）",
+        tunnel: "cloudflared 公网隧道",
+        tailscale: "Tailscale（tailnet 内网 https，手机也要登录同一账号）",
+        lt: "localtunnel 公网 https（免注册，域名随机）",
+      };
+      modeHint.textContent = map[state.mode] || "";
+    }
     if (urlsWrap) {
       urlsWrap.textContent = "";
-      const urls = Array.isArray(st.urls) ? st.urls.filter((u) => typeof u === "string" && u) : [];
-      const list = urls.length ? urls : (st.local_url ? [st.local_url] : []);
+      const list = modeList;
       if (!list.length) {
-        urlsWrap.appendChild(el("div", "mh-muted-sm", "暂无可用地址"));
+        urlsWrap.appendChild(el("div", "mh-muted-sm",
+          state.mode === "tunnel" ? "还没有公网隧道地址：先点上面的「一键开启隧道」"
+            : state.mode === "tailscale" ? "还没有 Tailscale 地址：手机/电脑登录同一 tailnet 并执行 tailscale serve 后再看"
+              : state.mode === "lt" ? "还没有 localtunnel 地址：先在电脑执行 mobile-link.py --mode lt 起隧道"
+              : "暂无可用地址"));
       }
       for (const u of list) {
         const isLocal = u.includes("://127.0.0.1:") || u.includes("://localhost:");
@@ -881,6 +926,13 @@
       if (bindChip) {
         const input = ref("bind");
         if (input) { input.value = bindChip.dataset.mhBind; state.inputsTouched = true; }
+        return;
+      }
+      const modeBtn = e.target.closest("[data-mh-mode]");
+      if (modeBtn) {
+        state.mode = modeBtn.dataset.mhMode || "auto";
+        state.selectedUrl = "";
+        renderStatus();
         return;
       }
       const selUrlBtn = e.target.closest("[data-mh-select-url]");

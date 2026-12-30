@@ -147,6 +147,12 @@
   cursor: pointer;
 }
 .mh-chip:hover { color: var(--text, #26251e); border-color: var(--border, rgba(38,37,30,.2)); }
+.mh-chip.is-on {
+  color: #b4522c;
+  border-color: rgba(194, 106, 69, 0.55);
+  background: rgba(194, 106, 69, 0.10);
+  font-weight: 600;
+}
 
 .mh-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 11px; }
 .mh-btn {

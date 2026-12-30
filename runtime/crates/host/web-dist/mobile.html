@@ -346,6 +346,10 @@
   }
   .ib-btn:active { background: var(--border-soft); }
   .ib-btn.rec { background: var(--err-soft); color: var(--err); border-color: rgba(201,79,79,.35); }
+.ib-btn.call-on {
+  background: var(--ok-soft); color: var(--ok); border-color: rgba(52,168,83,.35);
+  font-size: 15px; font-weight: 700;
+}
   .ib-btn.rec::after {
     content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--err);
     animation: recPulse 1.1s ease-in-out infinite;
@@ -497,6 +501,7 @@
             <button type="button" class="ib-btn" id="att-btn" aria-label="添加附件" title="添加附件">＋</button>
             <textarea id="msg-input" rows="1" placeholder="发送消息给 Agent…" enterkeyhint="enter"></textarea>
             <button type="button" class="ib-btn" id="mic-btn" aria-label="语音输入" title="语音输入">🎙</button>
+            <button type="button" class="ib-btn" id="call-btn" aria-label="通话模式" title="通话模式：点一下开始连续对话，说话不用再碰屏幕">📞</button>
             <button type="button" class="stop-btn" id="stop-btn" hidden>停止</button>
             <button type="submit" class="send-btn" id="send-btn">发送</button>
           </div>
@@ -628,7 +633,31 @@
     ws: null,              // B1：WebSocket 流式通道（不可用时退回轮询）
     wsSid: "",             // WS 当前绑定的会话
     speaking: null,        // B3：正在朗读的 utterance（打断用）
+    callOn: false,         // 通话模式：说话→自动发送→自动朗读→自动再听
+    callTimer: null,       // 通话模式的续听定时器
+    answerSeq: 0,          // 已渲染的 assistant 回答序号（判断「这轮是否回了」）
+    answerSeqAtSend: 0,    // 本轮发送时的序号快照
+    answerPending: false,  // 通话模式：这一轮正在等回答
+    lastAnswer: "",        // 最近一条 assistant 回答原文（自动朗读用）
+    speakToken: 0,         // 朗读代次：被打断/取代的旧朗读不得再推进通话循环
+    callSpeakWaitAt: 0,    // 通话模式里「回答到了但 running 还没落」的等待起点
+    callPhase: "idle",     // idle | listening | thinking | speaking
+    ttsAudio: null,        // 复用一个 <audio>：点 📞 时解锁自动播放（iOS/Android 都需要）
   };
+  // 极小静音 WAV：在点 📞 的同一手势里播一次，把这个 <audio> 解锁，
+  // 之后由代码触发的自动朗读才不会被浏览器自动播放策略拦掉。
+  const SILENT_WAV = "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
+  function ttsAudioEl() {
+    if (!S.ttsAudio) {
+      try { S.ttsAudio = new Audio(); S.ttsAudio.preload = "auto"; } catch (_) { S.ttsAudio = null; }
+    }
+    return S.ttsAudio;
+  }
+  function unlockAudio() {
+    const a = ttsAudioEl();
+    if (!a) return;
+    try { a.src = SILENT_WAV; const p = a.play(); if (p && p.catch) p.catch(() => {}); } catch (_) {}
+  }
 
   function toast(text, isErr) {
     const wrap = $("toast-wrap");
@@ -850,6 +879,8 @@
       renderTypingRow();
       updateRowLiveFlags(sid, S.running);
       if (!S.ws || S.wsSid !== sid) wsConnect(sid); // B1：轮询首帧拿到 cursor 后再挂 WS
+      // 通话模式：新回答到了就自动朗读（读完 notifySpeakDone 会自动再开录）
+      maybeCallAutoSpeak();
       scheduleTrace(document.hidden ? 5000 : (S.running ? 1050 : 2400));
     } catch (err) {
       if (gen !== S.gen) return;
@@ -1093,8 +1124,13 @@
 
 function stopSpeaking(silent) {
   try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (_) {}
+  S.speakToken++;  // 被中断的朗读，其完成回调一律作废（不得再去续听 / 去念下一条）
   if (S.speaking) {
-    try { if (S.speaking.audio) { S.speaking.audio.pause(); S.speaking.audio.src = ""; } } catch (_) {}
+    try {
+      const a = S.speaking.audio;
+      if (a === S.ttsAudio) { a.pause(); try { a.currentTime = 0; } catch (_) {} }
+      else if (a) { a.pause(); a.src = ""; }
+    } catch (_) {}
     try { S.speaking.btn && S.speaking.btn.classList.remove("on"); } catch (_) {}
     S.speaking = null;
   }
@@ -1105,34 +1141,58 @@ function stopSpeaking(silent) {
 // 拿不到（插件未加载 / 依赖没装 / 非 Windows）退回浏览器 speechSynthesis。
 async function speakText(text, btn) {
   const plain = String(text || "").replace(/```[\s\S]*?```/g, "（代码块省略）").trim();
-  if (!plain) return;
-  // 再点一次 = 打断（不是重头再读）。
-  if (S.speaking && S.speaking.btn === btn) { stopSpeaking(true); return; }
+  if (!plain) { notifySpeakDone(); return; }
+  // 同一个 🔊 再点一次 = 打断（不是重头再读）。
+  if (btn && S.speaking && S.speaking.btn === btn) { stopSpeaking(true); return; }
   stopSpeaking(true);
-  try { btn.classList.add("on"); } catch (_) {}
+  try { if (btn) btn.classList.add("on"); } catch (_) {}
   const clip = plain.slice(0, 2000);
+  const token = ++S.speakToken;
+  const finish = () => {
+    if (token !== S.speakToken) return;   // 已被新一轮朗读 / 手动打断取代
+    S.speakToken++;                       // 收尾即作废：尚未播出的同代次续播一律不再落地
+    try { if (btn) btn.classList.remove("on"); } catch (_) {}
+    S.speaking = null;
+    notifySpeakDone();
+  };
+  // 兜底：自动播放被拦、音频解不出、onended 没来 —— 朗读都必须「结束」并通知通话循环，
+  // 否则通话模式只轮得一轮（问一句就哑了，还得再点 📞）。
+  const watchdog = setTimeout(finish, Math.min(120000, 20000 + clip.length * 130));
+  const settle = () => { clearTimeout(watchdog); finish(); };
   try {
     const d = await api("/api/mobile/voice", "POST", { text: clip });
+    if (token !== S.speakToken) return;   // 等接口期间已被打断
     const b64 = String((d && d.audio_b64) || "");
     if (b64) {
-      const audio = new Audio("data:" + ((d && d.mime) || "audio/wav") + ";base64," + b64);
-      const done = () => { if (S.speaking && S.speaking.audio === audio) { try { btn.classList.remove("on"); } catch (_) {} S.speaking = null; } };
-      audio.onended = done;
-      audio.onerror = done;
+      const audio = ttsAudioEl() || new Audio();
+      audio.onended = settle;
+      audio.onerror = settle;
       S.speaking = { audio, btn };
-      await audio.play();
-      return;
+      let played = false;
+      try {
+        audio.src = "data:" + ((d && d.mime) || "audio/wav") + ";base64," + b64;
+        await audio.play();
+        played = true;
+      } catch (_) { played = false; }
+      if (played) return;                  // 播完由 onended → settle 收尾
+      // 自动播放被浏览器拦 / 音频坏了：不要静默卡死，落浏览器朗读兜底
+      if (token === S.speakToken) S.speaking = null;
     }
   } catch (_) { /* 落回浏览器朗读 */ }
-  if (S.speaking && S.speaking.btn === btn) { try { btn.classList.remove("on"); } catch (_) {} S.speaking = null; }
-  if (!ttsSupported()) { try { btn.classList.remove("on"); } catch (_) {} toast("语音合成不可用（未装 TTS 依赖，且浏览器不支持朗读）", true); return; }
+  if (token !== S.speakToken) return;
+  if (!ttsSupported()) {
+    clearTimeout(watchdog);
+    toast("语音合成不可用（未装 TTS 依赖，且浏览器不支持朗读）", true);
+    finish();
+    return;
+  }
   const u = new window.SpeechSynthesisUtterance(clip.slice(0, 4000));
   u.lang = "zh-CN";
   u.rate = 1.02;
-  u.onend = () => { if (S.speaking && S.speaking.u === u) { try { btn.classList.remove("on"); } catch (_) {} S.speaking = null; } };
-  u.onerror = () => { if (S.speaking && S.speaking.u === u) { try { btn.classList.remove("on"); } catch (_) {} S.speaking = null; } };
+  u.onend = settle;
+  u.onerror = settle;
   S.speaking = { u, btn };
-  try { window.speechSynthesis.speak(u); } catch (e) { stopSpeaking(true); toast("朗读失败：" + (e && e.message ? e.message : e), true); }
+  try { window.speechSynthesis.speak(u); } catch (e) { toast("朗读失败：" + (e && e.message ? e.message : e), true); settle(); }
 }
 
   function buildSpeakBtn(text) {
@@ -1226,6 +1286,7 @@ async function speakText(text, btn) {
       card.appendChild(det);
     }
     if (ans) card.appendChild(el("div", "msg-text pre-wrap", ans));
+    if (ans.trim()) { S.lastAnswer = ans; S.answerSeq++; }
     const stats = [];
     if (ev.elapsed_ms) stats.push((Number(ev.elapsed_ms) / 1000).toFixed(1) + "s");
     if (ev.usage && ev.usage.output_tokens) stats.push("输出 " + ev.usage.output_tokens + " tokens");
@@ -1730,6 +1791,7 @@ async function speakText(text, btn) {
     const rec = S.recorder;
     if (!rec) return;
     S.recorder = null;
+    if (S.silenceStop) { try { S.silenceStop(); } catch (_) {} S.silenceStop = null; }
     const btn = $("mic-btn");
     btn.classList.remove("rec");
     btn.textContent = "🎙";
@@ -1743,7 +1805,7 @@ async function speakText(text, btn) {
   async function toggleMic() {
     stopSpeaking(true); // B3：开始录音即打断朗读（避免喇叭声被麦克风录进去）
     if (S.recorder) { stopRecording(true); return; }
-    if (!window.isSecureContext) { toast("当前页面不是安全上下文（需 https 或 localhost），浏览器禁止录音", true); return; }
+    if (!window.isSecureContext) { toast("当前页面是 " + location.protocol + "//" + location.host + "，不是安全上下文（需 https 或 localhost），浏览器禁止录音", true); return; }
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === "undefined") {
       toast("当前浏览器不支持录音（需 https 或 localhost 环境）", true);
       return;
@@ -1769,7 +1831,19 @@ async function speakText(text, btn) {
         const b64 = await b64FromBlob(blob);
         const d = await api("/api/mobile/voice", "POST", { audio_b64: b64, mime: blob.type || "audio/webm" });
         const txt = String((d && d.text) || "").trim();
+        if (txt && S.callOn) {
+          // 通话模式：转写完直接自动发送（回答由通话循环自动朗读）
+          const ta = $("msg-input");
+          ta.value = txt;
+          autoGrowInput();
+          toast("语音已转写 · 自动发送");
+          S.callPhase = "thinking";
+          sendMessage();
+          return;
+        }
         if (txt) {
+          // 非通话（手点 🎙 说一句）：只转写进输入框；回答不自动念 —— 保持「小喇叭」，
+          // 用户点该条回答的 🔊 再读（这是与打电话模式的分界）。
           const ta = $("msg-input");
           ta.value = (ta.value ? ta.value.replace(/\s*$/, " ") : "") + txt;
           autoGrowInput();
@@ -1787,7 +1861,111 @@ async function speakText(text, btn) {
     btn.classList.add("rec");
     btn.textContent = "";
     rec.start();
-    toast("正在录音，再点一次结束");
+    if (S.callOn) {
+      S.callPhase = "listening";
+      S.silenceStop = watchSilence(stream, rec);
+      toast("通话模式：请说话（说完停顿约 3.5 秒自动结束）");
+    } else {
+      toast("正在录音，再点一次结束");
+    }
+  }
+
+  // ── 通话模式（点一次 📞，之后说话不用再碰屏幕）────────────
+  // 循环：录 → 静音自动停 → 转写 → 自动发送 → 等回答 → 自动朗读 → 读完自动开录
+  function watchSilence(stream, rec) {
+    let ctx, src, an;
+    try {
+      ctx = new (window.AudioContext || window.webkitAudioContext)();
+      src = ctx.createMediaStreamSource(stream);
+      an = ctx.createAnalyser();
+      an.fftSize = 512;
+      src.connect(an);
+    } catch (_) { return null; }
+    const buf = new Uint8Array(an.fftSize);
+    let spoken = false, quietSince = 0, voiced = 0;
+    const started = Date.now();
+    const stop = () => { clearInterval(timer); try { ctx.close(); } catch (_) {} };
+    const timer = setInterval(() => {
+      if (S.recorder !== rec) { stop(); return; }
+      let sum = 0;
+      an.getByteTimeDomainData(buf);
+      for (let i = 0; i < buf.length; i++) { const v = (buf[i] - 128) / 128; sum += v * v; }
+      const rms = Math.sqrt(sum / buf.length);
+      const now = Date.now();
+      if (rms > 0.012) {
+        // 需要连续 300ms 以上有声音才算「开口」，避免一次碰撞/呼吸就把录音判成已说话
+        voiced += 150;
+        if (voiced >= 300) { spoken = true; quietSince = 0; }
+      } else {
+        if (voiced > 0) voiced = Math.max(0, voiced - 150);
+        if (spoken) {
+          if (!quietSince) quietSince = now;
+          else if (now - quietSince > 3500) { stop(); stopRecording(true); }
+        }
+      }
+      if (!spoken && now - started > 30000) { stop(); stopRecording(true); } // 一直没说话也收尾（30s，给长句留余量）
+    }, 150);
+    return stop;
+  }
+
+  // 通话模式自动朗读：只要这一轮的新回答到了（answerSeq 增长）就自动念。
+  // 之前要求「running 必须已落成 false 且 answerPending 仍为 true」，任何一环掉链子
+    // （running 多挂一帧、语音消息没标记本轮待朗读）就退化成「小喇叭模式 + 只轮一轮」。
+  function maybeCallAutoSpeak() {
+    if (!S.callOn) return;
+    if (S.speaking) return;
+    if (S.recorder) return;
+    if (!S.answerPending) return;
+    if (S.answerSeq <= S.answerSeqAtSend) return;
+    const ans = String(S.lastAnswer || "").trim();
+    if (!ans) return;
+    if (S.running !== false) {
+      // 还在跑（可能工具轮途中途）：最多等 2.5s，超时也照念 —— 宁可早念，不可不念
+      if (!S.callSpeakWaitAt) S.callSpeakWaitAt = Date.now();
+      if (Date.now() - S.callSpeakWaitAt < 2500) return;
+    }
+    S.callSpeakWaitAt = 0;
+    S.answerPending = false;
+    S.callPhase = "speaking";
+    stopSpeaking(true);
+    speakText(ans, null);
+  }
+
+  function notifySpeakDone() {
+    if (!S.callOn) return;
+    if (S.answerPending) return;
+    if (S.recorder) return;
+    if (S.callTimer) return;
+    S.callPhase = "listening";
+    S.callTimer = setTimeout(() => {
+      S.callTimer = null;
+      if (S.callOn && !S.recorder && !S.speaking) toggleMic();
+    }, 200);
+  }
+
+  function toggleCall() {
+    if (S.callOn) { stopCall(); return; }
+    unlockAudio();           // 必须在点击手势里解锁，之后自动朗读才不被浏览器拦
+    S.callOn = true;
+    S.answerPending = false;
+    S.callSpeakWaitAt = 0;
+    const b = $("call-btn");
+    if (b) b.classList.add("call-on");
+    toast("通话模式已开启：说完自动发送，回答自动朗读，读完自动再听");
+    if (!S.recorder && !S.speaking) toggleMic();
+  }
+
+  function stopCall() {
+    S.callOn = false;
+    S.answerPending = false;
+    S.callSpeakWaitAt = 0;
+    S.callPhase = "idle";
+    if (S.callTimer) { clearTimeout(S.callTimer); S.callTimer = null; }
+    const b = $("call-btn");
+    if (b) b.classList.remove("call-on");
+    stopSpeaking(true);
+    if (S.recorder) stopRecording(false);
+    toast("通话模式已关闭");
   }
 
   // ── B2 计划卡片（plan / todo 事件）───────────────────────
@@ -1883,6 +2061,8 @@ async function speakText(text, btn) {
     S.sending = true;
     updateComposerState();
     showInlineErr("");
+    S.answerSeqAtSend = S.answerSeq;
+    if (S.callOn) { S.answerPending = true; S.callPhase = "thinking"; }
 
     const body = { message: text };
     if (!S.isDraft && S.currentSid) body.session_id = S.currentSid;
@@ -2040,6 +2220,7 @@ async function speakText(text, btn) {
     $("run-stop-link").addEventListener("click", stopGeneration);
     $("att-btn").addEventListener("click", pickAttachment);
     $("mic-btn").addEventListener("click", toggleMic);
+    $("call-btn").addEventListener("click", toggleCall);
     $("inline-err-close").addEventListener("click", () => showInlineErr(""));
 
     $("appr-region").addEventListener("click", onApprRegionClick);

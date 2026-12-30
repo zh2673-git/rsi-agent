@@ -197,7 +197,15 @@ fn status_json() -> Value {
     let bind_host = running.as_ref().map(|r| r.1.clone()).unwrap_or_else(|| cfg.bind_host.clone());
     let lan_ip = ext_util::lan_ipv4();
     let local_url = format!("http://127.0.0.1:{port}/m#token={}", cfg.token);
-    let lan_url = format!("http://{lan_ip}:{port}/m#token={}", cfg.token);
+    // B5 TLS：tls_mode=selfsigned 时，局域网入口指向本机 8443 的 TLS 反代
+    // （outputs/mobile-https-proxy.py 终结 TLS 后转发回本 host 的 http 端口）。
+    // 只有 https 才是浏览器「安全上下文」，手机端才允许 getUserMedia 录音；纯 http 的
+    // 局域网地址在手机上永远 window.isSecureContext=false —— 这是应用内二维码一直没用处的根因。
+    let lan_url = if cfg.tls_mode.eq_ignore_ascii_case("selfsigned") {
+        format!("https://{lan_ip}:8443/m#token={}", cfg.token)
+    } else {
+        format!("http://{lan_ip}:{port}/m#token={}", cfg.token)
+    };
     let mobile_url = if bind_host == "127.0.0.1" || bind_host == "localhost" {
         local_url.clone()
     } else {
