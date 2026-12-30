@@ -65,6 +65,21 @@ def to_openai_msg(m: dict) -> dict:
 async_compat_chat = None  # 占位说明：同步实现，Serial 语义
 
 
+def _reasoning_fields(body: dict) -> None:
+    """A1 推理强度旋钮：`LLM_REASONING_EFFORT` 非空才写 `reasoning_effort` 字段。
+
+    空/未设 = 请求体形状与老版本完全一致（回归安全）。非法值打一行警告后忽略，
+    绝不把拼错的值发给网关（部分网关收到未知枚举会 400 整轮失败）。
+    """
+    effort = os.environ.get("LLM_REASONING_EFFORT", "").strip().lower()
+    if not effort:
+        return
+    if effort in ("minimal", "low", "medium", "high", "xhigh", "max"):
+        body["reasoning_effort"] = effort
+        return
+    print(f"[llm_adapter] LLM_REASONING_EFFORT 非法值已忽略: {effort!r}（可用 minimal|low|medium|high|xhigh|max）", file=sys.stderr, flush=True)
+
+
 def _build_body(endpoint: dict, payload: dict) -> dict:
     body: dict = {"model": endpoint["model"], "messages": [to_openai_msg(m) for m in payload.get("messages", [])]}
     # Explicit output cap. Without the field the gateway decides, and the usual rule is
@@ -87,6 +102,7 @@ def _build_body(endpoint: dict, payload: dict) -> dict:
             body.update(json.loads(extra))
         except ValueError:
             print(f"[llm_adapter] LLM_EXTRA_BODY 不是合法 JSON，已忽略: {extra[:100]}", file=sys.stderr, flush=True)
+    _reasoning_fields(body)
     return body
 
 

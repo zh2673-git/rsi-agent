@@ -338,6 +338,51 @@
   .stop-btn { background: var(--err-soft); color: var(--err); border-color: rgba(201,79,79,.3); }
   .stop-btn[hidden] { display: none; }
 
+  /* ── B2 附件 / 语音 / 计划卡片 ─────────────────────────── */
+  .ib-btn {
+    flex: none; width: 42px; height: 42px; border-radius: 12px;
+    border: 1px solid var(--border); background: var(--bg); color: var(--muted);
+    font-size: 17px; line-height: 1; display: flex; align-items: center; justify-content: center;
+  }
+  .ib-btn:active { background: var(--border-soft); }
+  .ib-btn.rec { background: var(--err-soft); color: var(--err); border-color: rgba(201,79,79,.35); }
+  .ib-btn.rec::after {
+    content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--err);
+    animation: recPulse 1.1s ease-in-out infinite;
+  }
+  @keyframes recPulse { 0%,100% { opacity: 1; } 50% { opacity: .25; } }
+  .att-tray { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+  .att-chip {
+    display: inline-flex; align-items: center; gap: 6px; max-width: 100%;
+    padding: 4px 8px; border-radius: 8px; background: var(--bg);
+    border: 1px solid var(--border-soft); font-size: 11.5px; color: var(--muted);
+  }
+  .att-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 180px; }
+  .att-chip button { border: 0; background: transparent; color: var(--err); font-size: 13px; padding: 0 2px; }
+  .plan-card { border: 1px solid var(--border-soft); border-radius: 11px; background: var(--paper); padding: 9px 11px; margin: 6px 0; }
+  .plan-head { font-size: 11.5px; font-weight: 600; color: var(--muted); margin-bottom: 6px; }
+  .plan-item { display: flex; gap: 7px; font-size: 12.5px; line-height: 1.5; padding: 2px 0; }
+  .plan-item .pi-mark { flex: none; width: 14px; text-align: center; color: var(--muted); }
+  .plan-item.done .pi-mark { color: #2f7d4f; }
+  .plan-item.doing .pi-mark { color: var(--point); }
+  .plan-item.done .pi-text { color: var(--muted); text-decoration: line-through; }
+  /* B3 朗读 / 打断：assistant 卡片右上角的朗读按钮 */
+  .msg-speak {
+    margin-left: auto; border: 0; background: transparent; color: var(--muted);
+    font-size: 11.5px; padding: 0 4px; border-radius: 6px; cursor: pointer;
+  }
+  .msg-speak.on { color: var(--point); font-weight: 600; }
+  /* B4 计划审批按钮：确认执行 / 退回修改 */
+  .plan-actions { display: flex; gap: 8px; margin-top: 9px; }
+  .plan-btn {
+    flex: 1; height: 36px; border-radius: 10px; border: 1px solid var(--border);
+    background: var(--bg); color: var(--muted); font-size: 12.5px; font-weight: 600;
+  }
+  .plan-btn.primary { background: var(--dark-btn); color: #fff; border-color: transparent; }
+  .plan-btn:disabled { opacity: .55; }
+  .plan-btn.settled { pointer-events: none; }
+  .plan-body-pre { white-space: pre-wrap; font-size: 12.5px; line-height: 1.55; max-height: 220px; overflow: auto; }
+
   /* ── 弹窗（全部待审批 / 鉴权失败 / 未配对） ─────────────── */
   .modal-layer {
     position: fixed; inset: 0; z-index: 60;
@@ -447,8 +492,11 @@
             <span>Agent 正在生成回复…</span>
             <button type="button" id="run-stop-link">停止生成</button>
           </div>
+          <div class="att-tray" id="att-tray" hidden></div>
           <div class="input-row">
+            <button type="button" class="ib-btn" id="att-btn" aria-label="添加附件" title="添加附件">＋</button>
             <textarea id="msg-input" rows="1" placeholder="发送消息给 Agent…" enterkeyhint="enter"></textarea>
+            <button type="button" class="ib-btn" id="mic-btn" aria-label="语音输入" title="语音输入">🎙</button>
             <button type="button" class="stop-btn" id="stop-btn" hidden>停止</button>
             <button type="submit" class="send-btn" id="send-btn">发送</button>
           </div>
@@ -575,6 +623,11 @@
     bootTimer: null,
     traceTimer: null,
     typingNode: null,
+    attachments: [],       // B2：已上传到服务端的附件（走 /api/mobile/upload，不进 chat b64）
+    recorder: null,        // B2：MediaRecorder 实例
+    ws: null,              // B1：WebSocket 流式通道（不可用时退回轮询）
+    wsSid: "",             // WS 当前绑定的会话
+    speaking: null,        // B3：正在朗读的 utterance（打断用）
   };
 
   function toast(text, isErr) {
@@ -711,6 +764,8 @@
 
   function stopLoops() {
     clearTimers();
+    wsClose();
+    stopSpeaking(true);
     S.gen++;
   }
 
@@ -794,6 +849,7 @@
       renderApprovalsInto($("appr-region"), S.sessApprovals, S.cardMap, false);
       renderTypingRow();
       updateRowLiveFlags(sid, S.running);
+      if (!S.ws || S.wsSid !== sid) wsConnect(sid); // B1：轮询首帧拿到 cursor 后再挂 WS
       scheduleTrace(document.hidden ? 5000 : (S.running ? 1050 : 2400));
     } catch (err) {
       if (gen !== S.gen) return;
@@ -1030,6 +1086,106 @@
     return String(ev.id != null && ev.id !== "" ? ev.id : (String(ev.round) + "|" + String(ev.name)));
   }
 
+  // ── B3 朗读 / 打断 ─────────────────────────────────────
+  function ttsSupported() {
+    return typeof window.speechSynthesis !== "undefined" && typeof window.SpeechSynthesisUtterance !== "undefined";
+  }
+
+  function stopSpeaking(silent) {
+    if (!ttsSupported()) return;
+    try { window.speechSynthesis.cancel(); } catch (_) {}
+    if (S.speaking) {
+      try { S.speaking.btn && S.speaking.btn.classList.remove("on"); } catch (_) {}
+      S.speaking = null;
+    }
+    if (!silent) toast("已停止朗读");
+  }
+
+  function speakText(text, btn) {
+    if (!ttsSupported()) { toast("当前浏览器不支持朗读", true); return; }
+    const plain = String(text || "").replace(/```[\s\S]*?```/g, "（代码块省略）").trim();
+    if (!plain) return;
+    // 再点一次 = 打断（不是重头再读）。
+    if (S.speaking && S.speaking.btn === btn) { stopSpeaking(true); return; }
+    stopSpeaking(true);
+    const u = new window.SpeechSynthesisUtterance(plain.slice(0, 4000));
+    u.lang = "zh-CN";
+    u.rate = 1.02;
+    u.onend = () => { if (S.speaking && S.speaking.u === u) { try { btn.classList.remove("on"); } catch (_) {} S.speaking = null; } };
+    u.onerror = () => { if (S.speaking && S.speaking.u === u) { try { btn.classList.remove("on"); } catch (_) {} S.speaking = null; } };
+    S.speaking = { u, btn };
+    try { btn.classList.add("on"); } catch (_) {}
+    try { window.speechSynthesis.speak(u); } catch (e) { stopSpeaking(true); toast("朗读失败：" + (e && e.message ? e.message : e), true); }
+  }
+
+  function buildSpeakBtn(text) {
+    const b = el("button", "msg-speak", "🔊 朗读");
+    b.type = "button";
+    b.title = "朗读这条回答，再点一次打断";
+    b.addEventListener("click", () => speakText(text, b));
+    return b;
+  }
+
+  // ── B1 WebSocket 客户端（/api/mobile/ws）────────────────
+  // 定位：轮询的加速器，不是替代品。轮询仍负责 running / approvals / 会话列表，
+  // 这里只把 trace 增量提前拿到；用 cursor 去重，两路都写 S.cursor 不会重复上屏。
+  function wsClose() {
+    if (!S.ws) return;
+    const w = S.ws;
+    S.ws = null;
+    S.wsSid = "";
+    try { w._manual = true; w.close(); } catch (_) {}
+  }
+
+  function wsConnect(sid) {
+    if (typeof WebSocket === "undefined") return;
+    if (!S.token || !sid || S.isDraft || S.conn === "unauthorized") return;
+    if (sid !== S.currentSid) return;
+    if (S.ws && S.wsSid === sid && (S.ws.readyState === 0 || S.ws.readyState === 1)) return;
+    wsClose();
+    const proto = location.protocol === "https:" ? "wss:" : "ws:";
+    const url = proto + "//" + location.host + "/api/mobile/ws?session="
+      + encodeURIComponent(sid) + "&after=" + encodeURIComponent(String(S.cursor || 0))
+      + "&token=" + encodeURIComponent(S.token);
+    let ws;
+    try { ws = new WebSocket(url); } catch (_) { return; }
+    S.ws = ws;
+    S.wsSid = sid;
+    S.wsRetries = 0;
+    ws.onopen = () => { S.wsRetries = 0; };
+    ws.onmessage = (m) => {
+      let ev;
+      try { ev = JSON.parse(m.data); } catch (_) { return; }
+      if (!ev || typeof ev !== "object") return;
+      if (ev.type === "cursor") {
+        const nx = Number(ev.next);
+        if (Number.isFinite(nx) && nx > S.cursor) S.cursor = nx;
+        return;
+      }
+      if (ev.type === "error") {
+        if (ev.message) toast("实时通道：" + ev.message, true);
+        return;
+      }
+      if (sid !== S.currentSid) return;
+      const cur = Number(ev.cursor);
+      if (Number.isFinite(cur) && cur <= S.cursor) return; // 轮询已拿过这条
+      S.lastSyncAt = Date.now();
+      appendEvents([ev], S.cursor);
+      if (Number.isFinite(cur) && cur > S.cursor) S.cursor = cur;
+      renderTypingRow();
+    };
+    ws.onerror = () => {};
+    ws.onclose = () => {
+      if (S.ws === ws) { S.ws = null; S.wsSid = ""; }
+      if (ws._manual) return;
+      // 服务端在会话空闲时会主动关闭；只在仍在生成时重连，退避 1.5s。
+      if (sid === S.currentSid && S.running && S.token && S.conn !== "unauthorized") {
+        S.wsRetries = (S.wsRetries || 0) + 1;
+        if (S.wsRetries <= 12) setTimeout(() => wsConnect(sid), 1500);
+      }
+    };
+  }
+
   function appendAssistantCard(ev, whoLabel) {
     const ans = textOf(ev.answer);
     let think = "";
@@ -1043,6 +1199,8 @@
     const meta = el("div", "msg-meta");
     meta.appendChild(el("span", "who", whoLabel || "Assistant"));
     meta.appendChild(el("span", "", fmtClock(ev.ts)));
+    // B3 朗读：每条回答都能点读；点第二次或发新消息 / 录音 / 停止生成即打断。
+    if (ans.trim()) meta.appendChild(buildSpeakBtn(ans));
     card.appendChild(meta);
     if (think.trim()) {
       const det = el("details", "msg-think");
@@ -1165,7 +1323,17 @@
           S.liveStreams.delete(ev.sid);
         }
         break;
+      case "plan":
+      case "todo":
+      case "todo_list":
+      case "plan_update":
+      case "todos":
+      case "plan_proposed":
+        renderPlanCard(ev);
+        break;
       default:
+        // 未列出的类型若携带 entries/plan 数组，同样当计划卡片渲染（向后兼容）。
+        if (planEntriesOf(ev)) renderPlanCard(ev);
         break;
     }
   }
@@ -1211,6 +1379,7 @@
   function selectSession(sid) {
     if (!sid || !SID_RE.test(sid)) { toast("会话 ID 无效", true); return; }
     clearTraceTimer();
+    wsClose(); // B1：换会话先断掉旧 WS；新 cursor 由 traceTick 挂载
     S.gen++;
     S.isDraft = false;
     S.currentSid = sid;
@@ -1458,6 +1627,219 @@
     submitApprove(apId, { id: apId, answer: val });
   }
 
+  // ── B2 附件与语音 ───────────────────────────────────────
+  const ATT_MAX = 32 * 1024 * 1024;
+
+  function renderAttTray() {
+    const tray = $("att-tray");
+    clearNode(tray);
+    const list = S.attachments || [];
+    tray.hidden = list.length === 0;
+    for (const a of list) {
+      const chip = el("div", "att-chip");
+      chip.appendChild(el("span", "", a.name + (a.size ? " · " + Math.round(a.size / 1024) + "KB" : "")));
+      const rm = el("button", "", "×");
+      rm.type = "button";
+      rm.title = "移除附件";
+      rm.addEventListener("click", () => {
+        S.attachments = (S.attachments || []).filter((x) => x.id !== a.id);
+        renderAttTray();
+      });
+      chip.appendChild(rm);
+      tray.appendChild(chip);
+    }
+  }
+
+  async function uploadAttachment(file) {
+    if (!file) return;
+    if (file.size > ATT_MAX) { toast("附件超过 32MB 上限", true); return; }
+    const qs = "?name=" + encodeURIComponent(file.name || "upload.bin")
+      + "&mime=" + encodeURIComponent(file.type || "application/octet-stream");
+    const headers = {};
+    if (S.token) {
+      headers["Authorization"] = "Bearer " + S.token;
+      headers["X-Mobile-Token"] = S.token;
+    }
+    headers["Content-Type"] = "application/octet-stream";
+    toast("正在上传 " + (file.name || "附件") + "…");
+    try {
+      const resp = await fetch("/api/mobile/upload" + qs, { method: "POST", headers, body: file });
+      if (resp.status === 401) { handleAuthError(new Error("令牌失效")); return; }
+      const data = await resp.json().catch(() => null);
+      if (!resp.ok || !data || data.ok !== true) {
+        toast("上传失败：" + (textOf(data && data.error) || ("HTTP " + resp.status)), true);
+        return;
+      }
+      const up = data.upload || {};
+      S.attachments = (S.attachments || []).concat([{
+        id: up.id || String(Date.now()), name: up.name || file.name || "附件",
+        size: up.size || file.size, rel_path: up.rel_path || "", path: up.path || "",
+      }]);
+      renderAttTray();
+      toast("已添加附件：" + (up.name || file.name || "附件"));
+    } catch (_) {
+      toast("上传失败：无法连接到手机服务", true);
+    }
+  }
+
+  function pickAttachment() {
+    const inp = document.createElement("input");
+    inp.type = "file";
+    inp.accept = "image/*,audio/*,text/*,.pdf,.md,.json";
+    inp.style.display = "none";
+    inp.addEventListener("change", () => {
+      const f = inp.files && inp.files[0];
+      if (f) uploadAttachment(f);
+      inp.remove();
+    });
+    document.body.appendChild(inp);
+    inp.click();
+  }
+
+  function b64FromBlob(blob) {
+    return new Promise((resolve, reject) => {
+      const fr = new FileReader();
+      fr.onload = () => {
+        const s = String(fr.result || "");
+        const i = s.indexOf(",");
+        resolve(i >= 0 ? s.slice(i + 1) : s);
+      };
+      fr.onerror = () => reject(new Error("读取录音失败"));
+      fr.readAsDataURL(blob);
+    });
+  }
+
+  function stopRecording(commit) {
+    const rec = S.recorder;
+    if (!rec) return;
+    S.recorder = null;
+    const btn = $("mic-btn");
+    btn.classList.remove("rec");
+    btn.textContent = "🎙";
+    try { if (rec.state !== "inactive") { rec._commit = commit; rec.stop(); } } catch (_) {}
+    if (!commit) {
+      try { rec.stream.getTracks().forEach((t) => t.stop()); } catch (_) {}
+      toast("已取消录音");
+    }
+  }
+
+  async function toggleMic() {
+    stopSpeaking(true); // B3：开始录音即打断朗读（避免喇叭声被麦克风录进去）
+    if (S.recorder) { stopRecording(true); return; }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === "undefined") {
+      toast("当前浏览器不支持录音（需 https 或 localhost 环境）", true);
+      return;
+    }
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch (err) {
+      toast("无法访问麦克风：" + (err && err.message ? err.message : "权限被拒"), true);
+      return;
+    }
+    let rec;
+    try { rec = new MediaRecorder(stream); } catch (_) { toast("录音初始化失败", true); return; }
+    const chunks = [];
+    rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+    rec.onstop = async () => {
+      try { stream.getTracks().forEach((t) => t.stop()); } catch (_) {}
+      if (!rec._commit) return;
+      const blob = new Blob(chunks, { type: rec.mimeType || "audio/webm" });
+      if (!blob.size) { toast("没有录到声音", true); return; }
+      toast("正在转写语音…");
+      try {
+        const b64 = await b64FromBlob(blob);
+        const d = await api("/api/mobile/voice", "POST", { audio_b64: b64, mime: blob.type || "audio/webm" });
+        const txt = String((d && d.text) || "").trim();
+        if (txt) {
+          const ta = $("msg-input");
+          ta.value = (ta.value ? ta.value.replace(/\s*$/, " ") : "") + txt;
+          autoGrowInput();
+          toast("语音已转写");
+        } else {
+          toast("语音未识别出文字" + (d && d.note ? "（" + d.note + "）" : ""), true);
+        }
+      } catch (err) {
+        if (err && err.kind === "auth") { handleAuthError(err); return; }
+        toast("转写失败：" + (err && err.message ? err.message : "未知错误"), true);
+      }
+    };
+    S.recorder = rec;
+    const btn = $("mic-btn");
+    btn.classList.add("rec");
+    btn.textContent = "";
+    rec.start();
+    toast("正在录音，再点一次结束");
+  }
+
+  // ── B2 计划卡片（plan / todo 事件）───────────────────────
+  function planEntriesOf(ev) {
+    let raw = ev && (ev.entries || ev.plan || ev.items || ev.todos || ev.steps);
+    if (raw && !Array.isArray(raw)) raw = raw.entries || raw.items || raw.plan || null;
+    if (typeof raw === "string") { try { raw = JSON.parse(raw); } catch (_) { raw = null; } }
+    return Array.isArray(raw) ? raw : null;
+  }
+
+  function renderPlanCard(ev) {
+    const entries = planEntriesOf(ev);
+    const md = typeof ev.plan === "string" ? ev.plan : (typeof ev.text === "string" ? ev.text : "");
+    if ((!entries || !entries.length) && !md.trim()) return false;
+    const card = el("div", "plan-card");
+    if (entries && entries.length) {
+      card.appendChild(el("div", "plan-head", "计划 · " + entries.length + " 步"));
+      for (const it of entries) {
+        const st = String((it && (it.status || it.state)) || "").toLowerCase();
+        const done = st === "completed" || st === "done" || st === "cancelled";
+        const doing = st === "in_progress" || st === "doing";
+        const row = el("div", "plan-item" + (done ? " done" : doing ? " doing" : ""));
+        row.appendChild(el("span", "pi-mark", done ? "✓" : doing ? "▸" : "○"));
+        const text = String((it && (it.content || it.step || it.title || it.text)) || (typeof it === "string" ? it : ""));
+        row.appendChild(el("span", "pi-text", text));
+        card.appendChild(row);
+      }
+    } else {
+      card.appendChild(el("div", "plan-head", "计划 draft"));
+    }
+    if (md.trim()) card.appendChild(el("pre", "plan-body-pre", md));
+    // B4：计划审批（exit_plan_mode 提交的计划）→ 确认执行 / 退回修改走 /api/mobile/approve kind=plan。
+    if (md.trim() && ev.type === "plan_proposed") {
+      const row = el("div", "plan-actions");
+      const okB = el("button", "plan-btn primary", "确认执行");
+      const noB = el("button", "plan-btn", "退回修改");
+      okB.type = "button"; noB.type = "button";
+      okB.addEventListener("click", () => decidePlan("approve", "", [okB, noB], card));
+      noB.addEventListener("click", () => decidePlan("reject", "", [okB, noB], card));
+      row.appendChild(okB); row.appendChild(noB);
+      card.appendChild(row);
+    }
+    $("feed").appendChild(card);
+    scrollBottom(false);
+    return true;
+  }
+
+  async function decidePlan(decision, comment, btns, card) {
+    if (S.isDraft || !S.currentSid) { toast("请先进入会话", true); return; }
+    let note = comment || "";
+    if (decision === "reject" && !note) {
+      try { note = window.prompt("退回理由（可留空）：", "") || ""; } catch (_) { note = ""; }
+    }
+    (btns || []).forEach((b) => { b.disabled = true; });
+    try {
+      await api("/api/mobile/approve", "POST", {
+        kind: "plan", session_id: S.currentSid, decision, comment: note,
+      });
+      (btns || []).forEach((b) => { b.classList.add("settled"); });
+      if (card) card.appendChild(el("div", "plan-head", decision === "approve" ? "已确认，正在按计划执行…" : "已退回，等待 Agent 调整计划…"));
+      toast(decision === "approve" ? "已确认计划" : "已退回计划");
+      scheduleTrace(350);
+      scheduleBoot(900);
+    } catch (err) {
+      (btns || []).forEach((b) => { b.disabled = false; });
+      if (err && err.kind === "auth") { handleAuthError(err); return; }
+      toast("提交失败：" + (err && err.message ? err.message : err), true);
+    }
+  }
+
   // ── 发送与停止 ──────────────────────────────────────────
   function autoGrowInput() {
     const ta = $("msg-input");
@@ -1467,9 +1849,18 @@
 
   async function sendMessage() {
     if (S.sending || S.conn === "unauthorized") return;
+    if (S.recorder) stopRecording(true);
     const ta = $("msg-input");
-    const text = ta.value.trim();
-    if (!text) { toast("消息不能为空", true); return; }
+    let text = ta.value.trim();
+    const atts = S.attachments || [];
+    if (!text && !atts.length) { toast("消息不能为空", true); return; }
+    // B2：附件已在服务端（/api/mobile/upload），这里只把相对路径写进消息，让 Agent 用工具去读，
+    // 绝不把二进制塞进 attachments.data_b64（那条路有 2.8M 字符硬闸）。
+    if (atts.length) {
+      const refs = atts.map((a) => "- " + (a.rel_path || a.name) + (a.name && a.rel_path ? "（" + a.name + "）" : "")).join("\n");
+      text = (text ? text + "\n\n" : "") + "附件（已上传到本机，需要时请用工具读取）：\n" + refs;
+    }
+    if (!text.trim()) { toast("消息不能为空", true); return; }
 
     S.sending = true;
     updateComposerState();
@@ -1484,6 +1875,8 @@
       const d = await api("/api/mobile/chat", "POST", body);
       const sid = String(d.session_id || prevSid || "");
       ta.value = "";
+      S.attachments = [];
+      renderAttTray();
       autoGrowInput();
 
       if (!prevSid || sid !== prevSid) {
@@ -1627,6 +2020,8 @@
 
     $("stop-btn").addEventListener("click", stopGeneration);
     $("run-stop-link").addEventListener("click", stopGeneration);
+    $("att-btn").addEventListener("click", pickAttachment);
+    $("mic-btn").addEventListener("click", toggleMic);
     $("inline-err-close").addEventListener("click", () => showInlineErr(""));
 
     $("appr-region").addEventListener("click", onApprRegionClick);

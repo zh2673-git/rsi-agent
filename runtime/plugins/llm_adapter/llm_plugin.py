@@ -64,6 +64,8 @@ class LlmAdapterPlugin:
             return self._embed(payload)
         if op == "upstream.status":
             return self._upstream_status()
+        if op == "accounting":
+            return self._accounting(payload)
         if op == "provider.capabilities":
             return self._provider_capabilities(payload)
         if op != "chat":
@@ -208,6 +210,32 @@ class LlmAdapterPlugin:
                 return out
         except Exception as exc:  # noqa: BLE001
             return {"ok": True, "up": False, "note": f"{type(exc).__name__}: {exc}"}
+
+    def _accounting(self, payload: dict) -> dict:
+        """A4 账户/模型记账：网关 `usage/requests` 按 (账户 × 模型) 聚合 + 漂移判定。
+
+        失败一律 fail-open（`available: False` + `note`），不中断对话。
+        `pin_account` 来自 llm.pin_account（host 下发到 LLM_PIN_ACCOUNT）。
+        """
+        import os as _os
+
+        from accounting import drift, fetch_accounting
+
+        period = payload.get("period") or "7d"
+        if not isinstance(period, str) or not period.strip():
+            period = "7d"
+        base = _os.environ.get("LLM_BASE_URL", "")
+        token = _os.environ.get("OPENAI_API_KEY") or "«KEY_MASKED»"
+        out = fetch_accounting(base, token, period=period)
+        pin = payload.get("pin_account")
+        if not isinstance(pin, str) or not pin.strip():
+            pin = _os.environ.get("LLM_PIN_ACCOUNT", "")
+        requested = _os.environ.get("LLM_MODEL", "")
+        served = payload.get("served_model") or ""
+        notes = drift(requested, served, pin, out.get("accounts") or [])
+        out["pin_account"] = pin.strip() or None
+        out["drift"] = notes
+        return out
 
     def _provider_capabilities(self, payload: dict) -> dict:
         """返回某 provider 声明的能力表（capabilities，可选；缺失 = 空 dict = 未知）。

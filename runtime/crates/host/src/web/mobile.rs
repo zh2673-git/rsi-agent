@@ -15,6 +15,20 @@ use tokio::sync::watch;
 const DEFAULT_PORT: u16 = 8725;
 const MAX_HEADER_BYTES: usize = 32 * 1024;
 const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
+/// B1 上传通道上限：32MB（手机拍的照片/截图要能整张进来；非上传路由仍是 2MB）。
+const MAX_UPLOAD_BYTES: usize = 32 * 1024 * 1024;
+const UPLOAD_ROUTE: &str = "/api/mobile/upload";
+/// B3 语音请求上限：24MB（audio_b64 ≤16MB 的编码后体量）。
+const MAX_VOICE_BYTES: usize = 24 * 1024 * 1024;
+/// B3 语音转写路由：请求体是 audio_b64，量级与上传同档（≤16MB base64 ≈ 21MB）。
+const VOICE_ROUTE: &str = "/api/mobile/voice";
+/// B1 限流：每个 token 每分钟最多这么多次（正常对话 + 轮询远低于此，挡脚本刷）。
+const RATE_LIMIT_PER_MIN: usize = 240;
+/// B1 流式通道（SSE）：GET /api/mobile/stream?session=…&after=…&token=…
+/// 只有这条和 WS 允许把 token 放在 query 上（EventSource/WebSocket 无法带自定义头）。
+const STREAM_ROUTE: &str = "/api/mobile/stream";
+/// B1 WebSocket 通道：GET /api/mobile/ws?session=…&after=…&token=…（Upgrade: websocket）
+const WS_ROUTE: &str = "/api/mobile/ws";
 
 #[derive(Clone, Debug)]
 struct MobileConfig {
@@ -23,6 +37,8 @@ struct MobileConfig {
     bind_host: String,
     token: String,
     auto_start: bool,
+    /// B5 TLS 模式：off（默认 http）| selfsigned（自签 https，需 scripts/mobile_tls.ps1）
+    tls_mode: String,
 }
 
 struct RunningServer {
@@ -36,6 +52,8 @@ struct Shared {
     config: RwLock<MobileConfig>,
     server: Mutex<Option<RunningServer>>,
     last_bind_err: Mutex<Option<String>>,
+    /// B1 限流：key = token 指纹（不存明文）→ (窗口起点 ms, 计数)。
+    rate: Mutex<HashMap<String, (u64, usize)>>,
 }
 
 fn shared() -> &'static Shared {
@@ -46,6 +64,7 @@ fn shared() -> &'static Shared {
             config: RwLock::new(cfg),
             server: Mutex::new(None),
             last_bind_err: Mutex::new(None),
+            rate: Mutex::new(HashMap::new()),
         }
     })
 }
@@ -63,6 +82,7 @@ fn persist_config(cfg: &MobileConfig) -> Result<(), String> {
             "bind_host": cfg.bind_host,
             "token": cfg.token,
             "auto_start": cfg.auto_start,
+            "tls_mode": cfg.tls_mode,
         }),
     )
 }
@@ -90,7 +110,14 @@ fn load_config_from_disk() -> MobileConfig {
         .map(str::to_string)
         .unwrap_or_else(|| ext_util::rand_hex(24));
     let auto_start = v.get("auto_start").and_then(Value::as_bool).unwrap_or(enabled);
-    let cfg = MobileConfig { enabled, port, bind_host, token, auto_start };
+    let tls_mode = v
+        .get("tls_mode")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("off")
+        .to_string();
+    let cfg = MobileConfig { enabled, port, bind_host, token, auto_start, tls_mode };
     if v.is_null() || v.get("token").and_then(Value::as_str).map(|s| s.len() < 24).unwrap_or(true) {
         if let Err(e) = persist_config(&cfg) {
             tracing::warn!("mobile-config 初始化落盘失败: {e}");
@@ -169,6 +196,9 @@ fn status_json() -> Value {
         "local_url": local_url,
         "needs_you": approvals::needs_you_count(),
         "last_bind_error": last_err,
+        "tls_mode": cfg.tls_mode,
+        "upload_max_bytes": MAX_UPLOAD_BYTES,
+        "rate_limit_per_min": RATE_LIMIT_PER_MIN,
     })
 }
 
@@ -327,6 +357,9 @@ pub(crate) async fn handle_mobile_api(
         ("POST", "/api/mobile/chat") => chat(kernel, body),
         ("POST", "/api/mobile/cancel") => cancel(kernel, body).await,
         ("POST", "/api/mobile/approve") => approve(kernel, body),
+        ("POST", UPLOAD_ROUTE) => upload(kernel, query, body).await,
+        ("POST", VOICE_ROUTE) => voice(kernel, body).await,
+        ("GET", VOICE_ROUTE) => voice_status(kernel).await,
         _ => (404, ext_util::err("K404", "接口不存在")),
     }
 }
@@ -579,6 +612,13 @@ async fn cancel(kernel: &Arc<Kernel>, body: &[u8]) -> (u16, Value) {
 
 fn approve(kernel: &Arc<Kernel>, body: &[u8]) -> (u16, Value) {
     let req: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
+    // B4 计划审批：计划卡片的「确认执行/退回修改」不是 approvals 队列里的条目
+    // （计划由 exit_plan_mode 以 plan_proposed 事件落在 trace 上），
+    // 所以 kind=plan 走独立分支：确认 → 直接给该会话发一条实施指令；退回 → 把意见回给 Agent。
+    let kind = req.get("kind").and_then(Value::as_str).unwrap_or("").trim().to_ascii_lowercase();
+    if kind == "plan" {
+        return approve_plan(kernel, &req);
+    }
     let id = req.get("id").and_then(Value::as_str).unwrap_or("").trim().to_string();
     if id.is_empty() {
         return (400, err_k400("缺少审批 id"));
@@ -608,9 +648,224 @@ fn approve(kernel: &Arc<Kernel>, body: &[u8]) -> (u16, Value) {
     (202, json!({"ok": true, "accepted": true}))
 }
 
+/// B4 `POST /api/mobile/approve` 的 kind=plan 分支：
+/// 计划卡片上的「确认执行 / 退回修改」→ 直接往该会话投一条指令，让 Agent 接着干或改计划。
+/// 请求体：{"kind":"plan","session_id":"m-…","decision":"approve"|"reject","comment":"…"}
+/// 兼容 decision/action 两种写法；缺 decision 时按 approve 处理。
+fn approve_plan(kernel: &Arc<Kernel>, req: &Value) -> (u16, Value) {
+    let sid = req
+        .get("session_id")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if !ext_util::valid_session_id(&sid) {
+        return (400, err_k400("session_id 非法或缺失"));
+    }
+    let raw_decision = req
+        .get("decision")
+        .or_else(|| req.get("action"))
+        .or_else(|| req.get("answer"))
+        .and_then(Value::as_str)
+        .unwrap_or("approve")
+        .trim()
+        .to_ascii_lowercase();
+    let comment = req
+        .get("comment")
+        .or_else(|| req.get("note"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let rejected = matches!(
+        raw_decision.as_str(),
+        "reject" | "deny" | "cancel" | "dismiss" | "no" | "退回" | "拒绝"
+    );
+    let message = if rejected {
+        if comment.is_empty() {
+            "计划未通过，请按你的判断调整后再提交。".to_string()
+        } else {
+            format!("计划未通过，修改意见：{comment}")
+        }
+    } else if comment.is_empty() {
+        "计划已确认，请按计划实施。".to_string()
+    } else {
+        format!("计划已确认，请按计划实施。补充要求：{comment}")
+    };
+    if topics::is_running(&sid) {
+        return (409, ext_util::err("K409", "该会话正在回复中，可稍后再发或先停止"));
+    }
+    let payload = json!({"session_id": sid, "message": message});
+    let body_bytes = serde_json::to_vec(&payload).unwrap_or_default();
+    let (code, mut v) = chat(kernel, &body_bytes);
+    if code != 202 {
+        return (code, v);
+    }
+    if let Some(obj) = v.as_object_mut() {
+        obj.insert("kind".to_string(), json!("plan"));
+        obj.insert("decision".to_string(), json!(if rejected { "reject" } else { "approve" }));
+    }
+    (code, v)
+}
+
 // ── 窄监听器：静态白名单与最小 HTTP/1.1 解析 ────────────────────────────────
 
 /// 窄监听器静态资源纯函数白名单（绝不含桌面 HTML / 其他 vendor 脚本）。
+/// B1 上传：原始字节落到 `.rsi/mobile-uploads/<rand>-<safe名>`，返回可交给 Agent 的路径。
+/// 大文件不进 chat 的 b64 附件（那条路有 2.8M 字符硬闸），走文件引用让 Agent 用工具读。
+async fn upload(_kernel: &Arc<Kernel>, query: &str, body: &[u8]) -> (u16, Value) {
+    let q = ext_util::parse_query(query);
+    let raw_name = q.get("name").map(String::as_str).unwrap_or("upload.bin");
+    let safe_name = sanitize_upload_name(raw_name);
+    let mime = q.get("mime").map(String::as_str).unwrap_or("application/octet-stream");
+    if body.is_empty() {
+        return (400, err_k400("上传内容为空"));
+    }
+    if body.len() > MAX_UPLOAD_BYTES {
+        return (413, ext_util::err("K413", "上传超过 32MB 上限"));
+    }
+    let dir = ext_util::data_root().join("mobile-uploads");
+    if let Err(e) = ext_util::ensure_dir(&dir) {
+        return (500, ext_util::err("K500", format!("上传目录创建失败: {e}")));
+    }
+    let id = ext_util::rand_hex(6);
+    let file_name = format!("{id}-{safe_name}");
+    let path = dir.join(&file_name);
+    if let Err(e) = ext_util::atomic_write(&path, body) {
+        return (500, ext_util::err("K500", format!("写入失败: {e}")));
+    }
+    let meta = json!({
+        "id": id,
+        "name": raw_name,
+        "mime": mime,
+        "size": body.len(),
+        "path": path.to_string_lossy().replace('\\', "/"),
+        "rel_path": format!(".rsi/mobile-uploads/{file_name}"),
+    });
+    (200, json!({ "ok": true, "upload": meta, "upload_max_bytes": MAX_UPLOAD_BYTES }))
+}
+
+/// B3 语音：把手机录的音频交给 voice 插件转写（fail-open，失败回空文本+note）。
+async fn voice(kernel: &Arc<Kernel>, body: &[u8]) -> (u16, Value) {
+    let req: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
+    let audio = req.get("audio_b64").and_then(Value::as_str).unwrap_or("").trim();
+    if audio.is_empty() {
+        return (400, err_k400("audio_b64 缺失"));
+    }
+    if audio.len() > 16 * 1024 * 1024 {
+        return (413, ext_util::err("K413", "音频超过 16MB 上限"));
+    }
+    let payload = json!({
+        "op": "asr.transcribe",
+        "audio_b64": audio,
+        "mime": req.get("mime").cloned().unwrap_or(json!("audio/webm")),
+        "language": req.get("language").cloned().unwrap_or(Value::Null),
+    });
+    let resp = ext_util::dispatch(kernel, "voice", payload).await;
+    if resp.get("ok").and_then(Value::as_bool) == Some(true) {
+        return (200, resp);
+    }
+    // 插件缺失/未装依赖：不等价于请求失败——把「不可用」原样带回，前端退回打字。
+    let msg = resp
+        .get("error")
+        .and_then(|e| e.get("message"))
+        .and_then(Value::as_str)
+        .unwrap_or("语音插件不可用");
+    (200, json!({"ok": true, "text": "", "engine": "none", "note": msg}))
+}
+
+async fn voice_status(kernel: &Arc<Kernel>) -> (u16, Value) {
+    let resp = ext_util::dispatch(kernel, "voice", json!({"op": "asr.status"})).await;
+    if resp.get("ok").and_then(Value::as_bool) == Some(true) {
+        (200, resp)
+    } else {
+        (200, json!({"ok": true, "available": false, "engine": "none", "note": "voice 插件未加载"}))
+    }
+}
+
+/// 上传文件名净化：只保留安全字符、限长 80，绝不接受路径分隔符或点段。
+fn sanitize_upload_name(raw: &str) -> String {
+    let base = raw.rsplit(['/', '\\']).next().unwrap_or(raw).trim();
+    let cleaned: String = base
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') { c } else { '_' })
+        .take(80)
+        .collect();
+    if cleaned.is_empty() || cleaned == "." || cleaned == ".." {
+        return "upload.bin".to_string();
+    }
+    cleaned
+}
+
+/// B1 Host 头校验（DNS rebinding 防线）：Host 的主机部分必须是本机回环 / 局域网 IP / 配置的绑定地址。
+/// 无 Host 头（HTTP/1.0 风格）一律拒绝——浏览器与手机 WebView 必带 Host。
+fn host_allowed(headers: &[(String, String)], port: u16, bind_host: &str, lan_ip: &str) -> bool {
+    let host = headers
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("host"))
+        .map(|(_, v)| v.trim())
+        .unwrap_or("");
+    if host.is_empty() {
+        return false;
+    }
+    let allowed = allowed_hosts(port, bind_host, lan_ip);
+    let host_only = strip_port(host);
+    allowed.iter().any(|a| a.eq_ignore_ascii_case(host_only))
+}
+
+fn allowed_hosts(port: u16, bind_host: &str, lan_ip: &str) -> Vec<String> {
+    let mut names: Vec<String> = vec!["127.0.0.1".into(), "localhost".into(), "[::1]".into()];
+    let b = bind_host.trim();
+    if !b.is_empty() && b != "0.0.0.0" && b != "::" {
+        names.push(b.to_string());
+    }
+    let ip = lan_ip.trim();
+    if !ip.is_empty() && ip != "127.0.0.1" {
+        names.push(ip.to_string());
+    }
+    let _ = port;
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// 从 Host 值里剥掉 `:port`（IPv6 形如 `[::1]:8725` 保留方括号主机）。
+fn strip_port(host: &str) -> &str {
+    if let Some(rest) = host.strip_prefix('[') {
+        if let Some((h, _)) = rest.split_once(']') {
+            let end = h.len() + 2;
+            return &host[..end];
+        }
+        return host;
+    }
+    match host.rsplit_once(':') {
+        Some((h, p)) if !h.is_empty() && p.chars().all(|c| c.is_ascii_digit()) => h,
+        _ => host,
+    }
+}
+
+/// B1 限流：每 token 60 秒滑动窗口最多 RATE_LIMIT_PER_MIN 次。
+/// 纯函数便于单测；key 是 token 哈希指纹（不落明文）。
+fn rate_allow(map: &mut HashMap<String, (u64, usize)>, key: &str, now_ms: u64, limit: usize) -> bool {
+    let entry = map.entry(key.to_string()).or_insert((now_ms, 0));
+    if now_ms.saturating_sub(entry.0) >= 60_000 {
+        *entry = (now_ms, 1);
+        return true;
+    }
+    if entry.1 >= limit {
+        return false;
+    }
+    entry.1 += 1;
+    true
+}
+
+fn token_fingerprint(token: &str) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    token.hash(&mut h);
+    format!("{:016x}", h.finish())
+}
+
 fn mobile_static_name(path: &str) -> Option<&'static str> {
     match path {
         "/" | "/m" | "/mobile" | "/mobile.html" => Some("mobile.html"),
@@ -702,19 +957,21 @@ fn token_matches(headers: &[(String, String)], expected: &str) -> bool {
     if expected.is_empty() {
         return false;
     }
-    let exp = expected.as_bytes();
-    token_candidates(headers).into_iter().any(|tok| {
-        let b = tok.as_bytes();
-        if b.len() != exp.len() {
-            return false;
-        }
-        // 逐字节常量时间累加比较，避免提前退出。
-        let mut diff = 0u8;
-        for (x, y) in b.iter().zip(exp.iter()) {
-            diff |= x ^ y;
-        }
-        diff == 0
-    })
+    token_candidates(headers).into_iter().any(|tok| ct_eq(tok, expected))
+}
+
+/// 常量时间比较：逐字节累加异或，长度不同直接 false。
+fn ct_eq(a: &str, b: &str) -> bool {
+    let (x, y) = (a.as_bytes(), b.as_bytes());
+    if x.len() != y.len() || x.is_empty() {
+        return false;
+    }
+    // 逐字节常量时间累加比较，避免提前退出。
+    let mut diff = 0u8;
+    for (p, q) in x.iter().zip(y.iter()) {
+        diff |= p ^ q;
+    }
+    diff == 0
 }
 
 fn status_reason(code: u16) -> &'static str {
@@ -724,10 +981,11 @@ fn status_reason(code: u16) -> &'static str {
         204 => "No Content",
         400 => "Bad Request",
         401 => "Unauthorized",
+        403 => "Forbidden",
         404 => "Not Found",
-        405 => "Method Not Allowed",
         409 => "Conflict",
         413 => "Payload Too Large",
+        429 => "Too Many Requests",
         431 => "Request Header Fields Too Large",
         500 => "Internal Server Error",
         _ => "Error",
@@ -809,16 +1067,46 @@ async fn handle_narrow_conn(mut stream: TcpStream, kernel: Arc<Kernel>) -> Resul
             return Ok(());
         }
     };
-    if head.content_length > MAX_BODY_BYTES {
-        write_json_response(&mut stream, 413, ext_util::err("K413", "请求体超过 2MB 上限")).await;
+    // B1 Host 校验（DNS rebinding 防线）：必须先于任何业务处理。
+    let cfg_for_host = current_config();
+    let lan_ip = ext_util::lan_ipv4();
+    let port_now = running_snapshot().map(|r| r.0).unwrap_or(cfg_for_host.port);
+    if !host_allowed(&head.headers, port_now, &cfg_for_host.bind_host, &lan_ip) {
+        write_json_response(&mut stream, 403, ext_util::err("K403", "Host 不在本机/局域网白名单，疑似 DNS rebinding")).await;
         return Ok(());
     }
+    // B1/B3 按路由定体量上限：上传 32MB、语音 24MB，其余 2MB。
+    let is_upload = head.path == UPLOAD_ROUTE && head.method == "POST";
+    let is_voice = head.path == VOICE_ROUTE && head.method == "POST";
+    let body_limit = if is_upload {
+        MAX_UPLOAD_BYTES
+    } else if is_voice {
+        MAX_VOICE_BYTES
+    } else {
+        MAX_BODY_BYTES
+    };
+    if head.content_length > body_limit {
+        let msg = if is_upload {
+            "上传超过 32MB 上限"
+        } else if is_voice {
+            "语音请求超过 24MB 上限"
+        } else {
+            "请求体超过 2MB 上限"
+        };
+        write_json_response(&mut stream, 413, ext_util::err("K413", msg)).await;
+        return Ok(());
+    }
+    let read_timeout = if is_upload || is_voice {
+        Duration::from_secs(120)
+    } else {
+        Duration::from_secs(15)
+    };
     let mut body: Vec<u8> = buf[head_end + 4..].to_vec();
     if body.len() > head.content_length {
         body.truncate(head.content_length);
     }
     while body.len() < head.content_length {
-        let n = tokio::time::timeout(Duration::from_secs(15), stream.read(&mut tmp))
+        let n = tokio::time::timeout(read_timeout, stream.read(&mut tmp))
             .await
             .map_err(|_| "读请求体超时".to_string())?
             .map_err(|e| e.to_string())?;
@@ -846,13 +1134,47 @@ async fn handle_narrow_conn(mut stream: TcpStream, kernel: Arc<Kernel>) -> Resul
     // 2) 仅放行 `/api/mobile/*` 且必须 token 匹配；其他路径（含 `/api/config` 等）一律 404。
     if is_mobile_api_path(&head.path) {
         let cfg = current_config();
-        if !token_matches(&head.headers, &cfg.token) {
+        // 浏览器 EventSource / WebSocket 不能自定义请求头，这两条流式路由额外接受 `?token=`；
+        // 其余接口仍只认 Authorization / X-Mobile-Token。
+        let is_streamish = head.path == STREAM_ROUTE || head.path == WS_ROUTE;
+        let q_token = ext_util::parse_query(&head.query)
+            .get("token")
+            .map(|s| s.to_string())
+            .unwrap_or_default();
+        let authed = token_matches(&head.headers, &cfg.token)
+            || (is_streamish && !q_token.is_empty() && ct_eq(&q_token, &cfg.token));
+        if !authed {
             write_json_response(
                 &mut stream,
                 401,
                 ext_util::err("K401", "token 无效或已重置，请重新扫码配对"),
             )
             .await;
+            return Ok(());
+        }
+        // B1 每 token 限流（60s 窗口）——只在 token 通过后计数，避免无凭证扫描打满表。
+        let fp = token_fingerprint(&cfg.token);
+        let allowed = {
+            let mut m = shared().rate.lock().unwrap_or_else(|e| e.into_inner());
+            rate_allow(&mut m, &fp, ext_util::now_ms(), RATE_LIMIT_PER_MIN)
+        };
+        if !allowed {
+            write_json_response(&mut stream, 429, ext_util::err("K429", "请求过于频繁，请稍后再试")).await;
+            return Ok(());
+        }
+        // B1 流式端点：窄监听器独占（带鉴权/限流），长连接逐帧 flush。
+        if head.path == STREAM_ROUTE && head.method == "GET" {
+            stream_sse(&mut stream, &kernel, &head.query).await;
+            return Ok(());
+        }
+        // B1 WebSocket：标准 upgrade 握手，之后与 SSE 同源推送 trace 增量。
+        if head.path == WS_ROUTE && head.method == "GET" {
+            let has_upgrade = head.headers.iter().any(|(k, v)| k == "upgrade" && v.eq_ignore_ascii_case("websocket"));
+            if !has_upgrade {
+                write_json_response(&mut stream, 400, err_k400("缺少 Upgrade: websocket 头")).await;
+                return Ok(());
+            }
+            stream_ws(&mut stream, &kernel, &head.headers, &head.query).await;
             return Ok(());
         }
         let (code, v) = handle_mobile_api(&kernel, &head.method, &head.path, &head.query, &body).await;
@@ -863,9 +1185,328 @@ async fn handle_narrow_conn(mut stream: TcpStream, kernel: Arc<Kernel>) -> Resul
     Ok(())
 }
 
+/// B1 SSE 流式端点：把 `trace.read` 的增量事件按 SSE 帧推给手机端。
+/// 仅在窄监听器内调用（已通过 token + 限流 + Host 校验）。
+async fn stream_sse(stream: &mut TcpStream, kernel: &Arc<Kernel>, query: &str) {
+    use tokio::time::Duration;
+    let q = ext_util::parse_query(query);
+    let sid = q.get("session").or_else(|| q.get("session_id")).map(String::as_str).unwrap_or("");
+    if !ext_util::valid_session_id(sid) {
+        write_json_response(stream, 400, err_k400("session_id 非法或缺失")).await;
+        return;
+    }
+    let mut cursor = q.get("after").and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+    let head = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream; charset=utf-8\r\ncache-control: no-store\r\nx-accel-buffering: no\r\nconnection: close\r\n\r\n";
+    if stream.write_all(head.as_bytes()).await.is_err() {
+        return;
+    }
+    let _ = stream.flush().await;
+    let mut idle_rounds = 0u32;
+    loop {
+        let resp = ext_util::dispatch(
+            kernel,
+            "memory",
+            json!({"op": "trace.read", "session_id": sid, "after": cursor}),
+        )
+        .await;
+        let batch = resp.get("events").and_then(Value::as_array).cloned().unwrap_or_default();
+        let next = resp.get("next").and_then(Value::as_u64).unwrap_or(cursor);
+        let mut progressed = false;
+        for ev in &batch {
+            if let Ok(line) = serde_json::to_string(ev) {
+                if stream.write_all(format!("data: {line}\n\n").as_bytes()).await.is_err() {
+                    return; // 客户端已断开
+                }
+                progressed = true;
+            }
+        }
+        if next > cursor {
+            cursor = next;
+            progressed = true;
+        }
+        if progressed {
+            idle_rounds = 0;
+            let _ = stream.write_all(format!("event: cursor\ndata: {{\"next\":{cursor}}}\n\n").as_bytes()).await;
+        } else {
+            idle_rounds += 1;
+            let _ = stream.write_all(b": keepalive\n\n").await;
+            if idle_rounds >= 2 && !topics::is_running(sid) {
+                break;
+            }
+            if idle_rounds >= 40 {
+                break;
+            }
+        }
+        let _ = stream.flush().await;
+        tokio::time::sleep(Duration::from_millis(400)).await;
+    }
+    let _ = stream.flush().await;
+}
+
+/// B1 WebSocket 端点：标准 RFC6455 握手（无新依赖，手写 SHA-1/base64），
+/// 之后与 SSE 同源推送 `trace.read` 增量（文本帧 = 一个 JSON 事件）。
+/// 仅在窄监听器内调用（已通过 token + 限流 + Host 校验）。
+async fn stream_ws(
+    stream: &mut TcpStream,
+    kernel: &Arc<Kernel>,
+    headers: &[(String, String)],
+    query: &str,
+) {
+    use tokio::time::Duration;
+    let key = headers
+        .iter()
+        .find(|(k, _)| k == "sec-websocket-key")
+        .map(|(_, v)| v.trim().to_string())
+        .unwrap_or_default();
+    if key.is_empty() {
+        write_json_response(stream, 400, err_k400("缺少 Sec-WebSocket-Key")).await;
+        return;
+    }
+    let accept = ws_accept_key(&key);
+    let resp = format!(
+        "HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-accept: {accept}\r\n\r\n"
+    );
+    if stream.write_all(resp.as_bytes()).await.is_err() {
+        return;
+    }
+    let _ = stream.flush().await;
+
+    let q = ext_util::parse_query(query);
+    let sid = q.get("session").or_else(|| q.get("session_id")).map(String::as_str).unwrap_or("");
+    if !ext_util::valid_session_id(sid) {
+        let _ = send_ws_text(stream, &json!({"type":"error","message":"session_id 非法或缺失"}).to_string()).await;
+        return;
+    }
+    let mut cursor = q.get("after").and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+    let mut idle_rounds = 0u32;
+    let mut tick = [0u8; 4096];
+    loop {
+        let resp = ext_util::dispatch(
+            kernel,
+            "memory",
+            json!({"op": "trace.read", "session_id": sid, "after": cursor}),
+        )
+        .await;
+        let batch = resp.get("events").and_then(Value::as_array).cloned().unwrap_or_default();
+        let next = resp.get("next").and_then(Value::as_u64).unwrap_or(cursor);
+        let mut progressed = false;
+        let base = cursor;
+        for (i, ev) in batch.iter().enumerate() {
+            // 与 trace() 同语义注入 cursor，前端可直接复用 appendEvents 的去重逻辑。
+            let mut evv = ev.clone();
+            if let Some(o) = evv.as_object_mut() {
+                o.insert("cursor".to_string(), json!(base + i as u64 + 1));
+            }
+            if let Ok(line) = serde_json::to_string(&evv) {
+                if send_ws_text(stream, &line).await.is_err() {
+                    return; // 客户端已断开
+                }
+                progressed = true;
+            }
+        }
+        if next > cursor {
+            cursor = next;
+            progressed = true;
+        }
+        if progressed {
+            idle_rounds = 0;
+            let _ = send_ws_text(stream, &json!({"type":"cursor","next":cursor}).to_string()).await;
+        } else {
+            idle_rounds += 1;
+            // 心跳：ping 帧（opcode 0x9），客户端回 pong。
+            if send_ws_frame(stream, 0x9, b"ka").await.is_err() {
+                return;
+            }
+            if idle_rounds >= 2 && !topics::is_running(sid) {
+                let _ = send_ws_frame(stream, 0x8, &[]).await;
+                break;
+            }
+            if idle_rounds >= 40 {
+                let _ = send_ws_frame(stream, 0x8, &[]).await;
+                break;
+            }
+        }
+        // 读客户端帧（pong/close），顺带给下轮轮询留节拍。
+        match tokio::time::timeout(Duration::from_millis(400), stream.read(&mut tick)).await {
+            Ok(Ok(0)) => break,
+            Ok(Ok(n)) => {
+                let op = tick[0] & 0x0f;
+                if op == 0x8 {
+                    let _ = send_ws_frame(stream, 0x8, &[]).await;
+                    break;
+                }
+                if n > 0 && tick[0] & 0x80 == 0x80 {
+                    // 客户端要求关闭
+                    break;
+                }
+            }
+            Ok(Err(_)) => break,
+            Err(_) => {}
+        }
+    }
+}
+
+/// RFC6455 服务端文本帧（不分片、不掩码；服务端帧禁止掩码）。
+fn ws_text_frame(payload: &str) -> Vec<u8> {
+    let data = payload.as_bytes();
+    let mut out = Vec::with_capacity(data.len() + 10);
+    out.push(0x81); // FIN + text
+    let n = data.len();
+    if n < 126 {
+        out.push(n as u8);
+    } else if n <= 0xFFFF {
+        out.push(126);
+        out.extend_from_slice(&(n as u16).to_be_bytes());
+    } else {
+        out.push(127);
+        out.extend_from_slice(&(n as u64).to_be_bytes());
+    }
+    out.extend_from_slice(data);
+    out
+}
+
+async fn send_ws_text(stream: &mut TcpStream, payload: &str) -> Result<(), ()> {
+    let f = ws_text_frame(payload);
+    stream.write_all(&f).await.map_err(|_| ())?;
+    let _ = stream.flush().await;
+    Ok(())
+}
+
+async fn send_ws_frame(stream: &mut TcpStream, opcode: u8, payload: &[u8]) -> Result<(), ()> {
+    let mut out = Vec::with_capacity(payload.len() + 10);
+    out.push(0x80 | (opcode & 0x0f));
+    let n = payload.len();
+    if n < 126 {
+        out.push(n as u8);
+    } else if n <= 0xFFFF {
+        out.push(126);
+        out.extend_from_slice(&(n as u16).to_be_bytes());
+    } else {
+        out.push(127);
+        out.extend_from_slice(&(n as u64).to_be_bytes());
+    }
+    out.extend_from_slice(payload);
+    stream.write_all(&out).await.map_err(|_| ())?;
+    let _ = stream.flush().await;
+    Ok(())
+}
+
+/// RFC6455 accept：base64(sha1(client-key + 固定 GUID))。
+fn ws_accept_key(client_key: &str) -> String {
+    let mut buf = Vec::with_capacity(client_key.len() + 36);
+    buf.extend_from_slice(client_key.as_bytes());
+    buf.extend_from_slice(b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11");
+    b64_encode(&sha1(&buf))
+}
+
+/// 手写 base64（标准表、带 padding）——免引入依赖。
+fn b64_encode(data: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity((data.len() + 2) / 3 * 4);
+    for chunk in data.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = *chunk.get(1).unwrap_or(&0) as u32;
+        let b2 = *chunk.get(2).unwrap_or(&0) as u32;
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(T[((n >> 18) & 63) as usize] as char);
+        out.push(T[((n >> 12) & 63) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(T[((n >> 6) & 63) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(T[(n & 63) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
+/// 手写 SHA-1（RFC3174）——只用于 WS accept，别处不用。
+fn sha1(data: &[u8]) -> [u8; 20] {
+    let mut h: [u32; 5] = [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0];
+    let mut msg = data.to_vec();
+    let bit_len = (data.len() as u64).wrapping_mul(8);
+    msg.push(0x80);
+    while msg.len() % 64 != 56 {
+        msg.push(0);
+    }
+    msg.extend_from_slice(&bit_len.to_be_bytes());
+    for block in msg.chunks(64) {
+        let mut w = [0u32; 80];
+        for i in 0..16 {
+            w[i] = u32::from_be_bytes([
+                block[i * 4],
+                block[i * 4 + 1],
+                block[i * 4 + 2],
+                block[i * 4 + 3],
+            ]);
+        }
+        for i in 16..80 {
+            w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1);
+        }
+        let (mut a, mut b, mut c, mut d, mut e) = (h[0], h[1], h[2], h[3], h[4]);
+        for i in 0..80 {
+            let (f, k) = match i {
+                0..=19 => ((b & c) | ((!b) & d), 0x5A827999u32),
+                20..=39 => (b ^ c ^ d, 0x6ED9EBA1),
+                40..=59 => ((b & c) | (b & d) | (c & d), 0x8F1BBCDC),
+                _ => (b ^ c ^ d, 0xCA62C1D6),
+            };
+            let tmp = a
+                .rotate_left(5)
+                .wrapping_add(f)
+                .wrapping_add(e)
+                .wrapping_add(k)
+                .wrapping_add(w[i]);
+            e = d;
+            d = c;
+            c = b.rotate_left(30);
+            b = a;
+            a = tmp;
+        }
+        h[0] = h[0].wrapping_add(a);
+        h[1] = h[1].wrapping_add(b);
+        h[2] = h[2].wrapping_add(c);
+        h[3] = h[3].wrapping_add(d);
+        h[4] = h[4].wrapping_add(e);
+    }
+    let mut out = [0u8; 20];
+    for (i, v) in h.iter().enumerate() {
+        out[i * 4..i * 4 + 4].copy_from_slice(&v.to_be_bytes());
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ws_accept_key_matches_rfc6455_vector() {
+        // RFC 6455 §1.3 官方示例：key 与 accept 都是标准答案。
+        assert_eq!(ws_accept_key("dGhlIHNhbXBsZSBub25jZQ=="), "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=");
+        assert_eq!(b64_encode(b"Man"), "TWFu");
+        assert_eq!(b64_encode(b"Ma"), "TWE=");
+    }
+
+    #[test]
+    fn ws_text_frame_layout_is_unmasked_and_correctly_length_tagged() {
+        let f = ws_text_frame("hi");
+        assert_eq!(f, vec![0x81, 0x02, b'h', b'i']);
+        let big = "x".repeat(200);
+        let f2 = ws_text_frame(&big);
+        assert_eq!(f2[0], 0x81);
+        assert_eq!(f2[1], 126);
+        assert_eq!(u16::from_be_bytes([f2[2], f2[3]]), 200);
+        assert_eq!(f2.len(), 4 + 200);
+        let huge = "y".repeat(70_000);
+        let f3 = ws_text_frame(&huge);
+        assert_eq!(f3[1], 127);
+        assert_eq!(f3.len(), 10 + 70_000);
+    }
 
     #[test]
     fn narrow_static_allowlist_is_strict() {
@@ -935,4 +1576,46 @@ mod tests {
         assert!(!ext_util::valid_session_id("../evil"));
         assert!(!ext_util::valid_session_id("a/b"));
     }
+
+    #[test]
+    fn host_header_guard_blocks_dns_rebinding() {
+        let h = |v: &str| vec![("host".to_string(), v.to_string())];
+        assert!(host_allowed(&h("127.0.0.1:8725"), 8725, "0.0.0.0", "192.168.1.9"));
+        assert!(host_allowed(&h("192.168.1.9:8725"), 8725, "0.0.0.0", "192.168.1.9"));
+        assert!(host_allowed(&h("localhost"), 8725, "0.0.0.0", "192.168.1.9"));
+        // DNS rebinding：外部域名/外部 IP 一律拒绝；无 Host 也拒绝。
+        assert!(!host_allowed(&h("evil.example.com:8725"), 8725, "0.0.0.0", "192.168.1.9"));
+        assert!(!host_allowed(&h("10.9.9.9:8725"), 8725, "0.0.0.0", "192.168.1.9"));
+        assert!(!host_allowed(&[], 8725, "0.0.0.0", "192.168.1.9"));
+        // 指定绑定地址时只认该地址 + 回环。
+        assert!(host_allowed(&h("127.0.0.1:8725"), 8725, "192.168.1.9", "192.168.1.9"));
+        assert!(!host_allowed(&h("evil.com"), 8725, "192.168.1.9", "192.168.1.9"));
+    }
+
+    #[test]
+    fn rate_limit_window_and_reset() {
+        let mut m: HashMap<String, (u64, usize)> = HashMap::new();
+        let t0 = 1_000_000u64;
+        assert!(rate_allow(&mut m, "tokA", t0, 3));
+        assert!(rate_allow(&mut m, "tokA", t0 + 10, 3));
+        assert!(rate_allow(&mut m, "tokA", t0 + 20, 3));
+        assert!(!rate_allow(&mut m, "tokA", t0 + 30, 3), "窗口内第 4 次应被拒");
+        // 另一个 token 不受影响。
+        assert!(rate_allow(&mut m, "tokB", t0 + 30, 3));
+        // 60 秒后窗口重置。
+        assert!(rate_allow(&mut m, "tokA", t0 + 60_000, 3));
+    }
+
+    #[test]
+    fn upload_name_sanitized_and_route_scoped() {
+        assert_eq!(sanitize_upload_name("photo.jpg"), "photo.jpg");
+        assert_eq!(sanitize_upload_name("../../etc/passwd"), "passwd");
+        assert_eq!(sanitize_upload_name("C:\\Windows\\sys.ini"), "sys.ini");
+        assert_eq!(sanitize_upload_name(".."), "upload.bin");
+        assert_eq!(sanitize_upload_name(""), "upload.bin");
+        assert_eq!(sanitize_upload_name("a\"b*.png"), "a_b_.png");
+        assert!(UPLOAD_ROUTE == "/api/mobile/upload");
+        assert!(MAX_UPLOAD_BYTES > MAX_BODY_BYTES);
+    }
 }
+

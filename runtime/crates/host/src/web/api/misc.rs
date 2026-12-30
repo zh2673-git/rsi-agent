@@ -477,6 +477,19 @@ pub(crate) async fn upstream_status(stream: &mut TcpStream, kernel: &Kernel) -> 
     }
 }
 
+/// GET /api/llm/accounting：A4 账户/模型记账（转发 llm-adapter `accounting`）。
+///
+/// 网关有管理端点时按 (账户 × 模型) 聚合 `usage/requests`；无管理端点 / 查账失败
+/// 一律 fail-open（`available:false` + `note`），HTTP 仍 200 —— 前端只做展示，
+/// 不因查账失败报错。`pin_account` 来自 llm.pin_account；配了就在 `drift` 里
+/// 报「账上出现了别的账户」。
+pub(crate) async fn llm_accounting(stream: &mut TcpStream, kernel: &Kernel) -> anyhow::Result<()> {
+    match dispatch_or_err(kernel, "llm-adapter", json!({"op": "accounting"})).await {
+        Ok(v) => json_resp(stream, 200, v).await,
+        Err(e) => json_resp(stream, 502, e).await,
+    }
+}
+
 /// 探测 127.0.0.1:port 是否有服务监听（500ms 超时）。
 async fn port_up(port: u16) -> bool {
     tokio::time::timeout(

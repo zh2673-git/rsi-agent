@@ -1,0 +1,17 @@
+{
+  "id": "voice",
+  "runtime": "python",
+  "script": "asr.py",
+  "capabilities": ["voice.asr"],
+  "concurrent": true,
+  "optional": true,
+  "env_preset": "none",
+  "probe": {
+    "payload": {"op": "asr.status"},
+    "timeout_secs": 15,
+    "label": "voice(py)",
+    "soft": true
+  },
+  "bash_sandbox": false,
+  "order": 50
+}

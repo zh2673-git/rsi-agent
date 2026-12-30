@@ -48,6 +48,8 @@ pub(super) use trace::get_trace;
 pub(super) use dispatch_view::{get_dispatch_activity, get_dispatch_transcript};
 // 表单预览模型列表（POST /api/models）：追加在末尾，不破坏既有补丁锚点。
 pub(super) use misc::post_models;
+// A4 账户/模型记账：追加在末尾，不破坏既有补丁锚点。
+pub(super) use misc::llm_accounting;
 // 扩展 → Magpie 插件管理（追加在末尾，不破坏 publish→skills 连续锚点）。
 mod magpie_plugins;
 pub(super) use magpie_plugins::{

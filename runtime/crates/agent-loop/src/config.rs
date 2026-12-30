@@ -101,6 +101,11 @@ pub(crate) struct AgentLoopConfig {
     /// 实测 P0 版 prompt 的「1500-2500 tokens」约束不住模型（均值 6,966 / 最长 10,550），
     /// 必须由代码截断（compaction.rs::cap_summary 按小节权重保留 PENDING 优先）。
     pub compact_summary_tokens: usize,
+    /// A5：压缩触发轮次闸（COMPACT_TRIGGER_ROUNDS，0=禁用）——同回合内已经跑了多少轮，
+    /// 超过阈值就允许压缩一次旧史（旧行为只在回合开头压一次，长回合内工作集只增不减）。
+    pub compact_trigger_rounds: usize,
+    /// A5：压缩触发时间闸（COMPACT_TRIGGER_SECS，0=禁用）——距上次压缩超过此秒数则再压一次。
+    pub compact_trigger_secs: u64,
     /// 连续只读工具调用达到此次数 → 注入一次「停止勘察、立即写入」提醒（READ_ONLY_NUDGE_AFTER，
     /// 缺省 30，0=禁用）。实测 b8：664 次 read_file / 72 分钟 0 写入，每 ~25 次调用被压缩重置；
     /// 软提醒不中止回合，之后按 2 倍退避再提醒（30/90/210/...）。
@@ -132,6 +137,13 @@ pub(crate) struct AgentLoopConfig {
     pub budget: Option<Duration>,
     /// 单次 chat token 预算（CHAT_TOKEN_BUDGET，None=禁用）。
     pub token_budget: Option<u64>,
+    /// 单次 chat 的 credits 上限（CHAT_CREDIT_BUDGET，None=禁用，A2）。
+    ///
+    /// 与 `token_budget` 同一条成本闸，但单位是 provider 的 **credits**：
+    /// `credits ≈ 1.020e-05×in + 3.260e-06×cache_read + 1.223e-04×out`（见 budget.rs 注释），
+    /// token 口径把三者同权，和真实账单对不上。语义 = **当日** credits 上限：
+    /// 可读本地用量账本时先用「上限 − 今日已花」得到本 chat 可用额度；读不到 fail-open。
+    pub credit_budget: Option<f64>,
     /// LLM 瞬态重试次数（LLM_RETRY_ATTEMPTS）。
     pub retry_attempts: u32,
     /// 重试退避基数毫秒（LLM_RETRY_BASE_MS）。
@@ -308,6 +320,9 @@ impl AgentLoopConfig {
             compact_trigger: env_num("COMPACT_TRIGGER", 0usize, "压缩触发条数"),
             compact_keep: env_num("COMPACT_KEEP", 10usize, "压缩保留条数"),
             compact_summary_tokens: env_num("COMPACT_SUMMARY_TOKENS", 1500usize, "压缩摘要硬上限 token"),
+            // A5：轮次/时间闸（0=禁用）。默认关闭：只按 token 预算触发，行为与旧版一致。
+            compact_trigger_rounds: env_num("COMPACT_TRIGGER_ROUNDS", 0usize, "压缩触发轮次闸"),
+            compact_trigger_secs: env_num("COMPACT_TRIGGER_SECS", 0u64, "压缩触发时间闸秒"),
             read_only_nudge_after: env_num("READ_ONLY_NUDGE_AFTER", 30usize, "连续只读工具调用提醒阈值"),
             read_only_stop_after: env_num("READ_ONLY_STOP_AFTER", 120usize, "连续只读工具调用强制收敛阈值"),
             turn_round_limit: env_num("TURN_ROUND_LIMIT", 150usize, "单回合工具轮次软上限"),
@@ -318,7 +333,12 @@ impl AgentLoopConfig {
             // 需要硬上限的用户在 config.json / 设置面板显式填秒数（>0 才生效）。
             budget: secs_opt(env_num("CHAT_BUDGET_SECS", 0.0f64, "chat 墙钟预算秒")),
             token_budget: num_opt(env_num("CHAT_TOKEN_BUDGET", 0u64, "chat token 预算")),
-            // provider(openai_compat) 已有网关换号重试层；agent-loop 整轮重试默认降到 1，
+        // A2：credits 上限（0 = 禁用）。解析走 f64（credits 是小数账）。
+        credit_budget: {
+            let v = env_num("CHAT_CREDIT_BUDGET", 0.0f64, "chat credits 预算");
+            if v > 0.0 { Some(v) } else { None }
+        },
+// provider(openai_compat) 已有网关换号重试层；agent-loop 整轮重试默认降到 1，
             // 避免 3x5=15 次上游重试叠加把 CPU/风扇打满。LLM_RETRY_ATTEMPTS 可覆盖。
             retry_attempts: env_num("LLM_RETRY_ATTEMPTS", 1u32, "瞬态重试次数").min(6),
             retry_base_ms: env_num("LLM_RETRY_BASE_MS", 500u64, "重试退避基数毫秒"),

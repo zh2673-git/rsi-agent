@@ -41,6 +41,9 @@ pub(super) struct ChatBudget {
     pub(super) deadline: Option<Instant>,
     /// token 上限 → **硬停止**：成本闸，不可为收敛再调一次 LLM。
     pub(super) tokens_left: Option<u64>,
+    /// credits 上限（A2）→ **硬停止**：与 `tokens_left` 同一条成本闸，但按 provider 的
+    /// credits 口径折算（`UsageAcc::credits`），并且是「当日额度 − 今日已花」的剩余值。
+    pub(super) credits_left: Option<f64>,
 }
 
 /// 预算停车原因（T4 语义修正）。
@@ -54,6 +57,8 @@ pub(super) struct ChatBudget {
 pub(super) enum StopReason {
     /// token 预算耗尽（K508）：成本上限，立即收敛。
     Tokens,
+    /// credits 预算耗尽（A2）：与 `Tokens` 同一条成本闸，按 credits 口径判定。
+    Credits,
     /// 墙钟到点（软）：不中止，转入「强制收敛轮」输出部分成果。
     Deadline,
     /// 连续无产出（只读/扫描）工具调用达到硬上限（软收敛）：剥掉工具、要求交结论/进度。
@@ -65,13 +70,14 @@ pub(super) enum StopReason {
 impl StopReason {
     /// 是否必须立刻中止（true = 丢弃工作直接返回错误；false = 先收敛再说）。
     pub(super) fn is_hard(self) -> bool {
-        matches!(self, StopReason::Tokens)
+        matches!(self, StopReason::Tokens | StopReason::Credits)
     }
 
     /// chat_summary 上报用的稳定标识（观测口径，不改即前端无感）。
     pub(super) fn tag(self) -> &'static str {
         match self {
             StopReason::Tokens => "tokens",
+            StopReason::Credits => "credits",
             StopReason::Deadline => "deadline",
             StopReason::ReadOnly => "read_only",
             StopReason::RoundLimit => "round_limit",
@@ -190,6 +196,22 @@ impl UsageAcc {
         self.input + self.output + (self.cache_read as f64 * weight) as u64
     }
 
+    /// credits 计费口径（A2，2026-11-16 usage.jsonl 最小二乘拟合，误差 0.1%）：
+    /// `credits ≈ 1.020e-05×in + 3.260e-06×cache_read + 1.223e-04×out`
+    /// （cache_read 单价 = input 的 32%，output = input 的 **12 倍**）。
+    ///
+    /// 与 `total()` 的区别：`total()` 是「token 当量」（把三者同权，只做预算的粗闸），
+    /// `credits()` 才是**真实账单**——用户问「花了多少钱」时对得上账的是这个。
+    /// cache_read 权重仍走 `cache_credit_weight()`（置 0 即不计 cache_read）。
+    pub(super) fn credits(&self) -> f64 {
+        let cache_unit = 3.260e-06_f64.max(0.0);
+        let cache_factor = cache_credit_weight() / 0.32_f64.max(f64::MIN_POSITIVE);
+        let cache_credits = self.cache_read as f64 * cache_unit * cache_factor;
+        let in_credits = self.input as f64 * 1.020e-05;
+        let out_credits = self.output as f64 * 1.223e-04;
+        (in_credits + cache_credits + out_credits).max(0.0)
+    }
+
     /// provider 未上报用量时返回 Null（前端据此不显示统计条，而非显示 0）。
     pub(super) fn to_value(&self) -> Value {
         if !self.seen {
@@ -202,6 +224,102 @@ impl UsageAcc {
             "reasoning_tokens": self.reasoning,
         })
     }
+}
+
+/// 当日已花 credits（A2 `usage_today` 封装）。
+///
+/// 探针（2026-12-30，见 outputs/1230-探针结论.md P2）确认：本仓**没有**本地用量账本，
+/// 网关 `/v1/models` 也无 usage 端点——所以这里只做「**尝试性**读取 + fail-open」：
+/// - 账本路径取 env `USAGE_LEDGER`（jsonl，每行含 `ts`/`input_tokens`/`output_tokens`/
+///   `cache_read_tokens`），未设 → 直接 0.0；
+/// - 只累加 UTC 当日（与 memory L2 分天同一约定，避免「昨天算今天」）；
+/// - 文件缺失 / 解析失败 / 无今日行 → 返回 0.0 并 eprintln 一次诊断，
+///   **绝不**因为查账失败把用户的回合掐掉（fail-open）。
+/// 结果缓存 60s（一次 chat 里多个检查点不重复读盘）。
+pub(super) fn usage_today_credits() -> f64 {
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+    static CACHE: Mutex<Option<(Instant, f64)>> = Mutex::new(None);
+    if let Ok(g) = CACHE.lock() {
+        if let Some((at, v)) = *g {
+            if at.elapsed() < Duration::from_secs(60) {
+                return v;
+            }
+        }
+    }
+    let v = read_usage_today_credits();
+    if let Ok(mut g) = CACHE.lock() {
+        *g = Some((Instant::now(), v));
+    }
+    v
+}
+
+/// `usage_today_credits` 的实现体（无缓存）：读 `USAGE_LEDGER` jsonl，汇总当日 credits。
+fn read_usage_today_credits() -> f64 {
+    let Some(path) = std::env::var_os("USAGE_LEDGER").filter(|p| !p.is_empty()) else {
+        return 0.0; // 未配置账本 → fail-open（探针结论：本地无账可查）
+    };
+    let path = std::path::PathBuf::from(path);
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        eprintln!("[agent-loop] USAGE_LEDGER 不可读（{}）→ usage_today fail-open 记 0", path.display());
+        return 0.0;
+    };
+    let today = today_ymd();
+    let mut total = 0.0_f64;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue; // 脏行跳过，不因一行坏数据废掉全天
+        };
+        // 日期字段：`date`（YYYYMMDD 或 YYYY-MM-DD）或 `ts`（unix 秒/毫秒）。
+        let day_hit = v
+            .get("date")
+            .and_then(serde_json::Value::as_str)
+            .map(|d| d.replace('-', "") == today)
+            .or_else(|| {
+                v.get("ts").and_then(serde_json::Value::as_f64).map(|ts| {
+                    let secs = if ts > 1e12 { ts / 1000.0 } else { ts };
+                    let days = (secs as i64).div_euclid(86_400);
+                    ymd_from_days(days) == today
+                })
+            })
+            .unwrap_or(false);
+        if !day_hit {
+            continue;
+        }
+        let num = |k: &str| v.get(k).and_then(serde_json::Value::as_u64).unwrap_or(0) as f64;
+        total += num("input_tokens") * 1.020e-05
+            + num("cache_read_tokens") * 3.260e-06
+            + num("output_tokens") * 1.223e-04;
+    }
+    total.max(0.0)
+}
+
+/// 今天（UTC）的 `YYYYMMDD`（与 memory_ctx::today_utc 同一约定；那边是私有 fn，故重写 6 行）。
+fn today_ymd() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    ymd_from_days(secs.div_euclid(86_400))
+}
+
+/// 自 1970-01-01 起的天数 → `YYYYMMDD`（Howard Hinnant civil_from_days 反向算法）。
+fn ymd_from_days(days: i64) -> String {
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    format!("{y:04}{m:02}{d:02}")
 }
 
 impl AgentLoopPlugin {
@@ -230,6 +348,14 @@ impl AgentLoopPlugin {
             if usage.total() >= left {
                 tracing::info!(target: ID, used = usage.total(), budget = left, "budget reached: tokens (hard)");
                 return Some(StopReason::Tokens);
+            }
+        }
+        // A2：credits 上限（按真实账单口径折算的当日剩余额度）。
+        if let Some(left) = budget.credits_left {
+            let used = usage.credits();
+            if used >= left {
+                tracing::info!(target: ID, used, budget = left, "budget reached: credits (hard)");
+                return Some(StopReason::Credits);
             }
         }
         if let Some(dl) = budget.deadline {
@@ -306,5 +432,56 @@ mod p0a_tests {
         std::env::set_var("CACHE_CREDIT_WEIGHT", "-1");
         assert_eq!(weight(), 0.32, "负数非法 → 回退缺省");
         std::env::remove_var("CACHE_CREDIT_WEIGHT");
+    }
+
+    /// A2：`credits()` 是真实账单口径，**不是** `total()` 的别名。
+    ///
+    /// 两条必须成立的性质：
+    /// - output 的 credits 单价是 input 的 12 倍 → 同样 1000 token，全是 output 的那笔更贵
+    ///   （若有人把 `credits()` 写成 `total() as f64`，这条立刻红）；
+    /// - 无用量 → 0.0（不能因为编了权重就凭空产生花费，否则 credits 闸会自己把自己打死）。
+    #[test]
+    fn credits_prices_output_above_input() {
+        let _g = env_lock().lock().unwrap();
+        std::env::set_var("CACHE_CREDIT_WEIGHT", "0.32");
+
+        let out_heavy = acc(0, 1000, 0);
+        let in_heavy = acc(1000, 0, 0);
+        assert!(
+            out_heavy.credits() > in_heavy.credits(),
+            "output 单价 12x：{} 应 > {}",
+            out_heavy.credits(),
+            in_heavy.credits()
+        );
+        // 数量级校验：1000 input ≈ 0.0102 credits，1000 output ≈ 0.1223 credits
+        assert!((in_heavy.credits() - 1.02e-2).abs() < 1e-9, "input 口径: {}", in_heavy.credits());
+        assert!((out_heavy.credits() - 1.223e-1).abs() < 1e-9, "output 口径: {}", out_heavy.credits());
+        assert_eq!(UsageAcc::default().credits(), 0.0, "无用量 = 0");
+
+        std::env::remove_var("CACHE_CREDIT_WEIGHT");
+    }
+
+    /// A2：`Credits` 必须与 `Tokens` 同属**硬停止**（成本上限，不可为「把话说完」再花一次钱），
+    /// 且 tag 稳定为 "credits"（chat_summary / 前端按此标识归因）。软收敛的三种不得混进来。
+    #[test]
+    fn credits_stop_reason_is_hard() {
+        assert!(StopReason::Credits.is_hard(), "credits 是成本闸 → 硬停止");
+        assert!(StopReason::Tokens.is_hard());
+        assert_eq!(StopReason::Credits.tag(), "credits");
+        assert!(!StopReason::Deadline.is_hard(), "墙钟是护栏 → 软收敛");
+        assert!(!StopReason::ReadOnly.is_hard());
+        assert!(!StopReason::RoundLimit.is_hard());
+    }
+
+    /// A2：`today_ymd` 的日期换算（`ymd_from_days`）不能倒挂——账本按日汇总，
+    /// 算错一天等于「今天的额度算成昨天的」，credits 闸要么永远不触发要么误触发。
+    #[test]
+    fn ymd_from_days_known_dates() {
+        assert_eq!(ymd_from_days(0), "19700101");
+        assert_eq!(ymd_from_days(19_723), "20240101"); // 2024-01-01（闰年前一年）
+        assert_eq!(ymd_from_days(19_782), "20240229"); // 闰日必须存在
+        let today = today_ymd();
+        assert_eq!(today.len(), 8, "today_ymd 应为 YYYYMMDD: {today}");
+        assert!(today.starts_with('2'), "today_ymd 年份不对: {today}");
     }
 }

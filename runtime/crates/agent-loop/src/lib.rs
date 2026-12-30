@@ -311,6 +311,9 @@ pub struct AgentLoopPlugin {
     /// N 倍，token 预算闸在最贵的场景（扇出探索）里彻底失真。任务账把「整条链已花多少」
     /// 变成显式事实，派发时按「总额 − 全体已花」切分，超支被结构性封住。
     spent: Mutex<std::collections::HashMap<String, std::collections::HashMap<String, u64>>>,
+    /// A5：上次压缩的时刻（per session）——COMPACT_TRIGGER_SECS 时间闸的基准。
+    /// 只由 compaction.rs::maybe_compact 在真正触发压缩时写入。
+    last_compact: Mutex<std::collections::HashMap<String, std::time::Instant>>,
 }
 
 impl AgentLoopPlugin {
@@ -391,6 +394,7 @@ pub fn new_with_policy(max_rounds: usize, policy: LoopPolicy) -> PluginInstance 
         session_chats: Mutex::new(std::collections::HashMap::new()),
         append_fails: AtomicU64::new(0),
         spent: Mutex::new(std::collections::HashMap::new()),
+        last_compact: Mutex::new(std::collections::HashMap::new()),
     })
 }
 
@@ -831,6 +835,7 @@ mod tests {
             session_chats: Mutex::new(std::collections::HashMap::new()),
             append_fails: AtomicU64::new(0),
             spent: Mutex::new(std::collections::HashMap::new()),
+            last_compact: Mutex::new(std::collections::HashMap::new()),
         };
         let s1 = p.next_sid("s-x");
         let s2 = p.next_sid("s-x");

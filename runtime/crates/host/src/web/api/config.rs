@@ -28,6 +28,8 @@ const AGENT_NUMERIC_KEYS: &[&str] = &[
     "max_total_inflight",
     "budget_secs",
     "token_budget",
+    // A2：credits 成本闸（当日额度，可为小数）。
+    "budget_credits",
     "retry_attempts",
     "retry_base_ms",
     "llm_context_tokens",
@@ -159,6 +161,11 @@ fn agent_config_view() -> Value {
         "max_total_inflight": env_num("AGENT_MAX_TOTAL_INFLIGHT", 32),
         "budget_secs": env_num("CHAT_BUDGET_SECS", 0),
         "token_budget": env_num("CHAT_TOKEN_BUDGET", 0),
+        // A2：credits 成本闸（当日额度，可为小数；0 = 禁用）。
+        "budget_credits": std::env::var("CHAT_CREDIT_BUDGET")
+            .ok()
+            .and_then(|v| v.trim().parse::<f64>().ok())
+            .unwrap_or(0.0),
         // 与 agent-loop 默认一致（retry_attempts=1）。
         "retry_attempts": env_num("LLM_RETRY_ATTEMPTS", 1),
         "retry_base_ms": env_num("LLM_RETRY_BASE_MS", 500),

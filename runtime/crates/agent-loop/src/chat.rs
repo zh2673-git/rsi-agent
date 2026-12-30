@@ -91,6 +91,42 @@ fn is_turn_dedupable_tool(name: &str) -> bool {
     matches!(name, "read_file" | "list_dir" | "grep" | "symbols_search" | "web_read")
 }
 
+/// A3：只读工具——互不共享写状态，可在同一波次内并发执行。
+/// 写类工具（write_file / edit_file / bash / 技能工具…）一律串行：它们可能改同一文件，
+/// 并发会互相覆盖（旧实现整波 join_all 并发，写工具也在其中）。
+fn is_read_only_tool(name: &str) -> bool {
+    matches!(
+        name,
+        "read_file" | "list_dir" | "grep" | "symbols_search" | "web_read" | "web_search"
+    )
+}
+
+/// A3 轮次计时：把一次 chat 回合的墙钟拆成三段，用于回答「时间花在哪」——
+/// `llm_ms` = LLM 调用累计（provider 上报 elapsed_ms 之和）；`tool_ms` = 工具波次累计
+/// （波次墙钟，含并发等待）；`idle_gap_ms` = 其余（编排、压缩、落盘、observe 等）。
+/// 三者恒满足 llm_ms + tool_ms + idle_gap_ms == wall_ms()（idle 取差值得来）。
+#[derive(Clone, Copy)]
+pub(crate) struct Timings {
+    started: Instant,
+    pub(crate) llm_ms: u64,
+    pub(crate) tool_ms: u64,
+}
+
+impl Default for Timings {
+    fn default() -> Self {
+        Self { started: Instant::now(), llm_ms: 0, tool_ms: 0 }
+    }
+}
+
+impl Timings {
+    fn wall_ms(&self) -> u64 {
+        self.started.elapsed().as_millis() as u64
+    }
+    fn idle_gap_ms(&self) -> u64 {
+        self.wall_ms().saturating_sub(self.llm_ms + self.tool_ms)
+    }
+}
+
 pub(super) fn looks_like_action_announcement(answer: &str) -> bool {
     let t = answer.trim();
     if t.is_empty() || t.chars().count() > 200 {
@@ -969,7 +1005,7 @@ test), then give the final answer — do not re-read everything you already read
             Ok(h) => {
                 // 双闸顺序（PLAN R3）：先对全量历史做压缩判断（超 TRIGGER 则摘要落盘），
                 // 再对（可能已压缩的）工作集应用 HISTORY_LIMIT 窗口。
-                let compacted = self.maybe_compact(env, &req.session_id, h, &cfg).await;
+                let compacted = self.maybe_compact(env, &req.session_id, h, &cfg, 0).await;
                 // P2：先把历史里的 **所有** system 剔除，再并入工作集——工作集里唯一的 system
                 // 是上面刚构建的动态 system（在 [0]，带技能附录/看板/画像）。持久化历史里的
                 // system 可能位于任意位置（历史是直接追加在动态 system 之后的），若原样并入
@@ -1179,7 +1215,7 @@ test), then give the final answer — do not re-read everything you already read
         // 流式旁路：宿主以 AGENT_STREAM_DIR 下发目录；未配置即退化为一问一答（行为同改造前）。
         let stream_path = stream_file_for(cfg.stream_dir.as_deref(), &req.session_id);
         let mut usage = UsageAcc::default();
-        let mut llm_ms: u64 = 0;
+        let mut timings = Timings::default();
         // E4-minimal：指标随 assistant 事件外抛（复用既有 trace 通道，不建新系统）——
         // llm_calls = 实际 LLM 轮数；retries = 瞬态重试次数；tool_failures = 失败工具数。
         let mut llm_calls: u32 = 0;
@@ -1223,6 +1259,10 @@ test), then give the final answer — do not re-read everything you already read
                 .map(|ms| Instant::now() + Duration::from_millis(ms))
                 .or_else(|| cfg.budget.map(|d| Instant::now() + d)),
             tokens_left: req.tokens_left.or(cfg.token_budget),
+            // A2：credits 上限 → 当日剩余额度（额度 − 今日已花；查不到账则当日已花=0）。
+            credits_left: cfg
+                .credit_budget
+                .map(|cap| (cap - super::budget::usage_today_credits()).max(0.0)),
         };
         let max_rounds = cfg.max_rounds;
         for _round in 0..max_rounds {
@@ -1252,7 +1292,7 @@ test), then give the final answer — do not re-read everything you already read
             if let Some(reason) = self.check_budget(&budget, &usage) {
                 if reason.is_hard() {
                     return self
-                        .budget_stop(env, &req.session_id, rounds, &steps, reason, usage, llm_ms, llm_calls, retries, tool_failures)
+                        .budget_stop(env, &req.session_id, rounds, &steps, reason, usage, timings, llm_calls, retries, tool_failures)
                         .await;
                 }
                 self.wrap_up_once(env, &req.session_id, &mut messages, &mut wrap_up, reason).await;
@@ -1319,7 +1359,7 @@ test), then give the final answer — do not re-read everything you already read
             usage.add_http_attempts(resp.http_attempts);
             // P4b：本链累计用量回写任务账（绝对值覆盖，非增量）。
             self.record_spent(&budget_root, &req.session_id, usage.total());
-            llm_ms += resp.elapsed_ms.unwrap_or(0);
+            timings.llm_ms += resp.elapsed_ms.unwrap_or(0);
             if !resp.ok {
                 let err_val = resp.error.clone().unwrap_or_else(|| json!({"code":"LLM_ERROR","message":"llm-adapter 返回失败"}));
                 let emsg = err_val
@@ -1370,7 +1410,7 @@ test), then give the final answer — do not re-read everything you already read
                     resp.tool_calls.clear();
                     return self
                         .finish(
-                            env, &req.session_id, resp, rounds, steps, sid, usage, llm_ms,
+                            env, &req.session_id, resp, rounds, steps, sid, usage, timings,
                             std::mem::take(&mut round_reasonings), &cfg, llm_calls, retries, tool_failures,
                             wrap_up,
                             None,
@@ -1456,12 +1496,12 @@ test), then give the final answer — do not re-read everything you already read
                         }
                         let msg = LENGTH_EXHAUSTED_MSG;
                         self.trace(env, &req.session_id, json!({"type": "error", "where": "finish", "message": msg})).await;
-                        self.summary_after_stop(env, &req.session_id, rounds, &steps, None, None, &usage, llm_ms, llm_calls, retries, tool_failures).await;
+                        self.summary_after_stop(env, &req.session_id, rounds, &steps, None, None, &usage, timings, llm_calls, retries, tool_failures).await;
                         return json!({"ok": false, "error": {"code": "K502", "reason": "length", "message": msg}});
                     }
                     if empty_nudged {
                         self.trace(env, &req.session_id, json!({"type": "error", "where": "finish", "message": "llm 返回了空答案"})).await;
-                        self.summary_after_stop(env, &req.session_id, rounds, &steps, None, None, &usage, llm_ms, llm_calls, retries, tool_failures).await;
+                        self.summary_after_stop(env, &req.session_id, rounds, &steps, None, None, &usage, timings, llm_calls, retries, tool_failures).await;
                         return json!({"ok": false, "error": {"code": "K502", "message": "llm 返回了空答案"}});
                     }
                     empty_nudged = true;
@@ -1517,7 +1557,7 @@ test), then give the final answer — do not re-read everything you already read
                 }
                 return self
                     .finish(
-                        env, &req.session_id, resp, rounds, steps, sid, usage, llm_ms,
+                        env, &req.session_id, resp, rounds, steps, sid, usage, timings,
                         std::mem::take(&mut round_reasonings), &cfg, llm_calls, retries, tool_failures,
                         wrap_up,
                         None,
@@ -1615,26 +1655,51 @@ test), then give the final answer — do not re-read everything you already read
                 if let Some(v) = self.check_cancel(env, &req.session_id).await {
                     return v;
                 }
-                let execs = group.iter().map(|tc| {
-                    // P2 同回合去重：只读工具 + 相同参数命中缓存则直接复用（ms=0）。
-                    let cache_key = (tc.name.clone(), tc.arguments.to_string());
-                    let cached = if is_turn_dedupable_tool(&tc.name) {
-                        turn_tool_cache.get(&cache_key).cloned()
-                    } else {
-                        None
-                    };
-                    // P4b：按 tool_call id 取本批切分后的额度快照（非本批 task 调用为空）。
-                    let snap = budget_snaps.get(&tc.id).cloned();
-                    let deferred_ref = &deferred_names;
-                    let preset_rt_ref = &preset_rt;
-                    async move {
-                        if let Some(v) = cached {
-                            return (v, 0u64);
+                // A3：先为整波构造 future（同一类型），再按「只读并发 / 写串行」消费。
+                // 为什么不是整波 join_all：写类工具可能改同一文件，并发会互相覆盖；
+                // 只读工具（read_file/grep/symbols_search/list_dir/web_*）无写状态，成批并发。
+                let mut futs: Vec<Option<_>> = group
+                    .iter()
+                    .map(|tc| {
+                        // P2 同回合去重：只读工具 + 相同参数命中缓存则直接复用（ms=0）。
+                        let cache_key = (tc.name.clone(), tc.arguments.to_string());
+                        let cached = if is_turn_dedupable_tool(&tc.name) {
+                            turn_tool_cache.get(&cache_key).cloned()
+                        } else {
+                            None
+                        };
+                        // P4b：按 tool_call id 取本批切分后的额度快照（非本批 task 调用为空）。
+                        let snap = budget_snaps.get(&tc.id).cloned();
+                        let deferred_ref = &deferred_names;
+                        let preset_rt_ref = &preset_rt;
+                        Some(async move {
+                            if let Some(v) = cached {
+                                return (v, 0u64);
+                            }
+                            self.act_exec(env, &req.session_id, req.depth, tc, snap, deferred_ref, rounds, preset_rt_ref).await
+                        })
+                    })
+                    .collect();
+                let wave_t0 = Instant::now();
+                let mut done: Vec<(Value, u64)> = Vec::with_capacity(group.len());
+                let mut wi = 0usize;
+                while wi < group.len() {
+                    if is_read_only_tool(&group[wi].name) {
+                        let mut wj = wi;
+                        while wj < group.len() && is_read_only_tool(&group[wj].name) {
+                            wj += 1;
                         }
-                        self.act_exec(env, &req.session_id, req.depth, tc, snap, deferred_ref, rounds, preset_rt_ref).await
+                        let batch: Vec<_> = futs[wi..wj].iter_mut().map(|f| f.take().expect("future 仅取一次")).collect();
+                        done.extend(futures::future::join_all(batch).await);
+                        wi = wj;
+                    } else {
+                        let f = futs[wi].take().expect("future 仅取一次");
+                        done.push(f.await);
+                        wi += 1;
                     }
-                });
-                let done = futures::future::join_all(execs).await;
+                }
+                // 波次墙钟（含并发等待）→ tool_ms；轮次计时三段之和恒等于墙钟。
+                timings.tool_ms += wave_t0.elapsed().as_millis() as u64;
                 let mut newly: HashSet<String> = HashSet::new();
                 // G 轮：本波次里模型通过 load_tools 报名的工具名（自下一轮起下发 schema）
                 let mut newly_visible: Vec<String> = Vec::new();
@@ -1813,7 +1878,7 @@ test), then give the final answer — do not re-read everything you already read
                 let mut final_resp = resp.clone();
                 final_resp.content = Some(plan_md);
                 final_resp.tool_calls.clear();
-                return self.finish(env, &req.session_id, final_resp, rounds, steps, sid, usage, llm_ms, std::mem::take(&mut round_reasonings), &cfg, llm_calls, retries, tool_failures, None, None).await;
+                return self.finish(env, &req.session_id, final_resp, rounds, steps, sid, usage, timings, std::mem::take(&mut round_reasonings), &cfg, llm_calls, retries, tool_failures, None, None).await;
             }
             if let Some(h) = &hb {
                 h.beat_observe();
@@ -1841,7 +1906,7 @@ test), then give the final answer — do not re-read everything you already read
                 // P0-2：统一走 maybe_compact（保留窗口由 COMPACT_KEEP + 预算 25% 决定，
                 // 不再硬编码 keep=8——轮内与 chat 开头同口径）。
                 let compacted =
-                    self.maybe_compact(env, &req.session_id, std::mem::take(&mut messages), &cfg).await;
+                    self.maybe_compact(env, &req.session_id, std::mem::take(&mut messages), &cfg, rounds).await;
                 messages = compacted;
                 // 工作集尾部按 token 裁剪（P0-C）：压缩后仍超预算（或未触发压缩）时收尾。
                 if context::estimate_messages(&messages) > workset_budget {
@@ -1913,7 +1978,7 @@ test), then give the final answer — do not re-read everything you already read
             if let Some(reason) = self.check_budget(&budget, &usage) {
                 if reason.is_hard() {
                     return self
-                        .budget_stop(env, &req.session_id, rounds, &steps, reason, usage, llm_ms, llm_calls, retries, tool_failures)
+                        .budget_stop(env, &req.session_id, rounds, &steps, reason, usage, timings, llm_calls, retries, tool_failures)
                         .await;
                 }
                 self.wrap_up_once(env, &req.session_id, &mut messages, &mut wrap_up, reason).await;
@@ -1932,7 +1997,7 @@ test), then give the final answer — do not re-read everything you already read
                     cfg.no_progress_repeat_limit
                 );
                 return self
-                    .no_progress_stop(env, &req.session_id, rounds, &steps, &msg, usage, llm_ms, llm_calls, retries, tool_failures)
+                    .no_progress_stop(env, &req.session_id, rounds, &steps, &msg, usage, timings, llm_calls, retries, tool_failures)
                     .await;
             }
         }
@@ -1941,7 +2006,7 @@ test), then give the final answer — do not re-read everything you already read
         if let Some(reason) = self.check_budget(&budget, &usage) {
             if reason.is_hard() {
                 return self
-                    .budget_stop(env, &req.session_id, rounds, &steps, reason, usage, llm_ms, llm_calls, retries, tool_failures)
+                    .budget_stop(env, &req.session_id, rounds, &steps, reason, usage, timings, llm_calls, retries, tool_failures)
                     .await;
             }
             wrap_up = Some(reason);
@@ -1976,12 +2041,12 @@ test), then give the final answer — do not re-read everything you already read
         usage.add_http_attempts(resp.http_attempts);
         // P4b：收敛/强制轮的计费同样回写任务账（同 siteA）。
         self.record_spent(&budget_root, &req.session_id, usage.total());
-        llm_ms += resp.elapsed_ms.unwrap_or(0);
+        timings.llm_ms += resp.elapsed_ms.unwrap_or(0);
         llm_calls += 1;
         if resp.ok && resp.tool_calls.is_empty() {
             return self
                 .finish(
-                    env, &req.session_id, resp, rounds, steps, sid, usage, llm_ms,
+                    env, &req.session_id, resp, rounds, steps, sid, usage, timings,
                     std::mem::take(&mut round_reasonings), &cfg, llm_calls, retries, tool_failures,
                     wrap_up,
                     None,
@@ -1997,7 +2062,7 @@ test), then give the final answer — do not re-read everything you already read
             resp.tool_calls.clear();
             return self
                 .finish(
-                    env, &req.session_id, resp, rounds, steps, sid, usage, llm_ms,
+                    env, &req.session_id, resp, rounds, steps, sid, usage, timings,
                     std::mem::take(&mut round_reasonings), &cfg, llm_calls, retries, tool_failures,
                     wrap_up,
                     None,
@@ -2006,7 +2071,7 @@ test), then give the final answer — do not re-read everything you already read
         }
         self.trace(env, &req.session_id, json!({"type": "error", "where": "max_rounds", "message": format!("agent loop exhausted max_rounds={max_rounds}")})).await;
         // E7-C2：轮次耗尽出口也交画像（三出口闭环：自然收敛 / 预算停 / 失败收敛）。
-        self.summary_after_stop(env, &req.session_id, rounds, &steps, None, None, &usage, llm_ms, llm_calls, retries, tool_failures)
+        self.summary_after_stop(env, &req.session_id, rounds, &steps, None, None, &usage, timings, llm_calls, retries, tool_failures)
             .await;
         json!({"ok": false, "error": {"code": "K502", "message": format!("agent loop exhausted max_rounds={max_rounds}")}})
     }
@@ -2021,20 +2086,21 @@ test), then give the final answer — do not re-read everything you already read
         steps: &[StepRecord],
         reason: StopReason,
         usage: UsageAcc,
-        llm_ms: u64,
+        timings: Timings,
         llm_calls: u32,
         retries: u32,
         tool_failures: u32,
     ) -> Value {
         let msg = match reason {
             StopReason::Tokens => "chat 预算耗尽：token 超限",
+            StopReason::Credits => "chat 预算耗尽：credits 超限",
             StopReason::Deadline => "chat 预算耗尽：时长超限",
             StopReason::ReadOnly => "连续只读工具调用达到上限",
             StopReason::RoundLimit => "单回合工具轮次达到上限",
         };
         self.trace(env, session_id, json!({"type": "error", "where": "budget", "message": msg})).await;
         // E7-C1：预算硬停也要交 chat_summary——「被掐断」的回合不该在效率画像里缺段。
-        self.summary_after_stop(env, session_id, rounds, steps, Some(reason.tag()), None, &usage, llm_ms, llm_calls, retries, tool_failures)
+        self.summary_after_stop(env, session_id, rounds, steps, Some(reason.tag()), None, &usage, timings, llm_calls, retries, tool_failures)
             .await;
         json!({"ok": false, "error": {"code": "K508", "message": msg}})
     }
@@ -2050,14 +2116,14 @@ test), then give the final answer — do not re-read everything you already read
         steps: &[StepRecord],
         msg: &str,
         usage: UsageAcc,
-        llm_ms: u64,
+        timings: Timings,
         llm_calls: u32,
         retries: u32,
         tool_failures: u32,
     ) -> Value {
         self.trace(env, session_id, json!({"type": "error", "where": "no_progress", "message": msg})).await;
         // 熔断也要交 chat_summary：画像留段（stopped_by 沿用「非预算=null」，具名成因走 stopped_reason）。
-        self.summary_after_stop(env, session_id, rounds, steps, None, Some("no_progress"), &usage, llm_ms, llm_calls, retries, tool_failures)
+        self.summary_after_stop(env, session_id, rounds, steps, None, Some("no_progress"), &usage, timings, llm_calls, retries, tool_failures)
             .await;
         json!({"ok": false, "error": {"code": "K502", "reason": "no_progress", "message": msg}})
     }
@@ -2076,7 +2142,7 @@ test), then give the final answer — do not re-read everything you already read
         stopped_by: Option<&str>,
         stopped_reason: Option<&str>,
         usage: &UsageAcc,
-        llm_ms: u64,
+        timings: Timings,
         llm_calls: u32,
         retries: u32,
         tool_failures: u32,
@@ -2097,7 +2163,12 @@ test), then give the final answer — do not re-read everything you already read
                     (tool_failures as f64) / (step_count as f64)
                 },
                 "tokens": usage.to_value(),
-                "llm_ms": llm_ms,
+                "llm_ms": timings.llm_ms,
+                // A3 轮次计时：tool_ms = 工具波次累计，idle_gap_ms = 其余编排/压缩/落盘；
+                // 三者之和 == wall_ms（见 Timings::idle_gap_ms 的差值定义）。
+                "tool_ms": timings.tool_ms,
+                "idle_gap_ms": timings.idle_gap_ms(),
+                "wall_ms": timings.wall_ms(),
                 "stopped_by": stopped_by,
                 "stopped_reason": stopped_reason,
                 // P5 观测：HTTP 尝试总次数（null = provider 未上报）。
@@ -2181,6 +2252,10 @@ test), then give the final answer — do not re-read everything you already read
              下一步：按上述进度从断点续做；如需更长单轮时长，调大 agent.budget_secs。",
             match reason {
                 StopReason::Tokens => "token 预算耗尽".to_string(),
+                StopReason::Credits => format!(
+                    "credits 预算耗尽（上限 {:.2} credits，按 input/output/cache_read 折算）",
+                    cfg.credit_budget.unwrap_or(0.0)
+                ),
                 StopReason::Deadline => format!("墙钟预算 {}s 到点", cfg.budget.map(|d| d.as_secs()).unwrap_or(0)),
                 StopReason::ReadOnly => format!(
                     "连续只读/无产出工具调用达到上限（{} 次）",
@@ -2213,7 +2288,7 @@ test), then give the final answer — do not re-read everything you already read
         steps: Vec<StepRecord>,
         sid: String,
         usage: UsageAcc,
-        llm_ms: u64,
+        timings: Timings,
         mut round_reasonings: Vec<(u32, String)>,
         cfg: &AgentLoopConfig,
         llm_calls: u32,
@@ -2236,7 +2311,7 @@ test), then give the final answer — do not re-read everything you already read
             let msg = if truncated { LENGTH_EXHAUSTED_MSG } else { "llm 返回了空答案" };
             self.trace(env, session_id, json!({"type": "error", "where": "finish", "message": msg})).await;
             // E7-C2：失败出口同样交画像（steps 已落地的成果数如实上报）。
-            self.summary_after_stop(env, session_id, rounds, &steps, None, None, &usage, llm_ms, llm_calls, retries, tool_failures)
+            self.summary_after_stop(env, session_id, rounds, &steps, None, None, &usage, timings, llm_calls, retries, tool_failures)
                 .await;
             let mut err_val = json!({"code": "K502", "message": msg});
             if truncated {
@@ -2288,7 +2363,9 @@ test), then give the final answer — do not re-read everything you already read
                 "reasoning": reasoning,
                 "reasonings": reasonings_json,
                 "usage": usage.to_value(),
-                "elapsed_ms": llm_ms,
+                "elapsed_ms": timings.llm_ms,
+                "tool_ms": timings.tool_ms,
+                "idle_gap_ms": timings.idle_gap_ms(),
                 // P5 观测：http_attempts = provider 上报的 HTTP 尝试总次数（null = 未上报）。
                 "metrics": {
                     "llm_calls": llm_calls,
@@ -2318,7 +2395,10 @@ test), then give the final answer — do not re-read everything you already read
                     (tool_failures as f64) / (step_count as f64)
                 },
                 "tokens": usage.to_value(),
-                "llm_ms": llm_ms,
+                "llm_ms": timings.llm_ms,
+                "tool_ms": timings.tool_ms,
+                "idle_gap_ms": timings.idle_gap_ms(),
+                "wall_ms": timings.wall_ms(),
                 "budget_secs": cfg.budget.map(|d| d.as_secs()).unwrap_or(0),
                 "max_rounds": cfg.max_rounds,
                 // 预算停车原因（None = 自然收敛）：`tokens` 硬停 / `deadline` 软收敛。
@@ -2444,5 +2524,26 @@ mod p2_system_tests {
         assert!(!looks_like_action_announcement(""));
         let long = format!("现在开始撰写方案稿。{}", "正文".repeat(120));
         assert!(!looks_like_action_announcement(&long), "过长正文不算行动宣告");
+    }
+
+    /// A3：Timings 三段恒等式——llm_ms + tool_ms + idle_gap_ms == wall_ms()。
+    /// idle 取差值得来，因此只要 llm+tool 不超过墙钟，三段之和必须恰好等于墙钟。
+    #[test]
+    fn timings_three_segments_sum_to_wall() {
+        let t = Timings {
+            started: std::time::Instant::now() - std::time::Duration::from_millis(500),
+            llm_ms: 120,
+            tool_ms: 300,
+        };
+        let wall = t.wall_ms();
+        assert!(wall >= 500, "墙钟应至少有 500ms，实际 {wall}");
+        assert_eq!(t.llm_ms + t.tool_ms + t.idle_gap_ms(), wall);
+        // llm+tool 超过墙钟时 idle 饱和为 0，不出现下溢 panic
+        let over = Timings {
+            started: std::time::Instant::now(),
+            llm_ms: 5_000,
+            tool_ms: 5_000,
+        };
+        assert_eq!(over.idle_gap_ms(), 0, "超额计时不得下溢");
     }
 }

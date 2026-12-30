@@ -100,6 +100,73 @@ pub(super) fn gate_name(count_gate: bool, token_gate: bool) -> Option<&'static s
     }
 }
 
+/// A5 四闸命中名：在 count/token 之外加轮次闸（rounds）与时间闸（secs）。
+/// 仅 rounds/secs 命中时返回 "rounds" / "secs" / "rounds+secs"；
+/// count/token 与 rounds/secs 同时命中时返回 "mixed"（trace 仍记原四布尔）。
+pub(super) fn gate_name_ext(
+    count_gate: bool,
+    token_gate: bool,
+    rounds_gate: bool,
+    secs_gate: bool,
+) -> Option<&'static str> {
+    let base = gate_name(count_gate, token_gate);
+    let wave = match (rounds_gate, secs_gate) {
+        (false, false) => None,
+        (true, false) => Some("rounds"),
+        (false, true) => Some("secs"),
+        (true, true) => Some("rounds+secs"),
+    };
+    match (base, wave) {
+        (None, None) => None,
+        (None, Some(w)) => Some(w),
+        (Some(b), None) => Some(b),
+        (Some(_), Some(_)) => Some("mixed"),
+    }
+}
+
+/// A5：摘要输入剥离思考链——`<think>…</think>` / `<thinking>…</thinking>` 整段删，
+/// 未闭合的尾段一并删。思考文本对「旧史摘要」没有信息量，却能把摘要输入撑大数倍
+/// （实测单轮 reasoning 可达 28K 字符），且会诱导摘要模型复述推理过程而不是结论。
+pub(super) fn strip_reasoning_for_summary(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    loop {
+        let lower = rest.to_ascii_lowercase();
+        let open = match (
+            lower.find("<think>"),
+            lower.find("<thinking>"),
+        ) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b),
+            (None, None) => None,
+        };
+        let Some(open) = open else {
+            out.push_str(rest);
+            break;
+        };
+        out.push_str(&rest[..open]);
+        let after = &rest[open..];
+        let lower_after = after.to_ascii_lowercase();
+        // 取两种闭合标签里**最靠前**的那个（不能先找 </think> 再 or_else：
+        // 那样会跨过后文的 </thinking> 直接匹配到更远的 </think>，把中间的正文一起吃掉）。
+        let close = match (
+            lower_after.find("</think>").map(|i| (i, "</think>".len())),
+            lower_after.find("</thinking>").map(|i| (i, "</thinking>".len())),
+        ) {
+            (Some(a), Some(b)) => Some(if a.0 <= b.0 { a } else { b }),
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b),
+            (None, None) => None,
+        };
+        match close {
+            Some((i, len)) => rest = &after[i + len..],
+            None => break, // 未闭合：后面全是思考，直接丢
+        }
+    }
+    out
+}
+
 /// 是否是「带工具调用的 assistant」——tool 消息的宿主。
 fn is_tool_owner(m: &MemoryMsg) -> bool {
     m.role == "assistant" && m.tool_calls.as_ref().map(|v| !v.is_empty()).unwrap_or(false)
@@ -360,6 +427,7 @@ impl AgentLoopPlugin {
         session_id: &str,
         mut history: Vec<MemoryMsg>,
         cfg: &AgentLoopConfig,
+        rounds: u32,
     ) -> Vec<MemoryMsg> {
         let trigger = cfg.compact_trigger;
         // 双闸（PLAN P7/R6）：条数闸 **或** token 闸任一命中即压缩——
@@ -374,9 +442,26 @@ impl AgentLoopPlugin {
         let budget = cfg.workset_budget();
         let tokens_before = context::estimate_messages(&history);
         let token_gate = budget > 0 && tokens_before > budget;
-        let Some(gate) = gate_name(count_gate, token_gate) else {
+        // A5 轮次闸：同回合已跑轮数达阈值 → 允许压缩一次（0=禁用，缺省关闭）。
+        let rounds_gate = cfg.compact_trigger_rounds > 0
+            && rounds as usize >= cfg.compact_trigger_rounds;
+        // A5 时间闸：距上次压缩已过 N 秒（无记录 = 本轮尚未压过 → 不命中）。
+        let secs_gate = cfg.compact_trigger_secs > 0
+            && self
+                .last_compact
+                .lock()
+                .unwrap()
+                .get(session_id)
+                .map(|t| t.elapsed().as_secs() >= cfg.compact_trigger_secs)
+                .unwrap_or(false);
+        let Some(gate) = gate_name_ext(count_gate, token_gate, rounds_gate, secs_gate) else {
             return history;
         };
+        // 记下本次压缩时刻：下一次时间闸以此为基准。
+        self.last_compact
+            .lock()
+            .unwrap()
+            .insert(session_id.to_string(), Instant::now());
         // P0 prompt caching：只在**真正要压缩**时才折叠旧工具结果（纯本地、不调 LLM）——
         // 压缩本就会重写旧史，折叠只是让摘要输入更小；若在未触发压缩时也折叠，会让
         // 每次 chat 开局都改写历史前缀，上游缓存整段失效。
@@ -403,7 +488,9 @@ impl AgentLoopPlugin {
         }];
         sum_msgs.extend(history[..split].iter().map(|m| MemoryMsg {
             role: m.role.clone(),
-            content: m.content.clone(),
+            // A5：摘要输入剥离思考链（<think>…</think>）。思考文本对摘要无信息量，
+            // 却能把摘要输入撑大数倍、并诱导摘要模型复述推理。无 <think> 标记时原样返回。
+            content: m.content.as_deref().map(strip_reasoning_for_summary),
             tool_calls: m.tool_calls.clone(),
             tool_call_id: m.tool_call_id.clone(),
             // R3：摘要输入剥离附件。
@@ -649,6 +736,38 @@ mod tests {
         assert_eq!(gate_name(true, false), Some("count"));
         assert_eq!(gate_name(false, true), Some("token"));
         assert_eq!(gate_name(true, true), Some("both"));
+    }
+
+    /// A5：四闸命中名——轮次/时间闸单独命中，与旧双闸同时命中记 mixed。
+    #[test]
+    fn gate_name_ext_covers_rounds_and_secs() {
+        assert_eq!(gate_name_ext(false, false, false, false), None);
+        assert_eq!(gate_name_ext(false, false, true, false), Some("rounds"));
+        assert_eq!(gate_name_ext(false, false, false, true), Some("secs"));
+        assert_eq!(gate_name_ext(false, false, true, true), Some("rounds+secs"));
+        assert_eq!(gate_name_ext(false, true, true, false), Some("mixed"));
+        assert_eq!(gate_name_ext(true, false, false, true), Some("mixed"));
+        assert_eq!(gate_name_ext(true, true, false, false), Some("both"));
+    }
+
+    /// A5：摘要输入剥离 <think> 段；无标记原样、未闭合尾段全丢。
+    #[test]
+    fn strip_reasoning_removes_think_blocks() {
+        assert_eq!(strip_reasoning_for_summary("plain text"), "plain text");
+        assert_eq!(
+            strip_reasoning_for_summary("<think>secret 推理</think>结论"),
+            "结论"
+        );
+        assert_eq!(
+            strip_reasoning_for_summary("A<thinking>x</thinking>B<think>y</think>C"),
+            "ABC"
+        );
+        assert_eq!(strip_reasoning_for_summary("A<THINK>x</THINK>B"), "AB");
+        assert_eq!(
+            strip_reasoning_for_summary("A<think>没闭合的思考"),
+            "A",
+            "未闭合尾段全部丢弃"
+        );
     }
 
     /// P0-1：切点落在 tool 上时必须向后推进到非 tool，kept 前缘不留孤儿 tool。

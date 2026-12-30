@@ -219,6 +219,8 @@ COMMIT_PATHS = [
     # memory 插件同样随包分发（runtime/plugins/ 整树进 app zip）：漏掉它会让 memory 改动
     # 留在工作区未提交，tag 复现不出 zip（v0.3.3 实测发现）。
     "runtime/plugins/memory",
+    # voice 插件（手机端语音转写 asr.py + plugin.json，B3）同样随包分发；漏掉它就进不了 zip。
+    "runtime/plugins/voice",
     "runtime/Cargo.toml", "runtime/Cargo.lock",
     # desktop shell sources (the built exe itself is never committed: 8.8 MB binary,
     # and scripts/build-installer.py reads it straight from the working tree)

@@ -388,6 +388,14 @@ impl HostConfig {
         if let Some(k) = std::env::var_os("MOCK_SCRIPT") {
             env.push(("MOCK_SCRIPT".into(), k.to_string_lossy().into()));
         }
+        // A1：推理强度随 llm 段下发到 llm-adapter guest（未设不下发 = 老行为）。
+        if let Some(k) = std::env::var_os("LLM_REASONING_EFFORT") {
+            env.push(("LLM_REASONING_EFFORT".into(), k.to_string_lossy().into()));
+        }
+        // A4：账户钉死（llm.pin_account）与账户记账端点同源下发；未设 = 不钉。
+        if let Some(k) = std::env::var_os("LLM_PIN_ACCOUNT") {
+            env.push(("LLM_PIN_ACCOUNT".into(), k.to_string_lossy().into()));
+        }
         env
     }
 
@@ -423,6 +431,12 @@ impl HostConfig {
             "AGENT_SYSTEM_PROMPT",
             "PROMPT",
             "HISTORY_LIMIT",
+            // A2：成本闸三键（墙钟 / token / credits）——与前面「InProcess 自读」同款理由：
+            // 只要 agent-loop 以子进程形态运行（WSL / 远程 / e2e），预算就必须一起过去，
+            // 漏一个的症状是「面板填了额度，子进程侧完全不设限」且无任何报错。
+            "CHAT_BUDGET_SECS",
+            "CHAT_TOKEN_BUDGET",
+            "CHAT_CREDIT_BUDGET",
             // 多专业 agent（P0/P1）：人格与能力收窄三件套。
             //
             // 这三组键**必须**在这里登记，理由不是「顺手透传」，而是它们的消费方
@@ -683,6 +697,8 @@ pub const AGENT_ENV_MAP: &[(&str, &str)] = &[
     ("tool_offload_chars", "TOOL_OFFLOAD_CHARS"),
     ("budget_secs", "CHAT_BUDGET_SECS"),
     ("token_budget", "CHAT_TOKEN_BUDGET"),
+    // A2：credits 成本闸（0 = 禁用；当日额度，见 agent-loop budget.rs::usage_today_credits）。
+    ("budget_credits", "CHAT_CREDIT_BUDGET"),
     ("retry_attempts", "LLM_RETRY_ATTEMPTS"),
     ("retry_base_ms", "LLM_RETRY_BASE_MS"),
     ("llm_context_tokens", "LLM_CONTEXT_TOKENS"),
@@ -779,6 +795,29 @@ pub fn apply_config_file_to_env() -> usize {
                 set(if anthropic { "ANTHROPIC_API_KEY" } else { "OPENAI_API_KEY" }, v.into());
             } else {
                 eprintln!("[config] llm.api_key 含非 ASCII 字符，已忽略（请改为纯 ASCII，如 magpie）");
+            }
+        }
+        // A4 账户钉死（2026-12-30）：llm.pin_account → LLM_PIN_ACCOUNT；
+        // 空值 = 清除（不钉）。钉了之后 accounting op 会把账上出现的别的账户报成漂移。
+        if let Some(v) = llm.get("pin_account").and_then(Value::as_str) {
+            let pin = v.trim();
+            if pin.is_empty() {
+                std::env::remove_var("LLM_PIN_ACCOUNT");
+            } else {
+                set("LLM_PIN_ACCOUNT", pin.into());
+            }
+        }
+        // A1 推理强度旋钮（2026-12-30）：llm.reasoning_effort → LLM_REASONING_EFFORT；
+        // llm-adapter 侧非空才往请求体写 `reasoning_effort`（空/缺省 = 请求体形状不变）。
+        // 只认四个枚举值：拼错的值一律不下发（部分网关收到未知枚举会 400 整轮失败）。
+        if let Some(v) = llm.get("reasoning_effort").and_then(Value::as_str) {
+            let eff = v.trim().to_ascii_lowercase();
+            if eff.is_empty() {
+                std::env::remove_var("LLM_REASONING_EFFORT");
+            } else if matches!(eff.as_str(), "minimal" | "low" | "medium" | "high" | "xhigh" | "max") {
+                set("LLM_REASONING_EFFORT", eff);
+            } else {
+                eprintln!("[config] llm.reasoning_effort 非法值已忽略: {v:?}（可用 minimal|low|medium|high|xhigh|max）");
             }
         }
     }
@@ -1220,6 +1259,11 @@ mod tests {
             "BASH_COMMAND_ALLOW",
             "AGENT_ROLE",
             "AGENT_SYSTEM_PROMPT_FILE",
+            // A2：成本闸三键——子进程形态（WSL / 远程 / e2e）下漏一个，
+            // 症状就是「面板填了额度、子进程完全不设限」且无任何报错。
+            "CHAT_BUDGET_SECS",
+            "CHAT_TOKEN_BUDGET",
+            "CHAT_CREDIT_BUDGET",
         ];
         let saved: Vec<(String, Option<String>)> = keys.iter().map(|k| (k.to_string(), std::env::var(k).ok())).collect();
         for k in keys {

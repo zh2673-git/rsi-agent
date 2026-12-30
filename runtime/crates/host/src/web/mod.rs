@@ -383,6 +383,8 @@ async fn handle_conn(mut stream: TcpStream, kernel: Arc<Kernel>) -> anyhow::Resu
         // 上游本地网关（magpie）：状态（探活+积分）/ 一键启动 serve
         ("GET", "/api/upstream/status") => api::upstream_status(&mut stream, &kernel).await,
         ("POST", "/api/upstream/start") => api::upstream_start(&mut stream).await,
+        // A4 账户/模型记账（llm-adapter `accounting`）：账上是谁的账、用的哪个模型
+        ("GET", "/api/llm/accounting") => api::llm_accounting(&mut stream, &kernel).await,
         // 登录渠道清单（P3 动态化）：装了什么插件就有什么按钮，前端不再写死渠道表。
         ("GET", "/api/upstream/providers") => api::upstream_providers(&mut stream).await,
         // 账号签到扩展：弹登录窗（CLI 子进程，长阻塞由每连接 tokio::spawn 吸收）/ 全量签到 / 账号清单
