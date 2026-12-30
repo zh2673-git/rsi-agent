@@ -1438,20 +1438,25 @@ async function refreshCheckinAccounts() {
       // 账号列表走结构化 DOM：纯文本里 provider 只剩名字，workbuddy/trae/qoder/kiro
       // 在同一列上长得一模一样，认站点的成本全落在读字上。图标与供应商宫格同源
       // （iconSvg + platformIconKey），查不到才退回首字母方块。
+      // 失效账号（lapsed）不再算作「已登录」：默认只列有效账号，过期的收进折叠区备查。
       const box = $("upstream-checkin-accounts");
-      box.innerHTML = list.map(a => {
+      const rowHtml = a => {
         const ico = window.RSI_PROVIDER_LOGO
           ? window.RSI_PROVIDER_LOGO(a.agent, "", a.agent, "vico up-acc-i")
           : iconSvg(platformIconKey(a.agent), "vico up-acc-i");
-        const off = a.active ? "" : `<span class="up-acc-off">未激活</span>`;
+        const off = a.lapsed ? `<span class="up-acc-off">已失效</span>` : (a.active ? "" : `<span class="up-acc-off">未激活</span>`);
         const qs = (a.windows ?? []).map(w => `${w.name ?? "积分"} 剩 ${f(w.remaining) ?? "?"}`).join("，");
         return `<div class="up-acc-r" title="${escAttr(a.agent || "")}">${ico}`
           + `<span class="up-acc-n">${esc(a.user || "（未命名）")}${off}</span>`
           + `<span class="up-acc-q">${esc(qs || "暂无积分数据")}</span></div>`;
-      }).join("");
+      };
+      const live = list.filter(a => !a.lapsed);
+      const lapsed = list.filter(a => !!a.lapsed);
+      box.innerHTML = live.map(rowHtml).join("")
+        + (lapsed.length ? `<details class="up-acc-lapsed"><summary>已失效账号 ${lapsed.length} 个（可展开查看）</summary>${lapsed.map(rowHtml).join("")}</details>` : "");
       box.hidden = list.length === 0;
-    const withQuota = list.filter(a => (a.windows?.length ?? 0) > 0);
-    renderCheckinState(`已登录 ${list.length} 个账号${withQuota.length ? `（${withQuota.length} 个有积分）` : ""}`, "up");
+    const withQuota = live.filter(a => (a.windows?.length ?? 0) > 0);
+    renderCheckinState(`已登录 ${live.length} 个账号${withQuota.length ? `（${withQuota.length} 个有积分）` : ""}${lapsed.length ? `，另有 ${lapsed.length} 个已失效` : ""}`, "up");
   } catch { renderCheckinState("账号状态获取失败", "down"); }
 }
 $("upstream-checkin").onclick = async () => {
@@ -1579,6 +1584,89 @@ async function saveMedia(kind, flashId) {
 }
 $("media-img-save").onclick = () => saveMedia("image", "media-img-flash");
 $("media-vid-save").onclick = () => saveMedia("video", "media-vid-flash");
+// ── 语音快速预设：一个下拉把云端两路（base_url / ASR 模型 / TTS 模型 / 音色）
+//    连同引擎枚举一起填好；选「本机离线」时给出一次性的安装命令（带复制按钮）。
+//    填完仍需点「保存」（PUT /api/config 的 voice 段）并重启 host 才生效。
+//    预设只是「帮你填表」，不是绑定：改任何一个字段都会让下拉退回「自定义」。──
+var VOICE_PRESETS = {
+  local: {
+    asr_engine: "local", tts_engine: "local",
+    hint: "本机离线：听写用 faster-whisper（需在终端执行一次下面的安装命令，要 Python 3.9+），朗读用 Windows 自带语音（无需安装）。模型名留空即默认 small。",
+    cmd: "pip install faster-whisper",
+  },
+  siliconflow: {
+    asr_engine: "cloud", tts_engine: "cloud",
+    cloud_base_url: "https://api.siliconflow.cn/v1",
+    cloud_asr_model: "FunAudioLLM/SenseVoiceSmall",
+    cloud_tts_model: "FunAudioLLM/CosyVoice2-0.5B",
+    // 硅基流动的 voice 不是短名，必须带模型前缀（: 后是音色），只写 alex 会被站点拒
+    cloud_voice: "FunAudioLLM/CosyVoice2-0.5B:alex",
+    hint: "硅基流动：中文识别（SenseVoiceSmall = POST /audio/transcriptions）与中文音色（CosyVoice2 = POST /audio/speech）都按量计费；音色已填成带前缀的 FunAudioLLM/CosyVoice2-0.5B:alex（可换成 :anna / :bella / :benjamin）。还差一个 api_key（cloud.siliconflow.cn → API 密钥）粘贴到下面的「云端 api_key」。",
+    key_url: "https://cloud.siliconflow.cn/account/ak",
+  },
+  openai: {
+    asr_engine: "cloud", tts_engine: "cloud",
+    cloud_base_url: "https://api.openai.com/v1",
+    cloud_asr_model: "whisper-1",
+    cloud_tts_model: "tts-1",
+    cloud_voice: "alloy",
+    hint: "OpenAI 官方：whisper-1 识别 + tts-1 朗读，音色可选 alloy/echo/fable/nova/onyx/shimmer；需粘贴 api_key。",
+    key_url: "https://platform.openai.com/api-keys",
+  },
+};
+var VOICE_FIELD_MAP = {
+  asr_engine: "voice-asr-engine", tts_engine: "voice-tts-engine",
+  cloud_base_url: "voice-cloud-base", cloud_asr_model: "voice-cloud-asr-model",
+  cloud_tts_model: "voice-cloud-tts-model", cloud_voice: "voice-cloud-voice",
+};
+(function initVoicePreset() {
+  const sel = $("voice-preset"), hint = $("voice-preset-hint");
+  if (!sel) return;
+  const applyHint = (p) => {
+    if (!hint) return;
+    hint.innerHTML = "";
+    if (!p) return;
+    const t = document.createElement("span");
+    t.textContent = p.hint;
+    hint.appendChild(t);
+    if (p.key_url) {
+      const a = document.createElement("a");
+      a.className = "site-link"; a.href = p.key_url; a.target = "_blank"; a.rel = "noopener";
+      a.textContent = " 申请 key ↗";
+      hint.appendChild(a);
+    }
+    if (p.cmd) {
+      const wrap = document.createElement("span");
+      wrap.style.cssText = "display:flex;gap:6px;align-items:center;margin-top:4px";
+      const code = document.createElement("code");
+      code.textContent = p.cmd;
+      const btn = document.createElement("button");
+      btn.type = "button"; btn.className = "btn ghost"; btn.textContent = "复制命令";
+      btn.onclick = () => {
+        const done = () => { btn.textContent = "已复制"; setTimeout(() => { btn.textContent = "复制命令"; }, 1200); };
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(p.cmd).then(done, () => {});
+        }
+      };
+      wrap.append(code, btn);
+      hint.appendChild(wrap);
+    }
+  };
+  sel.onchange = () => {
+    const p = VOICE_PRESETS[sel.value];
+    if (!p) { applyHint(null); return; }
+    for (const k of Object.keys(VOICE_FIELD_MAP)) {
+      if (p[k] !== undefined) $(VOICE_FIELD_MAP[k]).value = p[k];
+    }
+    applyHint(p);
+    flash("voice-preset-flash", true, "已填入下方字段，点「保存」再重启 host");
+  };
+  // 手改了下面任一字段 → 下拉退回「自定义」，避免界面显示的是旧预设名
+  for (const id of Object.values(VOICE_FIELD_MAP)) {
+    const el = $(id);
+    if (el) el.addEventListener("input", () => { if (sel.value) { sel.value = ""; applyHint(null); } });
+  }
+})();
 // ── 语音陪练保存：PUT voice 段（引擎枚举 + 云端端点；key 留空不提交 = 不修改）。
 // 持久通道：voice 插件在 spawn 时拿 env，故改后需重启 host。 ──
 $("voice-save").onclick = async () => {
