@@ -256,8 +256,10 @@ async fn find_bin_quick(bin: &str) -> Option<String> {
         };
     }
     match tokio::time::timeout(Duration::from_secs(4), command_path(bin)).await {
-        Ok(v) => v,
-        Err(_) => None,
+        Ok(Some(v)) => Some(v),
+        // PATH 里没有 → 问组件中心（装的 CLI 落 %LOCALAPPDATA%/rsi-agent/components，
+        // 不进 PATH，否则要考虑用户环境变量与卸载残留两笔账）。
+        _ => crate::web::components::resolve_binary(bin),
     }
 }
 

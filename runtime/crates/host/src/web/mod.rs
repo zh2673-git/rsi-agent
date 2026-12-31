@@ -14,6 +14,8 @@ mod files;
 mod gateway;
 pub mod approvals;
 pub mod bots;
+/// P1 组件中心：可选外部依赖的注册表 / 探测 / 安装 / 卸载（`/api/components`）。
+pub mod components;
 pub mod chat_core;
 pub mod dsh;
 pub mod ext_util;
@@ -410,6 +412,25 @@ async fn handle_conn(mut stream: TcpStream, kernel: Arc<Kernel>) -> anyhow::Resu
             }
         }
         ("PUT", "/api/config") => api::put_config(&mut stream, &kernel, &body).await,
+        // P1 组件中心：GET 全表（注册表合并 + 实时探测 + state），POST 三个动作端点。
+        // 顺序无关（前缀互不包含），但 `/api/components` 必须排在 `/api/components/<id>/*` 之前。
+        ("GET", "/api/components") => api::get_components(&mut stream).await,
+        ("POST", r) if r.starts_with("/api/components/") => {
+            let rest = r.trim_start_matches("/api/components/");
+            match rest.split_once('/') {
+                Some((id, "install")) => api::post_component_install(&mut stream, id).await,
+                Some((id, "uninstall")) => api::post_component_uninstall(&mut stream, id).await,
+                Some((id, "verify")) => api::post_component_verify(&mut stream, id).await,
+                _ => {
+                    json_resp(
+                        &mut stream,
+                        404,
+                        json!({"ok": false, "error": {"code": "K404", "message": format!("未知的组件动作: {rest}（只认 install / uninstall / verify）")}}),
+                    )
+                    .await
+                }
+            }
+        }
         // 0.2.0：技能总仓库安装通道（zh2673-git/skills）。GET catalog / POST install。
         // **顺序硬约束**：这两条必须排在下面泛化的 `GET /api/skills/<name>` 之前——
         // Rust 的 match 首个命中即生效，否则 `catalog` 会被当成技能名去读，

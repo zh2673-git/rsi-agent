@@ -52,6 +52,10 @@
           key: "skills", label: "Skill 技能", custom: "skills",
           guide: "干什么用：查看与管理已装 Skill 技能、启停配套工具、直接编辑 SKILL.md，或从技能总仓库一键安装新技能。什么时候来：想教 Agent 一套固定流程/写法，或装别人写好的技能包时来。",
         },
+        {
+          key: "components", label: "组件中心", custom: "components",
+          guide: "干什么用：看本机所有外部组件（cloudflared / gh / ollama / 各 CLI 等）装没装、多大、在哪，一键安装 / 卸载 / 重新检测。落地在用户目录，不占安装包体积；内置运行时是硬依赖，只能校验不能卸。什么时候来：某个工具报「缺件（K424）」或想装某个外部 CLI 时来。",
+        },
       ],
     },
   };
@@ -282,6 +286,10 @@
     }
     if (cfg.custom === "skills" && window.RSI_HubPlugins) {
       window.RSI_HubPlugins.renderSkills(mountEl);
+      return;
+    }
+    if (cfg.custom === "components" && window.RSI_HubComponents) {
+      customCleanup = window.RSI_HubComponents.renderComponents(mountEl) || null;
       return;
     }
     if (cfg.custom === "agents") {

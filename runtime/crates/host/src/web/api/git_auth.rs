@@ -43,7 +43,9 @@ use tokio::net::TcpStream;
 /// 刻意不区分「未安装 / 超时 / 非零退出」的底层细节：调用方（设置面板）需要的
 /// 是一个能直接展示的下一步，不是 errno。
 fn run_gh(args: &[&str]) -> Result<String, String> {
-    let out = Command::new("gh").args(args).output();
+    // P1 组件中心统一解析 gh（用户组件目录 → PATH）；没登记就退回裸 "gh" 靠 PATH。
+    let exe = crate::web::components::resolve_binary("gh").unwrap_or_else(|| "gh".to_string());
+    let out = Command::new(exe).args(args).output();
     match out {
         Err(e) => Err(format!(
             "读不到 gh 命令（{}）。若未安装 GitHub CLI，请按 GH_MISSING 指引手配 token。",

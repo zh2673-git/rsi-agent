@@ -1,0 +1,307 @@
+{
+  "_doc": "组件中心注册表（安装树基线）。用户覆盖：<LOCALAPPDATA>/rsi-agent/components.json（同结构，按 id 深合并，用户层优先）。下载产物一律落 %LOCALAPPDATA%/rsi-agent/components/<id>/，绝不落安装树（升级器会整体替换安装目录）。",
+  "schema": 1,
+  "components": [
+    {
+      "id": "python-runtime",
+      "name": "便携 Python",
+      "kind": "runtime",
+      "required": true,
+      "bundled": true,
+      "version": "3.11.9",
+      "home": "install-tree",
+      "rel_path": "runtime-env/python/python.exe",
+      "probe": { "kind": "version", "args": ["--version"], "expect": "Python 3" },
+      "install": { "strategy": "bundled", "urls": {}, "sha256": {} },
+      "uninstall": { "allowed": false },
+      "size_bytes": 0,
+      "dependents": ["grpc-node-modules", "python-plugins"]
+    },
+    {
+      "id": "node-runtime",
+      "name": "便携 Node（仅 node.exe）",
+      "kind": "runtime",
+      "required": true,
+      "bundled": true,
+      "version": "22.23.3",
+      "home": "install-tree",
+      "rel_path": "runtime-env/node/node.exe",
+      "probe": { "kind": "version", "args": ["--version"], "expect": "v2" },
+      "install": { "strategy": "bundled", "urls": {}, "sha256": {} },
+      "uninstall": { "allowed": false },
+      "size_bytes": 0,
+      "dependents": ["grpc-node-modules", "claude", "codex", "gemini", "opencode", "qwen"]
+    },
+    {
+      "id": "grpc-js",
+      "name": "@grpc/grpc-js",
+      "kind": "runtime",
+      "required": true,
+      "bundled": true,
+      "version": "1.14.x",
+      "home": "install-tree",
+      "rel_path": "runtime-env/kernel-node/node_modules/@grpc/grpc-js/package.json",
+      "probe": { "kind": "file" },
+      "install": { "strategy": "bundled", "urls": {}, "sha256": {} },
+      "uninstall": { "allowed": false },
+      "size_bytes": 0,
+      "dependents": ["node-runtime"]
+    },
+    {
+      "id": "grpc-proto-loader",
+      "name": "@grpc/proto-loader",
+      "kind": "runtime",
+      "required": true,
+      "bundled": true,
+      "version": "0.8.x",
+      "home": "install-tree",
+      "rel_path": "runtime-env/kernel-node/node_modules/@grpc/proto-loader/package.json",
+      "probe": { "kind": "file" },
+      "install": { "strategy": "bundled", "urls": {}, "sha256": {} },
+      "uninstall": { "allowed": false },
+      "size_bytes": 0,
+      "dependents": ["node-runtime"]
+    },
+    {
+      "id": "cloudflared",
+      "name": "cloudflared（外网隧道）",
+      "kind": "binary",
+      "required": false,
+      "bundled": false,
+      "version": "2024.12.2",
+      "home": "user-components",
+      "rel_path": "cloudflared.exe",
+      "probe": {
+        "kind": "exe",
+        "paths": [
+          { "home": "user-components", "rel": "cloudflared.exe" },
+          { "home": "install-tree", "rel": "bin/cloudflared.exe" },
+          { "home": "path", "rel": "cloudflared" }
+        ]
+      },
+      "install": {
+        "strategy": "zip_extract",
+        "urls": {
+          "win-x64": "https://github.com/cloudflare/cloudflared/releases/download/2024.12.2/cloudflared-windows-amd64.exe"
+        },
+        "sha256": { "win-x64": "" }
+      },
+      "uninstall": { "allowed": true },
+      "size_bytes": 0,
+      "dependents": ["mobile-tunnel"]
+    },
+    {
+      "id": "magpie",
+      "name": "Magpie CLI（网关/插件）",
+      "kind": "cli",
+      "required": false,
+      "bundled": false,
+      "version": "",
+      "home": "user-components",
+      "rel_path": "magpie.exe",
+      "probe": {
+        "kind": "exe",
+        "env": "MAGPIE_EXE",
+        "paths": [
+          { "home": "user-components", "rel": "magpie.exe" },
+          { "home": "install-tree", "rel": "bin/magpie.exe" },
+          { "home": "path", "rel": "magpie" }
+        ]
+      },
+      "install": {
+        "strategy": "zip_extract",
+        "urls": { "win-x64": "" },
+        "sha256": { "win-x64": "" },
+        "note": "67MB，原先随安装包下发；改为按需下载（url/sha256 由用户层 components.json 或发布源填写），不再随包分发"
+      },
+      "uninstall": { "allowed": true },
+      "size_bytes": 67419648,
+      "dependents": ["upstream-gateway", "key-plugins"]
+    },
+    {
+      "id": "claude",
+      "name": "Claude Code",
+      "kind": "cli",
+      "required": false,
+      "bundled": false,
+      "version": "",
+      "home": "user-components",
+      "rel_path": "bin/claude.cmd",
+      "probe": {
+        "kind": "exe",
+        "paths": [
+          { "home": "user-components", "rel": "bin/claude.cmd" },
+          { "home": "path", "rel": "claude" }
+        ]
+      },
+      "install": {
+        "strategy": "npm_tgz",
+        "package": "@anthropic-ai/claude-code",
+        "bin": "claude",
+        "urls": { "win-x64": "https://registry.npmjs.org/@anthropic-ai/claude-code/-/claude-code-latest.tgz" },
+        "sha256": { "win-x64": "" }
+      },
+      "uninstall": { "allowed": true },
+      "size_bytes": 0,
+      "dependents": ["node-runtime"]
+    },
+    {
+      "id": "codex",
+      "name": "Codex CLI",
+      "kind": "cli",
+      "required": false,
+      "bundled": false,
+      "version": "",
+      "home": "user-components",
+      "rel_path": "bin/codex.cmd",
+      "probe": {
+        "kind": "exe",
+        "paths": [
+          { "home": "user-components", "rel": "bin/codex.cmd" },
+          { "home": "path", "rel": "codex" }
+        ]
+      },
+      "install": {
+        "strategy": "npm_tgz",
+        "package": "@openai/codex",
+        "bin": "codex",
+        "urls": { "win-x64": "https://registry.npmjs.org/@openai/codex/-/codex-latest.tgz" },
+        "sha256": { "win-x64": "" }
+      },
+      "uninstall": { "allowed": true },
+      "size_bytes": 0,
+      "dependents": ["node-runtime"]
+    },
+    {
+      "id": "gemini",
+      "name": "Gemini CLI",
+      "kind": "cli",
+      "required": false,
+      "bundled": false,
+      "version": "",
+      "home": "user-components",
+      "rel_path": "bin/gemini.cmd",
+      "probe": {
+        "kind": "exe",
+        "paths": [
+          { "home": "user-components", "rel": "bin/gemini.cmd" },
+          { "home": "path", "rel": "gemini" }
+        ]
+      },
+      "install": {
+        "strategy": "npm_tgz",
+        "package": "@google/gemini-cli",
+        "bin": "gemini",
+        "urls": { "win-x64": "https://registry.npmjs.org/@google/gemini-cli/-/gemini-cli-latest.tgz" },
+        "sha256": { "win-x64": "" }
+      },
+      "uninstall": { "allowed": true },
+      "size_bytes": 0,
+      "dependents": ["node-runtime"]
+    },
+    {
+      "id": "opencode",
+      "name": "OpenCode",
+      "kind": "cli",
+      "required": false,
+      "bundled": false,
+      "version": "",
+      "home": "user-components",
+      "rel_path": "bin/opencode.cmd",
+      "probe": {
+        "kind": "exe",
+        "paths": [
+          { "home": "user-components", "rel": "bin/opencode.cmd" },
+          { "home": "path", "rel": "opencode" }
+        ]
+      },
+      "install": {
+        "strategy": "npm_tgz",
+        "package": "opencode-ai",
+        "bin": "opencode",
+        "urls": { "win-x64": "https://registry.npmjs.org/opencode-ai/-/opencode-ai-latest.tgz" },
+        "sha256": { "win-x64": "" }
+      },
+      "uninstall": { "allowed": true },
+      "size_bytes": 0,
+      "dependents": ["node-runtime"]
+    },
+    {
+      "id": "qwen",
+      "name": "Qwen Code",
+      "kind": "cli",
+      "required": false,
+      "bundled": false,
+      "version": "",
+      "home": "user-components",
+      "rel_path": "bin/qwen.cmd",
+      "probe": {
+        "kind": "exe",
+        "paths": [
+          { "home": "user-components", "rel": "bin/qwen.cmd" },
+          { "home": "path", "rel": "qwen" }
+        ]
+      },
+      "install": {
+        "strategy": "npm_tgz",
+        "package": "@qwen-code/qwen-code",
+        "bin": "qwen",
+        "urls": { "win-x64": "https://registry.npmjs.org/@qwen-code/qwen-code/-/qwen-code-latest.tgz" },
+        "sha256": { "win-x64": "" }
+      },
+      "uninstall": { "allowed": true },
+      "size_bytes": 0,
+      "dependents": ["node-runtime"]
+    },
+    {
+      "id": "gh",
+      "name": "GitHub CLI (gh)",
+      "kind": "cli",
+      "required": false,
+      "bundled": false,
+      "version": "",
+      "home": "user-components",
+      "rel_path": "gh.exe",
+      "probe": {
+        "kind": "exe",
+        "paths": [
+          { "home": "user-components", "rel": "gh.exe" },
+          { "home": "path", "rel": "gh" }
+        ]
+      },
+      "install": {
+        "strategy": "zip_extract",
+        "urls": { "win-x64": "https://github.com/cli/cli/releases/download/v2.63.2/gh_2.63.2_windows_amd64.zip" },
+        "sha256": { "win-x64": "" }
+      },
+      "uninstall": { "allowed": true },
+      "size_bytes": 0,
+      "dependents": ["git-auth"]
+    },
+    {
+      "id": "ollama",
+      "name": "Ollama（本地模型运行器）",
+      "kind": "model-runner",
+      "required": false,
+      "bundled": false,
+      "version": "",
+      "home": "user-components",
+      "rel_path": "ollama.exe",
+      "probe": {
+        "kind": "exe",
+        "paths": [
+          { "home": "user-components", "rel": "ollama.exe" },
+          { "home": "path", "rel": "ollama" }
+        ]
+      },
+      "install": {
+        "strategy": "zip_extract",
+        "urls": { "win-x64": "https://ollama.com/download/ollama-windows-amd64.zip" },
+        "sha256": { "win-x64": "" }
+      },
+      "uninstall": { "allowed": true },
+      "size_bytes": 0,
+      "dependents": ["llm-ollama"]
+    }
+  ]
+}

@@ -8,6 +8,7 @@
 //! - [`groups`]：群定义 CRUD（/api/groups，P3 多智能体编排层）
 //! 本文件保留共享件：R3 附件校验（`/api/chat` 闸）。
 mod board;
+mod components;
 mod config;
 mod dispatch_view;
 mod git_auth;
@@ -20,6 +21,10 @@ mod skills;
 mod trace;
 
 pub(super) use board::{get_board, get_board_link, post_board};
+// P1 组件中心（/api/components）：追加在末尾，不破坏 publish→skills 连续锚点。
+pub(super) use components::{
+    get_components, post_component_install, post_component_uninstall, post_component_verify,
+};
 pub(super) use config::{get_config, put_config};
 pub(super) use misc::{
     create_instance, delete_instance, get_models, get_presets, list_instances, pick_folder,

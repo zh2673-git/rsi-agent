@@ -512,6 +512,13 @@ fn find_magpie_exe() -> Option<PathBuf> {
             return Some(p);
         }
     }
+    // P1 组件中心优先：注册表登记的 magpie 位置（用户组件目录 → 安装树 bin → PATH）。
+    // 落在这里而不是最前面：安装树包内副本仍是第一优先（用户没装组件中心也能用）。
+    if let Some(p) = crate::web::components::resolve_binary("magpie").map(PathBuf::from) {
+        if p.is_file() {
+            return Some(p);
+        }
+    }
     if let Ok(p) = std::env::var("MAGPIE_EXE") {
         let p = PathBuf::from(p);
         if p.is_file() {

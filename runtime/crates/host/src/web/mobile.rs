@@ -286,7 +286,12 @@ fn tunnel_status_json() -> Value {
     })
 }
 
+/// cloudflared 可执行文件在哪（P1 组件中心统一解析：用户组件目录 → 安装树 bin → PATH）。
+/// 组件中心没登记（用户手改了注册表）时退回老逻辑：只扫 PATH。
 fn cloudflared_bin_path() -> Option<String> {
+    if let Some(p) = crate::web::components::resolve_binary("cloudflared") {
+        return Some(p);
+    }
     let pathext = std::env::var("PATHEXT").unwrap_or_else(|_| ".EXE;.CMD;.BAT".into());
     let exts: Vec<&str> = std::iter::once("")
         .chain(pathext.split(';').filter(|s| !s.is_empty()))
@@ -526,14 +531,25 @@ fn running_tunnel_host() -> Option<String> {
 
 /// 一键隧道：宿主自己拉起 cloudflared，从日志里取临时域名并自动写回配置。
 /// 手机换到外网（非同 Wi-Fi）时不用手敲命令，点一下就有 https 入口。
-async fn tunnel_start(port: u16) -> Result<Value, String> {
+async fn tunnel_start(port: u16) -> Result<Value, (u16, Value)> {
     let _g = tunnel_lock().await;
     if running_tunnel_host().is_some() {
         return Ok(tunnel_status_json());
     }
-    let bin = cloudflared_bin_path().ok_or_else(|| {
-        "本机未找到 cloudflared，请先安装（winget install Cloudflare.cloudflared）".to_string()
-    })?;
+    // 缺件走组件中心统一形态（K424 + component + fix），前端据此直接给「安装」按钮。
+    let bin = match cloudflared_bin_path() {
+        Some(b) => b,
+        None => {
+            return Err((
+                424,
+                crate::web::components::missing_error(
+                    "K424",
+                    "cloudflared",
+                    "本机未找到 cloudflared：一键隧道要靠它把本地端口映射到公网",
+                ),
+            ))
+        }
+    };
     let local = format!("http://127.0.0.1:{port}/");
     let mut cmd = tokio::process::Command::new(&bin);
     cmd.args(["tunnel", "--no-autoupdate", "--url", &local]);
@@ -545,8 +561,13 @@ async fn tunnel_start(port: u16) -> Result<Value, String> {
         // tokio::process::Command 在 Windows 上有 inherent 的 creation_flags
         cmd.creation_flags(0x0800_0000);
     }
-    let mut child = cmd.spawn().map_err(|e| format!("启动 cloudflared 失败: {e}"))?;
-    let stderr = child.stderr.take().ok_or_else(|| "cloudflared 没有 stderr".to_string())?;
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| (400, err_k400(format!("启动 cloudflared 失败: {e}"))))?;
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| (400, err_k400("cloudflared 没有 stderr")))?;
     let mut lines = tokio::io::BufReader::new(stderr).lines();
     let mut host: Option<String> = None;
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
@@ -564,7 +585,10 @@ async fn tunnel_start(port: u16) -> Result<Value, String> {
         Some(h) => h,
         None => {
             let _ = child.kill().await;
-            return Err("cloudflared 30 秒内未返回 trycloudflare 域名（网络不通或端口未启动）".into());
+            return Err((
+                400,
+                err_k400("cloudflared 30 秒内未返回 trycloudflare 域名（网络不通或端口未启动）"),
+            ));
         }
     };
     update_config(|c| {
@@ -722,7 +746,7 @@ pub async fn route(
             let listen_port = running_snapshot().map(|r| r.0).unwrap_or(port);
             match tunnel_start(listen_port).await {
                 Ok(v) => Some((200, v)),
-                Err(e) => Some((400, err_k400(e))),
+                Err((code, err)) => Some((code, err)),
             }
         }
         ("POST", "/api/mobile/tunnel/stop") => {
