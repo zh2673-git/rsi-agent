@@ -1,0 +1,1 @@
+// 平台名 → 图标 key 表已并入 BRAND.platforms（见本文件上方的 const BRAND）。

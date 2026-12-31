@@ -1,0 +1,1 @@
+// 模型名 → 品牌 key 规则表已并入 BRAND.rules（见本文件上方的 const BRAND）。

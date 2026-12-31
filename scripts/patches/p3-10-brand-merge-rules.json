@@ -1,0 +1,9 @@
+{
+ "id": "p3-10-brand-merge-rules",
+ "description": "品牌表合一：第三处 MODEL_BRAND_RULES 定义换成一行路标",
+ "file": "runtime/crates/host/web-dist/vendor/app-settings.js",
+ "anchor_file": "blocks/p3-10-brand-merge-rules-anchor.txt",
+ "patch_file": "blocks/p3-10-brand-merge-rules-patch.txt",
+ "applied_marker": "已并入 BRAND.rules",
+ "order": 3
+}

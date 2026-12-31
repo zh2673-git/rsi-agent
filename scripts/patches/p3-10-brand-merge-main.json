@@ -1,0 +1,9 @@
+{
+ "id": "p3-10-brand-merge-main",
+ "description": "品牌表合一：ICONS/PLATFORM_ICONS/MODEL_BRAND_RULES → const BRAND（三个别名保留原引用）",
+ "file": "runtime/crates/host/web-dist/vendor/app-settings.js",
+ "anchor_file": "blocks/p3-10-brand-merge-main-anchor.txt",
+ "patch_file": "blocks/p3-10-brand-merge-main-patch.txt",
+ "applied_marker": "const ICONS = BRAND.icons;",
+ "order": 1
+}

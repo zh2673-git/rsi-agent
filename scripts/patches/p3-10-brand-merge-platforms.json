@@ -1,0 +1,9 @@
+{
+ "id": "p3-10-brand-merge-platforms",
+ "description": "品牌表合一：第二处 PLATFORM_ICONS 定义换成一行路标",
+ "file": "runtime/crates/host/web-dist/vendor/app-settings.js",
+ "anchor_file": "blocks/p3-10-brand-merge-platforms-anchor.txt",
+ "patch_file": "blocks/p3-10-brand-merge-platforms-patch.txt",
+ "applied_marker": "已并入 BRAND.platforms",
+ "order": 2
+}

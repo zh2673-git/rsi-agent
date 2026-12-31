@@ -1,0 +1,23 @@
+// 具体模型 → 品牌图标 key。为什么必须看模型名本身：网关（如本地 magpie 的 112 个模型）
+// 所有 /v1/models 项 owned_by 都是 system，platform 无法区分 deepseek/glm/minimax；
+// 且 auto/<model> 路由组要剥掉 auto/ 看尾段（auto/deepseek-* → DeepSeek，而不是 route 图标）。
+// 顺序即优先级：先具体模型族，再回退平台/供应商。
+const MODEL_BRAND_RULES = [
+  ["deepseek", /deepseek/i],
+  ["zhipu", /(^|[\/_.-])(glm|chatglm|cogview)[-_0-9.]/i],
+  ["moonshot", /(kimi|moonshot)/i],
+  ["minimax", /(minimax|^abab|\/abab)/i],
+  ["qwen", /(qwen|qwq-|qvq-)/i],
+  ["volcengine", /(doubao|seedream|seedance|bytedance)/i],
+  ["hunyuan", /hunyuan/i],
+  ["baidu", /(ernie|wenxin)/i],
+  ["baichuan", /baichuan/i],
+  ["stepfun", /(^|[\/_.-])step[-_]?\d/i],
+  ["claude", /(claude|anthropic)/i],
+  ["gemini", /(gemini|gemma)/i],
+  ["llama", /(llama|meta-llama)/i],
+  ["mistral", /(mistral|mixtral|codestral|ministral|pixtral)/i],
+  ["grok", /grok/i],
+  ["cohere", /(command-r|cohere)/i],
+  ["openai", /(gpt-|openai|chatgpt|codex|(^|[\/_.-])o[134](?:[-_.]|$)|gpt_oss)/i],
+];
