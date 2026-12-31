@@ -1,0 +1,8 @@
+{
+  "id": "T15-02A-NESTING-SUB-LAST",
+  "description": "react_mocks 复合委派用例：子 r2 观察用 last_tool_msg 取（跳过 env 尾消息）",
+  "file": "runtime/crates/agent-loop/tests/react_mocks.rs",
+  "order": 211,
+  "anchor": "    let sub_r2_last = calls[2].last().unwrap();\n    assert_eq!(sub_r2_last[\"role\"], json!(\"tool\"), \"子 r2 观察: {sub_r2_last}\");",
+  "patch": "    let sub_r2_last = last_tool_msg(&calls[2]);\n    assert_eq!(sub_r2_last[\"role\"], json!(\"tool\"), \"子 r2 观察: {sub_r2_last}\");"
+}

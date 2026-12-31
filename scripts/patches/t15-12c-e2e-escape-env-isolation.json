@@ -1,0 +1,8 @@
+{
+  "id": "T15-12C-E2E-ESCAPE-ENV-ISOLATION",
+  "description": "e2e_python_tools 越界拦截用例 env 隔离：宿主 env 带 CONFIG_FILE（真实实例 config.json，tools.extra_dirs 里已有 %TEMP%——历史自动授权遗留）与 WORKSPACE_EXTRA_DIRS，导致 ../escape.txt 的上级 temp 目录本就在授权列表内，assert ok=false 必红。把 CONFIG_FILE 指到本用例临时工作区（不存在→无额外目录）、WORKSPACE_EXTRA_DIRS 清空；断言不放宽",
+  "file": "runtime/crates/host/tests/e2e_python_tools.rs",
+  "order": 234,
+  "anchor_file": "blocks/t15-12c-anchor.txt",
+  "patch_file": "blocks/t15-12c-patch.txt"
+}

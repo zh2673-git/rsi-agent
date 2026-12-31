@@ -1,0 +1,8 @@
+{
+  "id": "T15-11B-HOSTTEST-KILL-ON-DROP-NODE",
+  "description": "host 测试 harness spawn_node_ts：同样加 kill_on_drop(true)",
+  "file": "runtime/crates/host/tests/common/mod.rs",
+  "order": 231,
+  "anchor": "    let mut cmd = Command::new(node);\n    cmd.arg(\"--experimental-strip-types\")\n        .arg(script)\n        .stderr(std::process::Stdio::null());",
+  "patch": "    let mut cmd = Command::new(node);\n    cmd.arg(\"--experimental-strip-types\")\n        .arg(script)\n        .stderr(std::process::Stdio::null())\n        // 孤儿回收（同 spawn_python；产品侧 host/src/spawn.rs:99 已有）。\n        .kill_on_drop(true);"
+}

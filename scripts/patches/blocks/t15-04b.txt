@@ -1,0 +1,11 @@
+        // 末条「真」消息（跳过 env 尾消息）是 tool 观察 → 收敛。
+        // 用 msgs.last() 会取到 chat.rs 追加的环境上下文（role=user），
+        // 于是这个 mock 永远看不见观察、无限委派 task（同参重复 4 次还会撞无进展熔断）。
+        let tail_is_tool = msgs
+            .iter()
+            .rev()
+            .find(|m| !is_env_tail(m))
+            .map(|m| m["role"] == json!("tool"))
+            .unwrap_or(false);
+        let joined: String = msgs.iter().filter_map(|m| m["content"].as_str()).collect::<Vec<_>>().join("\n");
+        if tail_is_tool {

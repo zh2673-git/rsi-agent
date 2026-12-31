@@ -1,0 +1,8 @@
+{
+  "id": "T15-10B-CONC-CALLS-READONLY",
+  "description": "并发用例的两次 tool_call 名同步改只读名（并发批按 is_read_only_tool 切分，见 chat.rs:1687）",
+  "file": "runtime/crates/agent-loop/tests/react_mocks.rs",
+  "order": 221,
+  "anchor": "        tool_call_resp(json!([\n            {\"id\": \"c1\", \"name\": \"slow_a\", \"arguments\": {}},\n            {\"id\": \"c2\", \"name\": \"slow_b\", \"arguments\": {}}\n        ])),",
+  "patch": "        // 并发批只在只读工具上成立（chat.rs:1687 按 is_read_only_tool 成批 join_all；\n        // 写类工具必须串行）。故两次调用取 read_file / grep，语义仍是「同一轮两个调用。」\n        tool_call_resp(json!([\n            {\"id\": \"c1\", \"name\": \"read_file\", \"arguments\": {}},\n            {\"id\": \"c2\", \"name\": \"grep\", \"arguments\": {}}\n        ])),"
+}

@@ -1,0 +1,8 @@
+{
+  "id": "T15-05-NEEDS-INPUT-OBS",
+  "description": "react_mocks subagent_paused_becomes_needs_input：父观察用 last_tool_msg 取",
+  "file": "runtime/crates/agent-loop/tests/react_mocks.rs",
+  "order": 215,
+  "anchor": "    let obs = cap[2].last().unwrap();",
+  "patch": "    let obs = last_tool_msg(&cap[2]);"
+}

@@ -1,0 +1,21 @@
+fn tool_call_resp(calls: Value) -> Value {
+    json!({"ok": true, "content": null, "tool_calls": calls, "model": "mock", "finish_reason": "tool_calls"})
+}
+
+/// env 尾消息（P0 prompt caching 0.3.6）：chat.rs 把它作为**独立尾消息**注入
+/// （`plan_with_retry(..., None, env_tail.as_ref())`），位置在 tool 观察之后。
+/// 于是 `msgs.last()` 拿到的是一条 role=user 的「环境上下文」，而不是工具观察——
+/// 所有「读观察内容」的断言都必须跳过它，否则取到的是环境噪声。
+fn is_env_tail(m: &Value) -> bool {
+    m["role"] == json!("user")
+        && m["content"].as_str().map(|s| s.starts_with("[环境上下文")).unwrap_or(false)
+}
+
+/// 最近一条 tool 观察（跳过 env 尾消息）；没有 tool 观察时回退到最后一条。
+fn last_tool_msg(msgs: &[Value]) -> &Value {
+    msgs.iter()
+        .rev()
+        .find(|m| m["role"] == json!("tool"))
+        .or_else(|| msgs.last())
+        .expect("messages 非空")
+}

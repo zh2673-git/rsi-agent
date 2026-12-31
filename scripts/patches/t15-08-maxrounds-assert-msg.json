@@ -1,0 +1,8 @@
+{
+  "id": "T15-08-MAXROUNDS-ASSERT-MSG",
+  "description": "react_mocks max_rounds 用例：断言失败时打印整个响应体（定为取消息/出口问题提供证据；断言语义不变）",
+  "file": "runtime/crates/agent-loop/tests/react_mocks.rs",
+  "order": 218,
+  "anchor": "    assert_eq!(r[\"ok\"], json!(false));\n    assert!(r[\"error\"][\"message\"].as_str().unwrap().contains(\"max_rounds\"));",
+  "patch": "    assert_eq!(r[\"ok\"], json!(false), \"{r}\");\n    assert!(r[\"error\"][\"message\"].as_str().unwrap().contains(\"max_rounds\"), \"{r}\");"
+}

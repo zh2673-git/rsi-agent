@@ -1,0 +1,3 @@
+fn tool_call_resp(calls: Value) -> Value {
+    json!({"ok": true, "content": null, "tool_calls": calls, "model": "mock", "finish_reason": "tool_calls"})
+}

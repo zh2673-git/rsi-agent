@@ -1,0 +1,8 @@
+    // 越界拦截用例要验 fail-closed：files.py::_guard 默认开启「目录免打扰自动授权」
+    // （WORKSPACE_AUTO_GRANT 默认 1，越界目录会被自动授权并写进 config.json tools.extra_dirs），
+    // 那样 ../escape.txt 会成功，PATH_OUTSIDE_WORKSPACE 断言无从验起。故此处 pin 关闭该开关。
+    let kernel = spawn_tools(&[
+        ("WORKSPACE_ROOT", ws.to_string_lossy().into_owned()),
+        ("WORKSPACE_AUTO_GRANT", "0".into()),
+    ])
+    .await;

@@ -1,0 +1,8 @@
+{
+  "id": "T15-10C-CONC-ASSERT-NAMES",
+  "description": "并发用例 steps 名断言同步改只读名（断言强度不变：顺序 + 名字仍逐字比对）",
+  "file": "runtime/crates/agent-loop/tests/react_mocks.rs",
+  "order": 222,
+  "anchor": "    assert_eq!(steps[0][\"tool\"], json!(\"slow_a\"));\n    assert_eq!(steps[1][\"tool\"], json!(\"slow_b\"));",
+  "patch": "    assert_eq!(steps[0][\"tool\"], json!(\"read_file\"));\n    assert_eq!(steps[1][\"tool\"], json!(\"grep\"));"
+}

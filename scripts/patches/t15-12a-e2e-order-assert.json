@@ -1,0 +1,8 @@
+{
+  "id": "T15-12A-E2E-ORDER-ASSERT",
+  "description": "e2e_python_tools：tools list 现按名排序输出（tools_plugin.py:332 sorted(pool.items())），把 TOOLS_ENABLED 用例的期望顺序改成 sorted 口径（不改断言强度，仅对齐真实排序）",
+  "file": "runtime/crates/host/tests/e2e_python_tools.rs",
+  "order": 232,
+  "anchor": "    assert_eq!(names, vec![\"read_file\", \"bash\"], \"未授权工具 Schema 不可见: {names:?}\");",
+  "patch": "    // list 按工具名排序输出（tools_plugin.py: for name, spec in sorted(pool.items())），\n    // 故期望顺序为 sorted 口径；未授权工具仍不可见。\n    assert_eq!(names, vec![\"bash\", \"read_file\"], \"未授权工具 Schema 不可见: {names:?}\");"
+}

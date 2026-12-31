@@ -1,0 +1,4 @@
+    let cap = captured.lock().unwrap();
+    assert_eq!(cap.len(), 3, "llm 调用 = 父r1 + 子r1 + 父r2: {}", cap.len());
+    let parent_r2_last = cap[2].last().unwrap();
+    let content = parent_r2_last["content"].as_str().unwrap();

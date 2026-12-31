@@ -1,0 +1,8 @@
+{
+  "id": "T15-09-MAXROUNDS-ENV-PIN",
+  "description": "react_mocks max_rounds 用例：pin MAX_ROUNDS/NO_PROGRESS_REPEAT_LIMIT，避免宿主进程 env 覆盖 agent_loop(2)（实测 MAX_ROUNDS=2000 使用例跑成 no_progress 熔断而不是轮次耗尽）",
+  "file": "runtime/crates/agent-loop/tests/react_mocks.rs",
+  "order": 219,
+  "anchor_file": "blocks/t15-09-anchor.txt",
+  "patch_file": "blocks/t15-09-patch.txt"
+}

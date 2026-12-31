@@ -1,0 +1,9 @@
+{
+  "id": "T15-01-ENV-TAIL-HELPERS",
+  "description": "react_mocks: 新增 is_env_tail / last_tool_msg —— env 上下文是独立尾消息（role=user），msgs.last() 取不到 tool 观察",
+  "file": "runtime/crates/agent-loop/tests/react_mocks.rs",
+  "order": 210,
+  "anchor_file": "blocks/t15-01a.txt",
+  "patch_file": "blocks/t15-01b.txt",
+  "applied_marker": "fn last_tool_msg("
+}

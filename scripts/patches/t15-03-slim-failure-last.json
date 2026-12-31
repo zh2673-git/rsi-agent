@@ -1,0 +1,8 @@
+{
+  "id": "T15-03-SLIM-FAILURE-LAST",
+  "description": "react_mocks subagent_failure_error_message_is_slim：父 r2 观察用 last_tool_msg 取",
+  "file": "runtime/crates/agent-loop/tests/react_mocks.rs",
+  "order": 213,
+  "anchor": "    let cap = captured.lock().unwrap();\n    let parent_r2_last = cap[2].last().unwrap();\n    let content = parent_r2_last[\"content\"].as_str().unwrap();\n    assert!(content.contains(\"子代理失败: provider down\"), \"{content}\");",
+  "patch": "    let cap = captured.lock().unwrap();\n    let parent_r2_last = last_tool_msg(&cap[2]);\n    let content = parent_r2_last[\"content\"].as_str().unwrap();\n    assert!(content.contains(\"子代理失败: provider down\"), \"{content}\");"
+}

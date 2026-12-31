@@ -1,0 +1,8 @@
+{
+  "id": "T15-02B-NESTING-PARENT-LAST",
+  "description": "react_mocks 复合委派用例：父 r2 观察用 last_tool_msg 取",
+  "file": "runtime/crates/agent-loop/tests/react_mocks.rs",
+  "order": 212,
+  "anchor": "    let parent_r2_last = calls[3].last().unwrap();",
+  "patch": "    let parent_r2_last = last_tool_msg(&calls[3]);"
+}

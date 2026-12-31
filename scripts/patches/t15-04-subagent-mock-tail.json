@@ -1,0 +1,8 @@
+{
+  "id": "T15-04-SUBAGENT-MOCK-TAIL",
+  "description": "react_mocks 并发顶层 chat mock：按末条『真』消息（跳过 env 尾）判角色，否则永远看不见 tool 观察",
+  "file": "runtime/crates/agent-loop/tests/react_mocks.rs",
+  "order": 214,
+  "anchor_file": "blocks/t15-04a.txt",
+  "patch_file": "blocks/t15-04b.txt"
+}

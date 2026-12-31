@@ -1,0 +1,8 @@
+{
+  "id": "T15-11A-HOSTTEST-KILL-ON-DROP-PY",
+  "description": "host 测试 harness spawn_python：加 kill_on_drop(true)——用例结束/panic 后 guest 进程必须随之回收（否则 node/python 孤儿继承 stdout 管道，cargo test 永不退出）",
+  "file": "runtime/crates/host/tests/common/mod.rs",
+  "order": 230,
+  "anchor": "    let mut cmd = Command::new(interpreter);\n    cmd.arg(script)\n        .env(\"PYTHONPATH\", kernel_repo().join(\"bindings\").join(\"python\"))\n        // 关键：stderr 落 null。否则测试 panic 泄漏的 guest 会继承测试进程的 stderr\n        // 管道，cargo 等待管道 EOF 导致整次测试永不退出。\n        .stderr(std::process::Stdio::null());",
+  "patch": "    let mut cmd = Command::new(interpreter);\n    cmd.arg(script)\n        .env(\"PYTHONPATH\", kernel_repo().join(\"bindings\").join(\"python\"))\n        // 关键：stderr 落 null。否则测试 panic 泄漏的 guest 会继承测试进程的 stderr\n        // 管道，cargo 等待管道 EOF 导致整次测试永不退出。\n        .stderr(std::process::Stdio::null())\n        // 孤儿回收（产品侧同款，见 host/src/spawn.rs:99）：ProcessPlugin 被 drop（用例\n        // 结束或 panic）时连同子进程一起杀掉。没有它时 guest 会继续活着并持有 stdout\n        // 写端，cargo 等不到管道 EOF，整包测试跑完也不退出。\n        .kill_on_drop(true);"
+}

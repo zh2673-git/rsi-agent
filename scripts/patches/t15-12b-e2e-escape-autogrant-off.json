@@ -1,0 +1,8 @@
+{
+  "id": "T15-12B-E2E-ESCAPE-AUTOGRANT-OFF",
+  "description": "e2e_python_tools 越界拦截用例：显式关掉目录免打扰自动授权（WORKSPACE_AUTO_GRANT=0）。files.py::_guard 默认对越界目录自动授权并持久化（../escape.txt → 上一级 temp 目录被放行），故守卫表现为 ok=true；测试要验的是 fail-closed 口径，故在 spawn 时 pin 该开关，断言 PATH_OUTSIDE_WORKSPACE 保持不变",
+  "file": "runtime/crates/host/tests/e2e_python_tools.rs",
+  "order": 233,
+  "anchor": "    let kernel = spawn_tools(&[(\"WORKSPACE_ROOT\", ws.to_string_lossy().into_owned())]).await;",
+  "patch": "    // 越界拦截用例要验 fail-closed：files.py::_guard 默认开启「目录免打扰自动授权」\n    // （WORKSPACE_AUTO_GRANT 默认 1，越界目录会被自动授权并写进 config.json tools.extra_dirs），\n    // 那样 ../escape.txt 会成功，PATH_OUTSIDE_WORKSPACE 断言无从验起。故此处 pin 关闭该开关。\n    let kernel = spawn_tools(&[\n        (\"WORKSPACE_ROOT\", ws.to_string_lossy().into_owned()),\n        (\"WORKSPACE_AUTO_GRANT\", \"0\".into()),\n    ])\n    .await;"
+}

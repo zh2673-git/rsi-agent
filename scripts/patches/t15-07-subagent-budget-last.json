@@ -1,0 +1,8 @@
+{
+  "id": "T15-07-SUBAGENT-BUDGET-LAST",
+  "description": "react_mocks subagent_inherits_remaining_token_budget：父 r2 观察用 last_tool_msg 取",
+  "file": "runtime/crates/agent-loop/tests/react_mocks.rs",
+  "order": 217,
+  "anchor_file": "blocks/t15-07a.txt",
+  "patch_file": "blocks/t15-07b.txt"
+}

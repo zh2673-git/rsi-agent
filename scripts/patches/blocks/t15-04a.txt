@@ -1,0 +1,3 @@
+        let last_role = msgs.last().and_then(|m| m["role"].as_str()).unwrap_or("");
+        let joined: String = msgs.iter().filter_map(|m| m["content"].as_str()).collect::<Vec<_>>().join("\n");
+        if last_role == "tool" {

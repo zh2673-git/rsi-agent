@@ -1,0 +1,8 @@
+{
+  "id": "T15-10A-CONC-TOOLS-LIST-READONLY",
+  "description": "并发用例 mock 工具改只读名单内名字（read_file/grep）：chat.rs 的并发批只对 is_read_only_tool 生效，slow_a/slow_b 永远串行",
+  "file": "runtime/crates/agent-loop/tests/react_mocks.rs",
+  "order": 220,
+  "anchor": "                Some(\"list\") => json!({\"ok\": true, \"tools\": [\n                    {\"name\": \"slow_a\", \"description\": \"slow\", \"parameters\": {}},\n                    {\"name\": \"slow_b\", \"description\": \"slow\", \"parameters\": {}}\n                ]}),",
+  "patch": "                Some(\"list\") => json!({\"ok\": true, \"tools\": [\n                    {\"name\": \"read_file\", \"description\": \"slow\", \"parameters\": {}},\n                    {\"name\": \"grep\", \"description\": \"slow\", \"parameters\": {}}\n                ]}),"
+}
