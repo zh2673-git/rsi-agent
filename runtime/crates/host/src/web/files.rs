@@ -593,6 +593,13 @@ mod tests {
 
         let old_ws = std::env::var_os("WORKSPACE_ROOT");
         let old_ex = std::env::var_os("WORKSPACE_EXTRA_DIRS");
+        let old_cfg = std::env::var_os("CONFIG_FILE");
+        // 宿主机 CONFIG_FILE 可能指向真实实例配置，其中的 tools.extra_dirs（如 %TEMP%）会把
+        // 本用例的 outside 目录一并授权成合法根，越界断言就被环境打穿。这里用用例自己的空配置
+        // 覆盖 CONFIG_FILE，让「授权根」完全由本用例决定。
+        let own_cfg = base.join("config.json");
+        std::fs::write(&own_cfg, b"{\"tools\":{}}").unwrap();
+        std::env::set_var("CONFIG_FILE", &own_cfg);
         std::env::set_var("WORKSPACE_ROOT", &ws);
         std::env::set_var("WORKSPACE_EXTRA_DIRS", serde_json::to_string(&vec![ext.to_string_lossy().replace('\\', "/")]).unwrap());
 
@@ -628,6 +635,7 @@ mod tests {
 
         match old_ws { Some(v) => std::env::set_var("WORKSPACE_ROOT", v), None => std::env::remove_var("WORKSPACE_ROOT") }
         match old_ex { Some(v) => std::env::set_var("WORKSPACE_EXTRA_DIRS", v), None => std::env::remove_var("WORKSPACE_EXTRA_DIRS") }
+        match old_cfg { Some(v) => std::env::set_var("CONFIG_FILE", v), None => std::env::remove_var("CONFIG_FILE") }
         let _ = std::fs::remove_dir_all(&base);
     }
 }
