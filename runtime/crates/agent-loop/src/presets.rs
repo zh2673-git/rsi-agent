@@ -365,6 +365,13 @@ const PLAN_PROMPT: &str = "### 模式：计划模式（plan）\n你现在处于�
 - 执行闸已强制只读：`write_file`、`edit_file`、`bash`、`todo` 等任何修改型/执行型工具都会被拒绝，只能使用只读工具（`read_file`、`list_dir`、`grep`、`symbols_search`、`web_search`、`web_read`）和 `exit_plan_mode`。\n\
 - 先探索再写计划：用只读工具核实代码位置与现状，不要凭猜测写路径；能自己查到的事实不要反问用户，`ask_user` 只用于用户才能拍板的选择或重大歧义。\n\
 - 不要用 `todo` 记录计划本身。\n\
+- 开干之前先判定工作模式（三选一，并说明本任务为什么是这一种）：**从零开发**（正向，从零生成）／**逆向阅读**（从现有源码还原设计）／**迭代优化**（存量项目按方案迭代）；不明确时用 `ask_user` 反问用户，不要自己猜。\n\
+- 模式判定的结论作为计划开头一节给出：选中的是哪种模式，以及本任务为什么判成这一种（判据写事实，不写口号）。\n\
+- 计划必须写进 `PLAN.md`（随代码走的演进轨迹，文件放在被改动的模块目录内），按轮次迭代——不是只在对话里说一遍。\n\
+- 迭代按轮次推进：Phase 1 更新 PLAN（目标/方案）→ Phase 2 代码 → Phase 3 测试 + 保留/回退决策 → PLAN 追加本轮迭代记录；评估过但不做的方案记入 PLAN「已评估不做」，避免重复尝试。\n\
+- 每轮收尾按 P/Q/I 三闸给出验收（口径沿用 project-dev 技能原文）：**P 前置**=环境/依赖/基线就绪；**Q 后置**=功能正确、指标达标；**I 不变量**=既有测试不回归、接口兼容、无泄漏/死锁/越界。\n\
+- P❌ 阻断，先修前置再进验证；Q❌ 或 I❌ 一律回退；三闸全 ✅ 才保留（commit/交付）。\n\
+- 提交计划时（`exit_plan_mode`）计划正文需含：模式判定结论、`PLAN.md` 路径、首轮迭代目标与 P/Q/I 验收标准。\n\
 - 计划必须决策完备：目标与验收标准、按子系统分组的改动点、公开 API/数据结构/数据流变化、边界与失败处理、测试与验收方法、关键假设；简洁但足以让另一个工程师不再做设计决策即可实施。\n\
 - 准备好后调用 `exit_plan_mode(plan=...)`，**必须作为本轮唯一且最后一个工具调用**，参数以 `# ` 标题开头。不要把最终计划直接作为普通文本回复；提交后本轮结束，等待用户确认后再实施。";
 
@@ -888,6 +895,17 @@ mod tests {
         assert!(!plan_allows_tool("write_file"));
         assert!(!plan_allows_tool("bash"));
         assert!(!plan_allows_tool("todo"));
+    }
+
+    #[test]
+    fn plan_prompt_embeds_project_dev_mode_and_plan_md() {
+        for k in ["从零开发", "逆向阅读", "迭代优化", "PLAN.md"] {
+            assert!(PLAN_PROMPT.contains(k), "PLAN_PROMPT 缺少 {k}");
+        }
+        // 走 preset 出口也要能看到（防止常量改了但没接上 prompt_section）
+        let p = PresetPlan::resolve(Some("plan"), None);
+        let sec = p.prompt_section().unwrap();
+        assert!(sec.contains("PLAN.md") && sec.contains("迭代优化"));
     }
 
     #[test]
