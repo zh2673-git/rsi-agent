@@ -65,7 +65,35 @@ struct Shared {
     last_bind_err: Mutex<Option<String>>,
     /// B1 限流：key = token 指纹（不存明文）→ (窗口起点 ms, 计数)。
     rate: Mutex<HashMap<String, (u64, usize)>>,
+    /// P2 隧道自诊断：重拉次数 / 窄入口是否可用 / 最后一次失败原因。
+    diag: Mutex<TunnelDiag>,
+    /// P2 隧道守护任务槽（gen 用来让「用户手动停隧道」能立刻叫停守护）。
+    guard: Mutex<GuardSlot>,
 }
+
+/// P2 守护任务槽：`gen` 单调递增，守护每次醒来都比对，不一致就自行退出。
+#[derive(Default)]
+struct GuardSlot {
+    gen: u64,
+    task: Option<tokio::task::JoinHandle<()>>,
+}
+
+/// P2 隧道自诊断状态（`GET /api/mobile/diag` 的 `tunnel` 段来源）。
+#[derive(Clone, Debug, Default)]
+struct TunnelDiag {
+    /// 隧道重拉累计次数（手动「一键开启隧道」时清零）。
+    restarts: u32,
+    /// 窄入口当前是否可用（隧道在跑且未放弃重试）。
+    narrow_up: bool,
+    /// 最后一次失败的原文（成功重拉后清空）。
+    last_error: Option<String>,
+}
+
+/// P2 退避表：2s → 4s → 8s → 16s → 30s，共 5 次，用完即放弃。
+const TUNNEL_BACKOFF_SECS: [u64; 5] = [2, 4, 8, 16, 30];
+/// 上游探活周期（秒）与「连续几次不可达才算掉线」的阈值。
+const UPSTREAM_PROBE_SECS: u64 = 12;
+const UPSTREAM_FAIL_THRESHOLD: u32 = 2;
 
 /// 一键隧道：宿主自己起 cloudflared，读到 trycloudflare 域名后自动写入配置。
 struct RunningTunnel {
@@ -84,8 +112,37 @@ fn shared() -> &'static Shared {
             tunnel: Mutex::new(None),
             last_bind_err: Mutex::new(None),
             rate: Mutex::new(HashMap::new()),
+            diag: Mutex::new(TunnelDiag::default()),
+            guard: Mutex::new(GuardSlot::default()),
         }
     })
+}
+
+/// P2 diag 读写（单独拿锁，避免和 config/tunnel 锁交叉）。
+fn diag_snapshot() -> TunnelDiag {
+    shared().diag.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+fn diag_restarts_bump() -> u32 {
+    let mut d = shared().diag.lock().unwrap_or_else(|e| e.into_inner());
+    d.restarts = d.restarts.saturating_add(1);
+    d.restarts
+}
+
+fn diag_set_narrow(up: bool) {
+    shared().diag.lock().unwrap_or_else(|e| e.into_inner()).narrow_up = up;
+}
+
+fn diag_set_error(msg: Option<String>) {
+    shared().diag.lock().unwrap_or_else(|e| e.into_inner()).last_error = msg;
+}
+
+fn diag_reset(restarts: bool) {
+    let mut d = shared().diag.lock().unwrap_or_else(|e| e.into_inner());
+    if restarts {
+        d.restarts = 0;
+    }
+    d.last_error = None;
 }
 
 fn config_path() -> std::path::PathBuf {
@@ -283,6 +340,55 @@ fn tunnel_status_json() -> Value {
         "tunnel_hostname": cfg.tunnel_hostname,
         "public_url": public_url,
         "tls_mode": cfg.tls_mode,
+    })
+}
+
+/// P2 自诊断：`GET /api/mobile/diag`。字段名是前端契约，不要改名。
+/// 它回答「503 是哪一段断的」：tunnel.up/url/restarts/narrow_up/last_error 看隧道段，
+/// upstream.reachable 看本机上游段，cloudflared 看缺件，backoff 看还要等多久。
+async fn diag_json() -> Value {
+    let cfg = current_config();
+    let d = diag_snapshot();
+    let running = running_snapshot();
+    let port = running.as_ref().map(|r| r.0).unwrap_or(cfg.port);
+    let bind_host = running.as_ref().map(|r| r.1.clone()).unwrap_or_else(|| cfg.bind_host.clone());
+    let probe_host = if bind_host == "0.0.0.0" || bind_host == "::" || bind_host.is_empty() {
+        "127.0.0.1".to_string()
+    } else {
+        bind_host.clone()
+    };
+    let reachable = upstream_reachable(&probe_host, port).await;
+    let tunnel_up = tunnel_alive();
+    let url = if cfg.tunnel_hostname.is_empty() {
+        cfg.host_allowlist.iter().find(|h| h.contains('.')).cloned()
+    } else {
+        Some(cfg.tunnel_hostname.clone())
+    }
+    .map(|h| format!("https://{h}/m"));
+    // cloudflared 的 state/version/path 一律从组件中心取，不在这里另写一套探测。
+    let cloudflared = match crate::web::components::find_component("cloudflared") {
+        Some(comp) => {
+            let v = crate::web::components::component_view(&comp);
+            json!({
+                "state": v.get("state").and_then(Value::as_str).unwrap_or("missing"),
+                "version": v.get("version").and_then(Value::as_str).unwrap_or(""),
+                "path": v.get("path").cloned().unwrap_or(Value::Null),
+            })
+        }
+        None => json!({ "state": "missing", "version": "", "path": Value::Null }),
+    };
+    json!({
+        "ok": true,
+        "tunnel": {
+            "up": tunnel_up,
+            "url": url,
+            "restarts": d.restarts,
+            "narrow_up": d.narrow_up && reachable,
+            "last_error": d.last_error,
+        },
+        "cloudflared": cloudflared,
+        "upstream": { "host": probe_host, "port": port, "reachable": reachable },
+        "backoff": backoff_plan(TUNNEL_BACKOFF_SECS.len()),
     })
 }
 
@@ -529,6 +635,186 @@ fn running_tunnel_host() -> Option<String> {
         .map(|t| t.host.clone())
 }
 
+// ── P2 隧道守护：掉线按退避表重拉，最多 5 次 ────────────────────────────────
+
+/// 退避表前 `n` 项（纯函数，单测直接比对 2/4/8/16/30）。
+fn backoff_plan(n: usize) -> Vec<u64> {
+    TUNNEL_BACKOFF_SECS.iter().take(n).copied().collect()
+}
+
+/// 重拉结果的收敛态。
+#[derive(Debug, PartialEq, Eq)]
+struct BackoffOutcome {
+    /// 本次守护实际尝试了几次重拉。
+    attempts: u32,
+    /// 是否重拉成功（false 且 attempts>0 = 用尽后放弃）。
+    recovered: bool,
+    /// 用尽退避表仍未成功 → 应置 narrow_up=false 并停止重试。
+    gave_up: bool,
+    last_error: Option<String>,
+}
+
+/// 纯函数驱动退避状态机：`attempt_once(第几次)` 返回 Ok 即收敛为 recovered。
+/// 抽出 `attempt_once` 就是为了单测能不给真进程、不真 sleep 也能验序列与上限。
+#[allow(dead_code)] // 规格机：tunnel_guard 走真实 sleep + 同一张退避表，单测走这里
+fn backoff_drive(max: usize, mut attempt_once: impl FnMut(u32) -> Result<(), String>) -> BackoffOutcome {
+    let mut attempts = 0u32;
+    let mut last_error = None;
+    for i in 0..max.min(TUNNEL_BACKOFF_SECS.len()) {
+        attempts += 1;
+        match attempt_once(i as u32) {
+            Ok(()) => {
+                return BackoffOutcome { attempts, recovered: true, gave_up: false, last_error: None };
+            }
+            Err(e) => last_error = Some(e),
+        }
+    }
+    BackoffOutcome { attempts, recovered: false, gave_up: true, last_error }
+}
+
+/// 本机上游（窄监听器）是否还能连上 —— 隧道断了会 503，上游死了会 502/503。
+async fn upstream_reachable(host: &str, port: u16) -> bool {
+    let target = if host == "0.0.0.0" || host.is_empty() || host == "::" {
+        "127.0.0.1".to_string()
+    } else {
+        host.to_string()
+    };
+    match tokio::time::timeout(
+        std::time::Duration::from_millis(800),
+        TcpStream::connect((target.as_str(), port)),
+    )
+    .await
+    {
+        Ok(Ok(_)) => true,
+        _ => false,
+    }
+}
+
+/// 云端隧道进程是否还活着：`cloudflared` 子进程退出时 spawn 的任务会把手上的槽清掉，
+/// 所以「槽里没有 RunningTunnel」就是进程死了（或没起过）。
+fn tunnel_alive() -> bool {
+    running_tunnel_host().is_some()
+}
+
+/// 重拉一次：先把手上的旧隧道停干净（进程早就没了也要清槽），再起新的。
+async fn tunnel_relaunch(port: u16) -> Result<String, String> {
+    if running_tunnel_host().is_some() {
+        tunnel_stop().await;
+    }
+    match tunnel_start(port).await {
+        Ok(_) => running_tunnel_host().ok_or_else(|| "重拉后仍没有隧道域名".to_string()),
+        Err((_, err)) => Err(err
+            .get("error")
+            .and_then(|e| e.get("message"))
+            .and_then(Value::as_str)
+            .unwrap_or("隧道重拉失败")
+            .to_string()),
+    }
+}
+
+/// 守护任务身份：`gen` 与槽里的不一致就说明用户已经手动停/重启过隧道，本任务自行退出。
+fn guard_current(gen: u64) -> bool {
+    shared().guard.lock().unwrap_or_else(|e| e.into_inner()).gen == gen
+}
+
+fn guard_cancel() {
+    let mut g = shared().guard.lock().unwrap_or_else(|e| e.into_inner());
+    g.gen = g.gen.wrapping_add(1);
+    if let Some(t) = g.task.take() {
+        t.abort();
+    }
+}
+
+/// 布置守护：隧道起来后挂一个后台任务盯它。端口变了就重挂。
+fn guard_arm(port: u16) {
+    let Ok(handle) = tokio::runtime::Handle::try_current() else {
+        return;
+    };
+    let mut g = shared().guard.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(t) = g.task.take() {
+        t.abort();
+    }
+    g.gen = g.gen.wrapping_add(1);
+    let gen = g.gen;
+    g.task = Some(handle.spawn(async move { tunnel_guard(gen, port).await }));
+}
+
+/// P2 隧道守护：周期探活（进程 + 上游），掉线按 2/4/8/16/30 秒退避重拉，最多 5 次。
+/// 每次重拉 `tunnel.restarts` +1；用尽仍不成 → `narrow_up=false` 并停止重试。
+async fn tunnel_guard(gen: u64, port: u16) {
+    let mut fails = 0u32;
+    loop {
+        tokio::time::sleep(std::time::Duration::from_secs(UPSTREAM_PROBE_SECS)).await;
+        if !guard_current(gen) {
+            return;
+        }
+        let dead = !tunnel_alive();
+        let up = if dead {
+            false
+        } else {
+            upstream_reachable("127.0.0.1", port).await
+        };
+        if up {
+            fails = 0;
+            diag_set_narrow(true);
+            continue;
+        }
+        fails += 1;
+        if fails < UPSTREAM_FAIL_THRESHOLD {
+            continue; // 单次抖动不算掉线，避免高频重拉
+        }
+        diag_set_narrow(false);
+        diag_set_error(Some(if dead {
+            "隧道进程已退出".to_string()
+        } else {
+            format!("窄监听器 127.0.0.1:{port} 连接失败（上游不可达）")
+        }));
+        // 退避重拉：第 i 次先睡 backoff_plan[i] 秒再动手。
+        let mut outcome = BackoffOutcome {
+            attempts: 0,
+            recovered: false,
+            gave_up: true,
+            last_error: None,
+        };
+        for i in 0..TUNNEL_BACKOFF_SECS.len() {
+            tokio::time::sleep(std::time::Duration::from_secs(TUNNEL_BACKOFF_SECS[i])).await;
+            if !guard_current(gen) {
+                return;
+            }
+            diag_restarts_bump();
+            match tunnel_relaunch(port).await {
+                Ok(host) => {
+                    outcome = BackoffOutcome {
+                        attempts: i as u32 + 1,
+                        recovered: true,
+                        gave_up: false,
+                        last_error: None,
+                    };
+                    diag_set_error(None);
+                    diag_set_narrow(true);
+                    tracing::info!("手机隧道已重拉（第 {} 次）：{host}", i + 1);
+                    break;
+                }
+                Err(e) => {
+                    diag_set_error(Some(e));
+                    tracing::warn!("手机隧道第 {} 次重拉失败，继续退避", i + 1);
+                }
+            }
+        }
+        if outcome.recovered {
+            fails = 0;
+            continue;
+        }
+        // 5 次全败：放弃，narrow_up 保持 false，不再重试。
+        diag_set_narrow(false);
+        tracing::warn!(
+            "手机隧道重拉 {} 次全部失败，已停止重试（narrow_up=false）",
+            TUNNEL_BACKOFF_SECS.len()
+        );
+        return;
+    }
+}
+
 /// 一键隧道：宿主自己拉起 cloudflared，从日志里取临时域名并自动写回配置。
 /// 手机换到外网（非同 Wi-Fi）时不用手敲命令，点一下就有 https 入口。
 async fn tunnel_start(port: u16) -> Result<Value, (u16, Value)> {
@@ -616,16 +902,24 @@ async fn tunnel_start(port: u16) -> Result<Value, (u16, Value)> {
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .replace(RunningTunnel { host, stop_tx, task });
+    // P2：隧道起来了就挂守护（掉线自愈），并把上一次的失败痕迹清掉。
+    diag_set_narrow(true);
+    diag_reset(false);
+    guard_arm(port);
     Ok(tunnel_status_json())
 }
 
 async fn tunnel_stop() {
     let _g = tunnel_lock().await;
+    // 先撤守护：否则守护线程会把刚停掉的隧道又拉起来（stop 与守护赛跑）。
+    guard_cancel();
     let cur = shared().tunnel.lock().unwrap_or_else(|e| e.into_inner()).take();
     if let Some(t) = cur {
         let _ = t.stop_tx.send(true);
         let _ = t.task.await;
     }
+    diag_set_narrow(false);
+    diag_set_error(None);
     update_config(|c| c.tunnel_hostname.clear());
 }
 
@@ -733,6 +1027,7 @@ pub async fn route(
     }
     match (method, route) {
         ("GET", "/api/mobile/status") => Some((200, status_json())),
+        ("GET", "/api/mobile/diag") => Some((200, diag_json().await)),
         ("GET", "/api/mobile/tunnel/status") => Some((200, tunnel_status_json())),
         ("POST", "/api/mobile/tunnel/start") => {
             let req: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
@@ -1548,8 +1843,25 @@ fn status_reason(code: u16) -> &'static str {
 }
 
 async fn write_raw_response(stream: &mut TcpStream, code: u16, content_type: &str, body: &[u8]) {
+    write_raw_response_via(stream, code, content_type, body, "").await;
+}
+
+/// P2：`via` 非空时附加 `X-RSI-VIA` 头（`narrow` = 局域网窄入口直连，`tunnel` = 经云端隧道）。
+/// 空串 = 不加头（同源直连，桌面主监听器那条路根本不走这里）。
+async fn write_raw_response_via(
+    stream: &mut TcpStream,
+    code: u16,
+    content_type: &str,
+    body: &[u8],
+    via: &str,
+) {
+    let via_hdr = if via.is_empty() {
+        String::new()
+    } else {
+        format!("x-rsi-via: {via}\r\n")
+    };
     let head = format!(
-        "HTTP/1.1 {} {}\r\ncontent-type: {content_type}\r\ncache-control: no-store\r\nx-content-type-options: nosniff\r\nreferrer-policy: no-referrer\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+        "HTTP/1.1 {} {}\r\ncontent-type: {content_type}\r\n{via_hdr}cache-control: no-store\r\nx-content-type-options: nosniff\r\nreferrer-policy: no-referrer\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
         code,
         status_reason(code),
         body.len()
@@ -1561,9 +1873,41 @@ async fn write_raw_response(stream: &mut TcpStream, code: u16, content_type: &st
     let _ = stream.flush().await;
 }
 
+/// P2：这次请求是「经隧道」还是「局域网窄入口直连」——判据是 Host 头是不是公网隧道域名。
+fn via_kind(headers: &[(String, String)], tunnel_hostname: &str, allowlist: &[String]) -> &'static str {
+    let host = headers
+        .iter()
+        .find(|(k, _)| k == "host")
+        .map(|(_, v)| strip_port(v.trim()).to_ascii_lowercase())
+        .unwrap_or_default();
+    if host.is_empty() {
+        return "narrow";
+    }
+    if !tunnel_hostname.is_empty() && host == tunnel_hostname.to_ascii_lowercase() {
+        return "tunnel";
+    }
+    if allowlist.iter().any(|h| h.eq_ignore_ascii_case(&host) && h.contains('.') && !is_ip_literal(&host)) {
+        return "tunnel";
+    }
+    "narrow"
+}
+
+/// IP 字面量（v4/v6）不算隧道域名 —— 局域网直连的 Host 头就是 `192.168.1.9:8725`，
+/// 它同样带 `.`，只按「含点」判会把局域网访问误报成走隧道。
+fn is_ip_literal(host: &str) -> bool {
+    let h = host.trim_start_matches('[').trim_end_matches(']');
+    h.parse::<std::net::Ipv4Addr>().is_ok() || h.parse::<std::net::Ipv6Addr>().is_ok()
+}
+
 async fn write_json_response(stream: &mut TcpStream, code: u16, v: Value) {
     let bytes = serde_json::to_vec(&v).unwrap_or_else(|_| b"{\"ok\":false}".to_vec());
     write_raw_response(stream, code, "application/json; charset=utf-8", &bytes).await;
+}
+
+/// P2：带 `X-RSI-VIA` 的 JSON 响应（窄监听器所有响应都走这条）。
+async fn write_json_via(stream: &mut TcpStream, code: u16, v: Value, via: &str) {
+    let bytes = serde_json::to_vec(&v).unwrap_or_else(|_| b"{\"ok\":false}".to_vec());
+    write_raw_response_via(stream, code, "application/json; charset=utf-8", &bytes, via).await;
 }
 
 fn is_mobile_api_path(route: &str) -> bool {
@@ -1618,12 +1962,14 @@ async fn handle_narrow_conn(mut stream: TcpStream, kernel: Arc<Kernel>) -> Resul
     let head = match parse_http_head(&buf[..head_end]) {
         Ok(h) => h,
         Err((code, msg)) => {
-            write_json_response(&mut stream, code, err_k400(msg)).await;
+            write_json_via(&mut stream, code, err_k400(msg), "narrow").await;
             return Ok(());
         }
     };
     // B1 Host 校验（DNS rebinding 防线）：必须先于任何业务处理。
     let cfg_for_host = current_config();
+    // P2：这条连接是隧道来的还是局域网窄入口直连 —— 后面所有响应都带 X-RSI-VIA。
+    let via = via_kind(&head.headers, &cfg_for_host.tunnel_hostname, &cfg_for_host.host_allowlist);
     let lan_ip = ext_util::lan_ipv4();
     let port_now = running_snapshot().map(|r| r.0).unwrap_or(cfg_for_host.port);
     if !host_allowed_with(
@@ -1633,7 +1979,7 @@ async fn handle_narrow_conn(mut stream: TcpStream, kernel: Arc<Kernel>) -> Resul
         &lan_ip,
         &cfg_for_host.host_allowlist,
     ) {
-        write_json_response(&mut stream, 403, ext_util::err("K403", "Host 不在白名单（本机/局域网/已配置隧道域名），疑似 DNS rebinding")).await;
+        write_json_via(&mut stream, 403, ext_util::err("K403", "Host 不在白名单（本机/局域网/已配置隧道域名），疑似 DNS rebinding"), via).await;
         return Ok(());
     }
     // B1/B3 按路由定体量上限：上传 32MB、语音 24MB，其余 2MB。
@@ -1654,7 +2000,7 @@ async fn handle_narrow_conn(mut stream: TcpStream, kernel: Arc<Kernel>) -> Resul
         } else {
             "请求体超过 2MB 上限"
         };
-        write_json_response(&mut stream, 413, ext_util::err("K413", msg)).await;
+        write_json_via(&mut stream, 413, ext_util::err("K413", msg), via).await;
         return Ok(());
     }
     let read_timeout = if is_upload || is_voice {
@@ -1685,8 +2031,8 @@ async fn handle_narrow_conn(mut stream: TcpStream, kernel: Arc<Kernel>) -> Resul
         }
         if let Some(name) = mobile_static_name(&head.path) {
             match super::read_static_bytes(name) {
-                Some((ct, bytes)) => write_raw_response(&mut stream, 200, ct, &bytes).await,
-                None => write_json_response(&mut stream, 404, ext_util::err("K404", "静态资源不存在")).await,
+                Some((ct, bytes)) => write_raw_response_via(&mut stream, 200, ct, &bytes, via).await,
+                None => write_json_via(&mut stream, 404, ext_util::err("K404", "静态资源不存在"), via).await,
             }
             return Ok(());
         }
@@ -1705,10 +2051,11 @@ async fn handle_narrow_conn(mut stream: TcpStream, kernel: Arc<Kernel>) -> Resul
         let authed = token_matches(&head.headers, &cfg.token)
             || (is_streamish && !q_token.is_empty() && ct_eq(&q_token, &cfg.token));
         if !authed {
-            write_json_response(
+            write_json_via(
                 &mut stream,
                 401,
                 ext_util::err("K401", "token 无效或已重置，请重新扫码配对"),
+                via,
             )
             .await;
             return Ok(());
@@ -1720,44 +2067,46 @@ async fn handle_narrow_conn(mut stream: TcpStream, kernel: Arc<Kernel>) -> Resul
             rate_allow(&mut m, &fp, ext_util::now_ms(), RATE_LIMIT_PER_MIN)
         };
         if !allowed {
-            write_json_response(&mut stream, 429, ext_util::err("K429", "请求过于频繁，请稍后再试")).await;
+            write_json_via(&mut stream, 429, ext_util::err("K429", "请求过于频繁，请稍后再试"), via).await;
             return Ok(());
         }
         // B1 流式端点：窄监听器独占（带鉴权/限流），长连接逐帧 flush。
         if head.path == STREAM_ROUTE && head.method == "GET" {
-            stream_sse(&mut stream, &kernel, &head.query).await;
+            stream_sse(&mut stream, &kernel, &head.query, via).await;
             return Ok(());
         }
         // B1 WebSocket：标准 upgrade 握手，之后与 SSE 同源推送 trace 增量。
         if head.path == WS_ROUTE && head.method == "GET" {
             let has_upgrade = head.headers.iter().any(|(k, v)| k == "upgrade" && v.eq_ignore_ascii_case("websocket"));
             if !has_upgrade {
-                write_json_response(&mut stream, 400, err_k400("缺少 Upgrade: websocket 头")).await;
+                write_json_via(&mut stream, 400, err_k400("缺少 Upgrade: websocket 头"), via).await;
                 return Ok(());
             }
-            stream_ws(&mut stream, &kernel, &head.headers, &head.query).await;
+            stream_ws(&mut stream, &kernel, &head.headers, &head.query, via).await;
             return Ok(());
         }
         let (code, v) = handle_mobile_api(&kernel, &head.method, &head.path, &head.query, &body).await;
-        write_json_response(&mut stream, code, v).await;
+        write_json_via(&mut stream, code, v, via).await;
         return Ok(());
     }
-    write_json_response(&mut stream, 404, ext_util::err("K404", "路径不存在")).await;
+    write_json_via(&mut stream, 404, ext_util::err("K404", "路径不存在"), via).await;
     Ok(())
 }
 
 /// B1 SSE 流式端点：把 `trace.read` 的增量事件按 SSE 帧推给手机端。
 /// 仅在窄监听器内调用（已通过 token + 限流 + Host 校验）。
-async fn stream_sse(stream: &mut TcpStream, kernel: &Arc<Kernel>, query: &str) {
+async fn stream_sse(stream: &mut TcpStream, kernel: &Arc<Kernel>, query: &str, via: &str) {
     use tokio::time::Duration;
     let q = ext_util::parse_query(query);
     let sid = q.get("session").or_else(|| q.get("session_id")).map(String::as_str).unwrap_or("");
     if !ext_util::valid_session_id(sid) {
-        write_json_response(stream, 400, err_k400("session_id 非法或缺失")).await;
+        write_json_via(stream, 400, err_k400("session_id 非法或缺失"), via).await;
         return;
     }
     let mut cursor = q.get("after").and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
-    let head = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream; charset=utf-8\r\ncache-control: no-store\r\nx-accel-buffering: no\r\nconnection: close\r\n\r\n";
+    let head = format!(
+        "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream; charset=utf-8\r\nx-rsi-via: {via}\r\ncache-control: no-store\r\nx-accel-buffering: no\r\nconnection: close\r\n\r\n"
+    );
     if stream.write_all(head.as_bytes()).await.is_err() {
         return;
     }
@@ -1812,6 +2161,7 @@ async fn stream_ws(
     kernel: &Arc<Kernel>,
     headers: &[(String, String)],
     query: &str,
+    via: &str,
 ) {
     use tokio::time::Duration;
     let key = headers
@@ -1820,12 +2170,12 @@ async fn stream_ws(
         .map(|(_, v)| v.trim().to_string())
         .unwrap_or_default();
     if key.is_empty() {
-        write_json_response(stream, 400, err_k400("缺少 Sec-WebSocket-Key")).await;
+        write_json_via(stream, 400, err_k400("缺少 Sec-WebSocket-Key"), via).await;
         return;
     }
     let accept = ws_accept_key(&key);
     let resp = format!(
-        "HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-accept: {accept}\r\n\r\n"
+        "HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-accept: {accept}\r\nx-rsi-via: {via}\r\n\r\n"
     );
     if stream.write_all(resp.as_bytes()).await.is_err() {
         return;
@@ -2206,6 +2556,78 @@ mod tests {
         assert_eq!(sanitize_upload_name("a\"b*.png"), "a_b_.png");
         assert!(UPLOAD_ROUTE == "/api/mobile/upload");
         assert!(MAX_UPLOAD_BYTES > MAX_BODY_BYTES);
+    }
+
+    #[test]
+    fn backoff_plan_is_the_documented_2_4_8_16_30_table() {
+        assert_eq!(backoff_plan(5), vec![2, 4, 8, 16, 30]);
+        assert_eq!(backoff_plan(0), Vec::<u64>::new());
+        assert_eq!(backoff_plan(2), vec![2, 4]);
+        // 要的比表长也只给表里有的，不能凭空造出一个 60 秒。
+        assert_eq!(backoff_plan(99), vec![2, 4, 8, 16, 30]);
+        assert_eq!(TUNNEL_BACKOFF_SECS, [2, 4, 8, 16, 30]);
+    }
+
+    #[test]
+    fn backoff_drive_stops_at_first_success_and_counts_attempts() {
+        // 第 2 次（index 1）成功 → attempts=2、recovered、不放弃。
+        let mut seen: Vec<u32> = Vec::new();
+        let out = backoff_drive(5, |i| {
+            seen.push(i);
+            if i == 1 {
+                Ok(())
+            } else {
+                Err(format!("fail-{i}"))
+            }
+        });
+        assert_eq!(seen, vec![0, 1], "成功后不该再试后面的退避位");
+        assert_eq!(
+            out,
+            BackoffOutcome { attempts: 2, recovered: true, gave_up: false, last_error: None }
+        );
+    }
+
+    #[test]
+    fn backoff_drive_gives_up_after_the_table_is_exhausted() {
+        let mut seen: Vec<u32> = Vec::new();
+        let out = backoff_drive(5, |i| {
+            seen.push(i);
+            Err(format!("boom-{i}"))
+        });
+        assert_eq!(seen, vec![0, 1, 2, 3, 4], "退避位一个不多一个不少");
+        assert_eq!(out.attempts, 5);
+        assert!(!out.recovered);
+        assert!(out.gave_up, "用尽退避表必须给出 gave_up，守护才停手");
+        assert_eq!(out.last_error.as_deref(), Some("boom-4"), "留最后一次错误给 diag");
+    }
+
+    #[test]
+    fn backoff_drive_never_exceeds_the_table_even_if_asked_for_more() {
+        let mut n = 0;
+        let out = backoff_drive(99, |_| {
+            n += 1;
+            Err("x".to_string())
+        });
+        assert_eq!(n, TUNNEL_BACKOFF_SECS.len(), "上限由退避表长度兜住");
+        assert_eq!(out.attempts, TUNNEL_BACKOFF_SECS.len() as u32);
+        assert!(out.gave_up);
+    }
+
+    #[test]
+    fn via_kind_separates_narrow_lan_from_tunnel_host() {
+        let h = |v: &str| vec![("host".to_string(), v.to_string())];
+        let allow = vec!["192.168.1.9".to_string(), "abc.trycloudflare.com".to_string()];
+        // Host 头 == 当前隧道域名 → tunnel。
+        assert_eq!(via_kind(&h("abc.trycloudflare.com"), "abc.trycloudflare.com", &allow), "tunnel");
+        assert_eq!(via_kind(&h("ABC.TryCloudflare.com:443"), "abc.trycloudflare.com", &allow), "tunnel");
+        // 局域网地址 / 回环 / 无 Host → narrow。
+        assert_eq!(via_kind(&h("192.168.1.9:8725"), "abc.trycloudflare.com", &allow), "narrow");
+        assert_eq!(via_kind(&h("127.0.0.1:8725"), "", &allow), "narrow");
+        assert_eq!(via_kind(&[], "abc.trycloudflare.com", &allow), "narrow");
+        // 配置里的域名（allowlist 中含点的那条）也算隧道来路。
+        assert_eq!(via_kind(&h("abc.trycloudflare.com"), "", &allow), "tunnel");
+        // 换了一条隧道（旧域名不在配置里）仍是窄口直连。
+        assert_eq!(via_kind(&h("old.trycloudflare.com"), "abc.trycloudflare.com", &allow), "narrow");
     }
 }
 

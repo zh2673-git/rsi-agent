@@ -383,8 +383,11 @@
           <button type="button" class="mh-btn mh-btn-primary" data-mh-act="fw-ensure">一键放行防火墙</button>
           <button type="button" class="mh-btn" data-mh-act="tunnel-start">一键开启隧道</button>
           <button type="button" class="mh-btn" data-mh-act="tunnel-stop" hidden>停止隧道</button>
+          <button type="button" class="mh-btn" data-mh-act="diag">诊断 503</button>
+          <button type="button" class="mh-btn" data-mh-act="open-components">组件中心（装 cloudflared）</button>
         </div>
         <div class="mh-alert mh-alert-err" data-r="aux-err" hidden></div>
+        <div class="mh-alert" data-r="diag-box" hidden></div>
       </section>
 
       <section class="mh-card">
@@ -510,7 +513,10 @@
     const resp = await fetch(path, opt);
     let data = null;
     try { data = await resp.json(); } catch (_) { data = null; }
-    return { status: resp.status, ok: resp.ok, data };
+    // X-RSI-VIA 是后端加的来路标记：narrow（局域网/本机直连）或 tunnel（经 cloudflared 中继）。
+    // 503 时靠它判断是「中继到本机的隧道断了」还是「本机上游就挂了」。
+    const via = (resp.headers && resp.headers.get && resp.headers.get("X-RSI-VIA")) || "";
+    return { status: resp.status, ok: resp.ok, data, via: String(via || "") };
   }
 
   async function copyText(text) {
@@ -726,7 +732,10 @@
         const srvErr = ref("srv-err");
         if (srvErr) {
           srvErr.hidden = false;
-          srvErr.textContent = "读取状态失败：" + errText(r.data, r.status);
+          // 503 不等于「服务挂了」：按来路（X-RSI-VIA）说清是哪一段断了。
+          srvErr.textContent = r.status === 503
+            ? explain503(r.via, null)
+            : "读取状态失败：" + errText(r.data, r.status);
         }
       }
     } catch (e) {
@@ -886,6 +895,86 @@
     }
   }
 
+  // 503 不是说「服务挂了」，而是「哪一段断了」——via 决定该给哪种人话解释。
+  function explain503(via, diag) {
+    const t = (diag && diag.tunnel) || {};
+    const n = Number(t.restarts || 0);
+    if (via === "tunnel") {
+      if (t.up === false || t.narrow_up === false) {
+        return "手机连上了中继，但中继到本机的隧道断了，正在自动重拉（第 " + n + " 次）。"
+          + (t.last_error ? "上次失败原因：" + t.last_error : "")
+          + " 等十几秒再刷新；重拉 5 次仍失败就要在电脑上重新点一次「一键开启隧道」。";
+      }
+      return "手机连上了中继，但本机上游这次没应答（窄监听器可能刚重启）。稍等几秒再试。";
+    }
+    return "手机打不通本机的手机服务。请确认电脑上「窄监听服务」是启动状态、端口与二维码一致，"
+      + "并且 Windows 防火墙已放行（点上面的「一键放行防火墙」）。";
+  }
+
+  function renderDiag(diag, via) {
+    const box = ref("diag-box");
+    if (!box) return;
+    if (!diag || diag.ok === false) {
+      box.hidden = false;
+      box.textContent = "诊断失败：" + errText(diag, 0);
+      return;
+    }
+    const t = diag.tunnel || {};
+    const cf = diag.cloudflared || {};
+    const up = diag.upstream || {};
+    const backoff = Array.isArray(diag.backoff) ? diag.backoff.join("s → ") + "s" : "";
+    const parts = [];
+    parts.push("来路（X-RSI-VIA）：" + (via || "narrow"));
+    parts.push("隧道：" + (t.up ? "运行中" : "未运行")
+      + (t.url ? " · " + t.url : "")
+      + " · 已重拉 " + Number(t.restarts || 0) + " 次"
+      + (t.narrow_up === false ? " · 窄口未通" : ""));
+    if (t.last_error) parts.push("最近错误：" + t.last_error);
+    parts.push("cloudflared：" + (cf.state || "missing")
+      + (cf.version ? " v" + cf.version : "")
+      + (cf.path ? " · " + cf.path : ""));
+    parts.push("本机上游：" + (up.host || "127.0.0.1") + ":" + Number(up.port || 0)
+      + (up.reachable ? " 可达" : " 不可达"));
+    if (backoff) parts.push("重拉退避表：" + backoff + "（最多 " + (diag.backoff || []).length + " 次）");
+    parts.push(explain503(via, diag));
+    box.hidden = false;
+    box.textContent = parts.join("\n");
+    box.style.whiteSpace = "pre-line";
+  }
+
+  async function doDiag() {
+    const r = await api("/api/mobile/diag", "GET");
+    if (r.ok && r.data && r.data.ok !== false) {
+      renderDiag(r.data, r.via);
+      return;
+    }
+    // diag 自己 503（隧道断着）时也给出解释，不要静默。
+    const box = ref("diag-box");
+    if (box) {
+      box.hidden = false;
+      box.style.whiteSpace = "pre-line";
+      box.textContent = explain503(r.via, null) + "\n（诊断接口 HTTP " + r.status + "）";
+    }
+    toast("诊断请求失败：" + errText(r.data, r.status), true);
+  }
+
+  function openComponents() {
+    closeModal();
+    setTimeout(() => {
+      try {
+        if (window.RSI_Hub && typeof window.RSI_Hub.openExternalTab === "function") {
+          window.RSI_Hub.openExternalTab("components");
+          return;
+        }
+        if (window.RSI_Hub && typeof window.RSI_Hub.open === "function") {
+          window.RSI_Hub.open("external", "components");
+          return;
+        }
+      } catch (_) {}
+      toast("打开组件中心失败：请手动点右上角「扩展 → 组件中心」装 cloudflared", true);
+    }, 60);
+  }
+
   function openImSettings() {
     closeModal();
     setTimeout(() => {
@@ -1010,6 +1099,14 @@
           break;
         case "tunnel-stop":
           doTunnelStop();
+          break;
+        case "diag": {
+          // 503 时才需要诊断：点一次就把 diag 与来路一起摊开。
+          doDiag().catch((e) => toast("诊断失败：" + (e && e.message ? e.message : e), true));
+          break;
+        }
+        case "open-components":
+          openComponents();
           break;
         default:
           break;
