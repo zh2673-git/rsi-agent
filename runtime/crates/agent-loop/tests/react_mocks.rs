@@ -194,6 +194,24 @@ fn tool_call_resp(calls: Value) -> Value {
     json!({"ok": true, "content": null, "tool_calls": calls, "model": "mock", "finish_reason": "tool_calls"})
 }
 
+/// env 尾消息（P0 prompt caching 0.3.6）：chat.rs 把它作为**独立尾消息**注入
+/// （`plan_with_retry(..., None, env_tail.as_ref())`），位置在 tool 观察之后。
+/// 于是 `msgs.last()` 拿到的是一条 role=user 的「环境上下文」，而不是工具观察——
+/// 所有「读观察内容」的断言都必须跳过它，否则取到的是环境噪声。
+fn is_env_tail(m: &Value) -> bool {
+    m["role"] == json!("user")
+        && m["content"].as_str().map(|s| s.starts_with("[环境上下文")).unwrap_or(false)
+}
+
+/// 最近一条 tool 观察（跳过 env 尾消息）；没有 tool 观察时回退到最后一条。
+fn last_tool_msg(msgs: &[Value]) -> &Value {
+    msgs.iter()
+        .rev()
+        .find(|m| m["role"] == json!("tool"))
+        .or_else(|| msgs.last())
+        .expect("messages 非空")
+}
+
 // ---- 用例 -------------------------------------------------------------------
 
 #[tokio::test]
@@ -546,6 +564,11 @@ async fn react_executes_tool_call_and_feeds_observation() {
 async fn react_reaches_max_rounds_and_returns_error_payload() {
     // LLM 每轮都要求调工具 → 轮次耗尽 → 最后一轮无工具仍要工具 → 错误 payload
     let _env_guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner()); // 隐式依赖 env 缺省（token 闸禁用）
+    // 环境隔离（实测）：宿主进程 env 里的 MAX_ROUNDS=2000 / NO_PROGRESS_REPEAT_LIMIT=4 会被
+    // AgentLoopConfig::from_env 采纳，覆盖 agent_loop(2) 构造参数——用例于是跑成
+    // 「同参重复 4 次 → K502/no_progress」，考不到本用例要考的「轮次耗尽」出口。
+    // 本用例考轮次耗尽，必须让这两项回到缺省（base=2、熔断不触发）。
+    let _env_pin = EnvGuard::clean(&["MAX_ROUNDS", "NO_PROGRESS_REPEAT_LIMIT"]);
     let kernel = boot(vec![
         mock_memory(Arc::new(Mutex::new(vec![]))),
         mock_llm(vec![tool_call_resp(json!([{"id": "c", "name": "calculator", "arguments": {}}]))]),
@@ -554,8 +577,8 @@ async fn react_reaches_max_rounds_and_returns_error_payload() {
     ])
     .await;
     let r = chat(&kernel, "loop forever").await;
-    assert_eq!(r["ok"], json!(false));
-    assert!(r["error"]["message"].as_str().unwrap().contains("max_rounds"));
+    assert_eq!(r["ok"], json!(false), "{r}");
+    assert!(r["error"]["message"].as_str().unwrap().contains("max_rounds"), "{r}");
 }
 
 #[tokio::test]
@@ -627,14 +650,14 @@ async fn task_delegates_and_denies_nesting() {
     // 调用顺序：父 r1 → 子 r1 → 子 r2 → 父 r2
     assert_eq!(calls.len(), 4, "llm 调用次数: {}", calls.len());
     // 子 r2 的最后一条消息应是嵌套拒绝的观察
-    let sub_r2_last = calls[2].last().unwrap();
+    let sub_r2_last = last_tool_msg(&calls[2]);
     assert_eq!(sub_r2_last["role"], json!("tool"), "子 r2 观察: {sub_r2_last}");
     assert!(
         sub_r2_last["content"].as_str().unwrap().contains("不支持嵌套委派"),
         "嵌套拒绝应回喂子代理: {sub_r2_last}"
     );
     // 父 r2 的观察应含子代理最终答案
-    let parent_r2_last = calls[3].last().unwrap();
+    let parent_r2_last = last_tool_msg(&calls[3]);
     assert!(
         parent_r2_last["content"].as_str().unwrap().contains("SUB-ANSWER"),
         "task 结果应含子代理答案: {parent_r2_last}"
@@ -651,9 +674,17 @@ async fn concurrent_top_level_chats_both_can_delegate() {
     // 末条为 tool 观察 → 收敛；含任务标记 → 子代理收敛；否则 → 委派 task。
     let llm = MockPlugin::simple("llm-adapter", &["llm.chat"], move |env| {
         let msgs = env.payload.get("messages").and_then(|m| m.as_array()).cloned().unwrap_or_default();
-        let last_role = msgs.last().and_then(|m| m["role"].as_str()).unwrap_or("");
+        // 末条「真」消息（跳过 env 尾消息）是 tool 观察 → 收敛。
+        // 用 msgs.last() 会取到 chat.rs 追加的环境上下文（role=user），
+        // 于是这个 mock 永远看不见观察、无限委派 task（同参重复 4 次还会撞无进展熔断）。
+        let tail_is_tool = msgs
+            .iter()
+            .rev()
+            .find(|m| !is_env_tail(m))
+            .map(|m| m["role"] == json!("tool"))
+            .unwrap_or(false);
         let joined: String = msgs.iter().filter_map(|m| m["content"].as_str()).collect::<Vec<_>>().join("\n");
-        if last_role == "tool" {
+        if tail_is_tool {
             json!({"ok": true, "content": "got: SUB-DONE", "tool_calls": [], "model": "mock", "finish_reason": "stop"})
         } else if joined.contains("SUB-TASK-MARKER") {
             json!({"ok": true, "content": "SUB-DONE", "tool_calls": [], "model": "mock", "finish_reason": "stop"})
@@ -1243,8 +1274,8 @@ async fn batched_tool_calls_run_concurrently() {
         Box::pin(async move {
             match payload.get("op").and_then(|v| v.as_str()) {
                 Some("list") => json!({"ok": true, "tools": [
-                    {"name": "slow_a", "description": "slow", "parameters": {}},
-                    {"name": "slow_b", "description": "slow", "parameters": {}}
+                    {"name": "read_file", "description": "slow", "parameters": {}},
+                    {"name": "grep", "description": "slow", "parameters": {}}
                 ]}),
                 Some("call") => {
                     let cur = a.fetch_add(1, Ordering::SeqCst) + 1;
@@ -1259,9 +1290,11 @@ async fn batched_tool_calls_run_concurrently() {
     });
     let captured = Arc::new(Mutex::new(Vec::<Vec<Value>>::new()));
     let llm_script = vec![
+        // 并发批只在只读工具上成立（chat.rs:1687 按 is_read_only_tool 成批 join_all；
+        // 写类工具必须串行）。故两次调用取 read_file / grep，语义仍是「同一轮两个调用。」
         tool_call_resp(json!([
-            {"id": "c1", "name": "slow_a", "arguments": {}},
-            {"id": "c2", "name": "slow_b", "arguments": {}}
+            {"id": "c1", "name": "read_file", "arguments": {}},
+            {"id": "c2", "name": "grep", "arguments": {}}
         ])),
         json!({"ok": true, "content": "both done", "tool_calls": [], "model": "mock", "finish_reason": "stop"}),
     ];
@@ -1282,8 +1315,8 @@ async fn batched_tool_calls_run_concurrently() {
     // 顺序与对应关系不变：steps 按声明顺序；回喂 tool 消息 tool_call_id 对应 c1, c2
     let steps = r["steps"].as_array().expect("steps");
     assert_eq!(steps.len(), 2);
-    assert_eq!(steps[0]["tool"], json!("slow_a"));
-    assert_eq!(steps[1]["tool"], json!("slow_b"));
+    assert_eq!(steps[0]["tool"], json!("read_file"));
+    assert_eq!(steps[1]["tool"], json!("grep"));
     let cap = captured.lock().unwrap();
     let tool_msgs: Vec<&Value> = cap[1].iter().filter(|x| x["role"] == json!("tool")).collect();
     assert_eq!(tool_msgs.len(), 2, "{:?}", cap[1]);
@@ -1336,7 +1369,7 @@ async fn subagent_failure_error_message_is_slim() {
 
     // 父 r2 的 tool 观察应含瘦身后的人类可读原因，且无响应 JSON 残渣
     let cap = captured.lock().unwrap();
-    let parent_r2_last = cap[2].last().unwrap();
+    let parent_r2_last = last_tool_msg(&cap[2]);
     let content = parent_r2_last["content"].as_str().unwrap();
     assert!(content.contains("子代理失败: provider down"), "{content}");
     assert!(!content.contains("finish_reason"), "不得内嵌整个响应 JSON: {content}");
@@ -1439,7 +1472,7 @@ async fn subagent_paused_becomes_needs_input_not_failure() {
 
     let cap = captured.lock().unwrap();
     assert_eq!(cap.len(), 3, "父r1 / 子r1(暂停) / 父r2: {}", cap.len());
-    let obs = cap[2].last().unwrap();
+    let obs = last_tool_msg(&cap[2]);
     let content = obs["content"].as_str().unwrap();
     assert!(content.contains("SUBAGENT_NEEDS_INPUT"), "父的观察必须带码: {content}");
     assert!(content.contains("要 A 还是 B？"), "子代理的问题必须回到父这里: {content}");
@@ -1968,7 +2001,7 @@ async fn subagent_inherits_remaining_token_budget() {
     // 父 r2 的 tool 观察应含子代理的预算耗尽原因（说明子链确实被继承预算截停）
     let cap = captured.lock().unwrap();
     assert_eq!(cap.len(), 3, "llm 调用 = 父r1 + 子r1 + 父r2: {}", cap.len());
-    let parent_r2_last = cap[2].last().unwrap();
+    let parent_r2_last = last_tool_msg(&cap[2]);
     let content = parent_r2_last["content"].as_str().unwrap();
     assert!(content.contains("子代理失败"), "{content}");
     assert!(content.contains("预算耗尽"), "子代理失败原因应说明是预算耗尽: {content}");

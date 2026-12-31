@@ -167,7 +167,11 @@ pub async fn spawn_python(
         .env("PYTHONPATH", kernel_repo().join("bindings").join("python"))
         // 关键：stderr 落 null。否则测试 panic 泄漏的 guest 会继承测试进程的 stderr
         // 管道，cargo 等待管道 EOF 导致整次测试永不退出。
-        .stderr(std::process::Stdio::null());
+        .stderr(std::process::Stdio::null())
+        // 孤儿回收（产品侧同款，见 host/src/spawn.rs:99）：ProcessPlugin 被 drop（用例
+        // 结束或 panic）时连同子进程一起杀掉。没有它时 guest 会继续活着并持有 stdout
+        // 写端，cargo 等不到管道 EOF，整包测试跑完也不退出。
+        .kill_on_drop(true);
     for (k, v) in extra_env {
         cmd.env(k, v);
     }
@@ -183,7 +187,9 @@ pub async fn spawn_node_ts(
     let mut cmd = Command::new(node);
     cmd.arg("--experimental-strip-types")
         .arg(script)
-        .stderr(std::process::Stdio::null());
+        .stderr(std::process::Stdio::null())
+        // 孤儿回收（同 spawn_python；产品侧 host/src/spawn.rs:99 已有）。
+        .kill_on_drop(true);
     for (k, v) in extra_env {
         cmd.env(k, v);
     }

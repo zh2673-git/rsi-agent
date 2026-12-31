@@ -34,7 +34,21 @@ async fn tools_list_files_and_guard_roundtrip() {
     }
     let ws = std::env::temp_dir().join(format!("react-tools-e2e-{}-{}", std::process::id(), nanos()));
     std::fs::create_dir_all(&ws).unwrap();
-    let kernel = spawn_tools(&[("WORKSPACE_ROOT", ws.to_string_lossy().into_owned())]).await;
+    // 越界拦截用例要验 fail-closed，且必须与宿主环境隔离——否则测的是宿主配置而不是守卫：
+    //  (1) files.py::_guard 默认「目录免打扰自动授权」（WORKSPACE_AUTO_GRANT 默认 1，越界目录会
+    //      被自动授权并写进 config.json tools.extra_dirs）→ ../escape.txt 会成功。故 pin 关闭。
+    //  (2) 宿主 env 里带着 CONFIG_FILE（指向真实实例 config.json，其中 tools.extra_dirs 已含
+    //      %TEMP%——历史自动授权的遗留）与 WORKSPACE_EXTRA_DIRS → 逃逸用例的上级 temp 目录
+    //      本来就在授权列表内，改成 CONFIG_FILE 落到本用例的临时工作区（不存在即无额外目录）、
+    //      WORKSPACE_EXTRA_DIRS 清空，用例才自洽。
+    let no_cfg = ws.join("config.json").to_string_lossy().into_owned();
+    let kernel = spawn_tools(&[
+        ("WORKSPACE_ROOT", ws.to_string_lossy().into_owned()),
+        ("WORKSPACE_AUTO_GRANT", "0".into()),
+        ("CONFIG_FILE", no_cfg),
+        ("WORKSPACE_EXTRA_DIRS", String::new()),
+    ])
+    .await;
 
     // list：默认 7 件
     let r = kernel.dispatch(Envelope::new(tools_id(), json!({"op": "list"}))).await.expect("list");
@@ -146,7 +160,9 @@ async fn tools_enabled_scope_filters_list_and_call() {
         .iter()
         .map(|t| t["name"].as_str().unwrap().to_string())
         .collect();
-    assert_eq!(names, vec!["read_file", "bash"], "未授权工具 Schema 不可见: {names:?}");
+    // list 按工具名排序输出（tools_plugin.py: for name, spec in sorted(pool.items())），
+    // 故期望顺序为 sorted 口径；未授权工具仍不可见。
+    assert_eq!(names, vec!["bash", "read_file"], "未授权工具 Schema 不可见: {names:?}");
 
     let r = kernel
         .dispatch(Envelope::new(tools_id(), json!({"op": "call", "name": "write_file", "args": {"path": "x", "content": "x"}})))
