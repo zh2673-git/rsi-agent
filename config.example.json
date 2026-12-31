@@ -70,5 +70,11 @@
       "curl -s http://127.0.0.1:8710/api/instances",
       "curl -s -X POST http://127.0.0.1:8710/api/instances"
     ]
+  },
+  "net": {
+    "proxy": "auto",
+    "no_proxy": "127.0.0.1,localhost",
+    "npm_registry": "https://registry.npmjs.org",
+    "timeout_secs": 120
   }
 }

@@ -11,6 +11,7 @@ pub mod groups;
 pub mod heal;
 pub mod instances;
 pub mod manifests;
+pub mod net;
 pub mod outbox;
 pub mod spawn;
 pub mod web;

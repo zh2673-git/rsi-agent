@@ -961,6 +961,29 @@ pub fn apply_config_file_to_env() -> usize {
             }
         }
     }
+    // 网络（net 段）：代理 / 镜像 / 超时 → NET_* env。与 media/voice 同款持久通道
+    // （改后重启 host 生效）。只下发显式写了的值——`proxy` 缺省 `auto` 表示「沿用进程
+    // 已有代理」，此处不下发任何代理变量，**不改变现有行为**；真正的下发动作在
+    // net.rs::proxy_env()（按 config 现读，供 spawn 联网子进程时注入）。
+    if let Some(net) = cfg.get("net").filter(|v| v.is_object()) {
+        for (key, env) in [
+            ("proxy", "NET_PROXY"),
+            ("no_proxy", "NET_NO_PROXY"),
+            ("npm_registry", "NET_NPM_REGISTRY"),
+            ("timeout_secs", "NET_TIMEOUT_SECS"),
+        ] {
+            if let Some(v) = net.get(key) {
+                let s = match v {
+                    Value::String(s) => s.trim().to_string(),
+                    Value::Null => continue,
+                    other => other.to_string(),
+                };
+                if !s.is_empty() {
+                    set(env, s);
+                }
+            }
+        }
+    }
     // embedding（RAG 底座）：embedding 段 → EMBEDDING_* env，与 media 段同构。
     // 技能脚本（bash 调的 python）与 llm-adapter guest 都经 env 读取，故同走持久通道
     // ——改后需重启 host。空串不覆盖（沿用 media 语义：留空 = 保持现状）。

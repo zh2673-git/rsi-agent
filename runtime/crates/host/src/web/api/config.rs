@@ -331,6 +331,64 @@ fn voice_config_view(cfg: &Value) -> Value {
     Value::Object(out)
 }
 
+/// net 段回显视图（GET /api/config）：代理 / 镜像 / 超时。
+/// 缺省一律回 `net::net_defaults()` 的形态（`proxy: "auto"` 等），前端不必判空。
+fn net_config_view(cfg: &Value) -> Value {
+    let def = crate::net::net_defaults();
+    let sec = cfg.get("net");
+    let pick = |field: &str| -> Value {
+        sec.and_then(|s| s.get(field))
+            .filter(|v| !v.is_null())
+            .cloned()
+            .unwrap_or_else(|| def.get(field).cloned().unwrap_or(Value::Null))
+    };
+    let proxy = pick("proxy");
+    // proxy 模式归一：auto/off 或一条手填 URL；回给前端 `proxy_mode` 便于选择器直接选中。
+    let mode = match proxy.as_str().map(str::trim).unwrap_or("auto") {
+        "" | "auto" => "auto",
+        "off" | "none" | "disabled" | "0" | "false" => "off",
+        _ => "manual",
+    };
+    json!({
+        "proxy_mode": mode,
+        "proxy": proxy,
+        "no_proxy": pick("no_proxy"),
+        "npm_registry": pick("npm_registry"),
+        "timeout_secs": pick("timeout_secs"),
+        // 生效值（当前进程环境里实际有代理没代理），「测试连接」与排障都用得上。
+        "env_proxy_active": crate::net::proxy_env().into_iter().find(|(k, _)| k == "HTTPS_PROXY").is_some(),
+    })
+}
+
+/// net 段校验：proxy 只能是 auto|off 或 http(s):// 地址；npm_registry 非空须 http(s)://；
+/// timeout_secs 须为正整数。
+fn validate_net(net: &Value) -> Result<(), String> {
+    let Some(sec) = net.as_object() else { return Ok(()) };
+    if let Some(v) = sec.get("proxy").and_then(Value::as_str) {
+        let s = v.trim();
+        let low = s.to_ascii_lowercase();
+        let keyword = matches!(low.as_str(), "" | "auto" | "off" | "none" | "disabled");
+        if !keyword && !s.starts_with("http://") && !s.starts_with("https://") && !s.starts_with("socks5://") {
+            return Err("net.proxy 只能是 auto | off 或 http:// / https:// / socks5:// 地址".to_string());
+        }
+    }
+    if let Some(v) = sec.get("npm_registry").and_then(Value::as_str) {
+        let s = v.trim();
+        if !s.is_empty() && !s.starts_with("http://") && !s.starts_with("https://") {
+            return Err("net.npm_registry 需以 http:// 或 https:// 开头".to_string());
+        }
+    }
+    if let Some(v) = sec.get("timeout_secs") {
+        let ok = v.as_u64().map(|n| n >= 1).unwrap_or_else(|| {
+            v.as_str().map(|s| s.trim().parse::<u64>().map(|n| n >= 1).unwrap_or(false)).unwrap_or(false)
+        });
+        if !ok && !v.is_null() {
+            return Err("net.timeout_secs 需为 ≥1 的整数（秒）".to_string());
+        }
+    }
+    Ok(())
+}
+
 /// voice 段校验：引擎只能 auto|local|cloud；cloud_base_url 非空须 http(s)://。
 fn validate_voice(voice: &Value) -> Result<(), String> {
     let Some(sec) = voice.as_object() else { return Ok(()) };
@@ -541,6 +599,7 @@ pub(crate) async fn get_config(stream: &mut TcpStream, kernel: &Kernel) -> anyho
                 "agent": agent_config_view(),
                 "media": media_config_view(&cfg),
                 "voice": voice_config_view(&cfg),
+                "net": net_config_view(&cfg),
                 "external_channels": external_channels_view(&cfg),
                 "instance_name": std::env::var("REACT_INSTANCE_NAME").unwrap_or_default(),
             },
@@ -613,11 +672,14 @@ pub(crate) async fn put_config(stream: &mut TcpStream, kernel: &Kernel, body: &[
     let mcp_servers = req.get("mcp_servers").filter(|v| v.is_object());
     // external_channels：通用外部通道配置段（IM 网关等消费方使用），只落盘不热应用。
     let external_channels = req.get("external_channels").filter(|v| v.is_object());
-    if llm.is_none() && tools.is_none() && agent.is_none() && mcp_servers.is_none() && media.is_none() && external_channels.is_none() && voice.is_none() {
+    // 网络（net 段）：代理 / 镜像 / 超时。只落盘，净下发由 net.rs 在 spawn 联网子进程时
+    // 现读 config 完成（改后需重启 host 生效）。
+    let net = req.get("net").filter(|v| v.is_object());
+    if llm.is_none() && tools.is_none() && agent.is_none() && mcp_servers.is_none() && media.is_none() && external_channels.is_none() && voice.is_none() && net.is_none() {
         return json_resp(
             stream,
             400,
-            bad_request("body 需含 llm / tools / agent / mcp_servers / media / external_channels / voice 对象", None),
+            bad_request("body 需含 llm / tools / agent / mcp_servers / media / external_channels / voice / net 对象", None),
         )
         .await;
     }
@@ -818,6 +880,31 @@ pub(crate) async fn put_config(stream: &mut TcpStream, kernel: &Kernel, body: &[
             }
         }
         cfg["voice"] = cur;
+    }
+    // net 段 merge（网络）：先校验（proxy 三态 / registry 形态 / 超时正整数）再逐字段替换
+    // （空串/null 不覆盖既有值——与 voice/media 同规则）。
+    if let Some(net) = net.and_then(|v| v.as_object().cloned()) {
+        if let Err(msg) = validate_net(&json!(net)) {
+            return json_resp(
+                stream,
+                400,
+                json!({"ok": false, "error": {"code": "K400", "message": msg}}),
+            )
+            .await;
+        }
+        let mut cur = cfg.get("net").cloned().unwrap_or_else(|| json!({}));
+        if cur.as_object().is_none() {
+            cur = json!({});
+        }
+        if let Some(dst) = cur.as_object_mut() {
+            for (k, v) in net {
+                let empty = v.as_str().map(|s| s.trim().is_empty()).unwrap_or(false);
+                if !v.is_null() && !empty {
+                    dst.insert(k.clone(), v.clone());
+                }
+            }
+        }
+        cfg["net"] = cur;
     }
     // media 段 merge（PLAN §九）：先宽松校验（url 形态/字符串类型），再逐字段替换
     // （null/空串不覆盖既有值——与 llm「留空不修改」同规则；清除配置请直接编辑 config.json）。

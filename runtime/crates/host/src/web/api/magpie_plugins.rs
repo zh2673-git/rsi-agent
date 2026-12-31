@@ -93,7 +93,13 @@ fn find_magpie() -> Option<PathBuf> {
 
 async fn run_magpie(exe: &Path, args: &[&str], timeout_secs: u64) -> super::super::ext_util::ProcOut {
     let owned: Vec<String> = args.iter().map(|s| s.to_string()).collect();
-    run_proc(&exe.to_string_lossy(), &owned, None, &[], timeout_secs).await
+    // T-20261231-06：宿主不读 WinINet，子进程继承不到系统代理——统一从 config 的 net 段取
+    // 代理变量注入；`plugin add` / `plugin update` 要联网拉 npm 包，另加 npm_config_* 三个键。
+    let mut envs = crate::net::proxy_env();
+    if matches!(args.first(), Some(&"plugin")) && matches!(args.get(1), Some(&"add") | Some(&"update")) {
+        envs.extend(crate::net::npm_env());
+    }
+    run_proc(&exe.to_string_lossy(), &owned, None, &envs, timeout_secs).await
 }
 
 /// 从 spec（如 `@scope/name@latest`、`foo@0.1.0`）提取裸包名。
@@ -977,6 +983,30 @@ pub(crate) async fn magpie_plugins_action(stream: &mut TcpStream, kernel: &Kerne
         } else {
             stdout_tail.trim().chars().take(300).collect::<String>()
         };
+        // T-20261231-06：联网动作（add/update）失败一律归类为 dns/tls/404/timeout，
+        // 返回 K425 结构化错误，绝不把几百行 stderr 原样甩给前端（截尾进 error.detail）。
+        if matches!(action.as_str(), "add" | "update") {
+            let blob = format!("{}\n{}\n{}", out.stderr, out.stdout, out.error.clone().unwrap_or_default());
+            let kind = crate::net::classify_error(&blob);
+            let kind = if out.timed_out { "timeout" } else { kind };
+            return json_resp(
+                stream,
+                200,
+                json!({
+                    "ok": false,
+                    "action": action,
+                    "message": crate::net::reason_text(kind),
+                    "output": stdout_tail,
+                    "error": {
+                        "code": "K425",
+                        "reason": kind,
+                        "message": crate::net::reason_text(kind),
+                        "detail": crate::net::tail_for_detail(&format!("{}\n{}", out.stderr, out.stdout), 12, 600),
+                    },
+                }),
+            )
+            .await;
+        }
         return json_resp(stream, 200, json!({"ok": false, "action": action, "message": reason, "output": stdout_tail})).await;
     }
 

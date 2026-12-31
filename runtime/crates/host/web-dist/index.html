@@ -386,6 +386,28 @@
         <p class="hint" style="margin-top:-2px">写进 JSON 请求体的 <code>voice</code>。<b>各站写法不同，不能只填短名</b>：OpenAI 用 <code>alloy</code> / <code>echo</code> / <code>fable</code> / <code>nova</code> / <code>onyx</code> / <code>shimmer</code>；硅基流动的 voice 必须带模型前缀，形如 <code>FunAudioLLM/CosyVoice2-0.5B:alex</code>（: 后面是音色名，如 alex / anna / bella / benjamin）。<b>留空 = 站点默认</b>。</p>
         <div class="row"><button class="btn" id="voice-save">保存</button><span class="flash" id="voice-flash"></span></div>
       </div>
+      <!-- 网络（net 段）：所有联网子进程（Magpie 插件下载 / bun / npm / 技能下载）共用一份代理与镜像。
+           独立节点 + 独立脚本 vendor/app-net.js（不改动上面的既有节点与既有函数）。 -->
+      <div class="poolhead collapsible" id="net-head"><span class="chev"></span><span class="plabel">网络（代理 / 镜像）</span><span class="pcnt" id="net-cnt"></span></div>
+      <div class="poolbody" id="sec-net">
+        <p class="hint">宿主 spawn 的联网子进程（Magpie 插件下载、bun、npm、技能安装）<b>只认 <code>HTTP_PROXY</code>/<code>HTTPS_PROXY</code></b>，Windows 的「系统代理」对它们不可见——这就是「浏览器能开、这里还是超时」的原因。这一格给它们统一配代理与 npm 镜像。保存后需<b>重启 host</b> 生效。</p>
+        <div class="field"><label>代理模式</label>
+          <select id="net-proxy-mode" style="flex:1">
+            <option value="auto">auto（沿用环境变量里的代理，没有就不走代理 = 与原来一致）</option>
+            <option value="off">off（一律不走代理）</option>
+            <option value="manual">手填（下面填代理地址）</option>
+          </select>
+        </div>
+        <div class="field"><label>代理地址</label><input id="net-proxy-url" placeholder="http://127.0.0.1:7890（仅「手填」模式生效）"></div>
+        <p class="hint" style="margin-top:-2px">只填<b>主机:端口</b>形式的代理地址（<code>http://</code> / <code>https://</code> / <code>socks5://</code> 开头）。<b>不要在代理地址里写账号密码</b>——它明文落 config.json。</p>
+        <div class="field"><label>不走代理的地址 no_proxy</label><input id="net-no-proxy" placeholder="127.0.0.1,localhost"></div>
+        <p class="hint" style="margin-top:-2px">逗号分隔。回环地址永远不该绕代理，<b>留空 = 127.0.0.1,localhost</b>。</p>
+        <div class="field"><label>npm 镜像地址</label><input id="net-registry" placeholder="https://registry.npmjs.org"></div>
+        <p class="hint" style="margin-top:-2px">插件/依赖安装走这个源（写成 <code>npm_config_registry</code> 下发给子进程）。官方源 <code>https://registry.npmjs.org</code>；国内可换 <code>https://registry.npmmirror.com</code>（镜像上缺包会直接 404，不代表网络不通）。</p>
+        <div class="field"><label>联网超时（秒）</label><input id="net-timeout" type="number" min="1" placeholder="120"></div>
+        <div class="row"><button class="btn" id="net-save">保存</button><button class="btn ghost" id="net-test">测试连接</button><span class="flash" id="net-flash"></span><span class="flash" id="net-conn-flash"></span></div>
+        <p class="hint" style="margin-top:-2px" id="net-status">检测中…</p>
+      </div>
     </div>
     <div id="tab-tools" hidden>
       <p class="hint">勾选启用工具（整体替换白名单，保存即热生效）；点击条目展开配置详情，再点收起。三池组头可整体收起/展开；「MCP 外接」各服务组内含工具勾选与 API Key 配置。</p>
@@ -648,5 +670,7 @@
 <script src="/vendor/app-mobile-hub.js" defer></script>
 <script src="/vendor/hub-plugins.js" defer></script>
 <script src="/vendor/orca-hub.js" defer></script>
+<!-- 网络设置小区（net 段）：独立脚本，只读写 #sec-net，不改既有函数。 -->
+<script src="/vendor/app-net.js" defer></script>
 </body>
 </html>

@@ -582,9 +582,9 @@ mod tests {
         assert_eq!(spec.node_id, "react-agent");
         assert_eq!(spec.max_total_inflight, 32);
         assert_eq!(spec.max_rounds, cfg.max_rounds);
-        // 注册顺序与改造前一致
+        // 注册顺序与改造前一致（voice 由 runtime/plugins/voice/plugin.json 按 order=50 自发现排在最后）
         let ids: Vec<&str> = spec.plugins.iter().map(|p| p.id.as_str()).collect();
-        assert_eq!(ids, ["memory", "llm-adapter", "tools", "assets"]);
+        assert_eq!(ids, ["memory", "llm-adapter", "tools", "assets", "voice"]);
         // 关键语义：llm/tools 并发；assets 可选；只有 tools 走 bash 沙箱
         assert!(spec.plugins[1].concurrent);
         assert!(spec.plugins[2].concurrent);
