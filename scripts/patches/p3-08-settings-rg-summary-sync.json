@@ -1,0 +1,8 @@
+{
+ "id": "p3-08-settings-rg-summary-sync",
+ "description": "app-settings.js：rgLoad 拿到组数后同步刷新那行摘要",
+ "file": "runtime/crates/host/web-dist/vendor/app-settings.js",
+ "anchor_file": "blocks/p3-08-settings-rg-summary-sync-anchor.txt",
+ "patch_file": "blocks/p3-08-settings-rg-summary-sync-patch.txt",
+ "applied_marker": "// 组数变了，设置页那行摘要跟着变"
+}

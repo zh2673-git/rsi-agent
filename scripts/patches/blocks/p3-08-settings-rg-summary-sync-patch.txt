@@ -1,0 +1,2 @@
+$("rg-cnt").textContent = `${c.visible ?? 0} 组${c.removed ? `（${c.removed} 个已移除）` : ""}`;
+    updateRgSummary();  // 组数变了，设置页那行摘要跟着变

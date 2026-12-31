@@ -1,0 +1,8 @@
+{
+ "id": "p3-06-index-rg-summary",
+ "description": "设置→大模型：路由组面板收成一行只读摘要的容器",
+ "file": "runtime/crates/host/web-dist/index.html",
+ "anchor_file": "blocks/p3-06-index-rg-summary-anchor.txt",
+ "patch_file": "blocks/p3-06-index-rg-summary-patch.txt",
+ "applied_marker": "id=\"rg-summary\""
+}

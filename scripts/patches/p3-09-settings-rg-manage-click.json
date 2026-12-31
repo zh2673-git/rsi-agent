@@ -1,0 +1,8 @@
+{
+ "id": "p3-09-settings-rg-manage-click",
+ "description": "app-settings.js：「管理路由组 →」复用既有跳转处理器，扩选择器",
+ "file": "runtime/crates/host/web-dist/vendor/app-settings.js",
+ "anchor_file": "blocks/p3-09-settings-rg-manage-click-anchor.txt",
+ "patch_file": "blocks/p3-09-settings-rg-manage-click-patch.txt",
+ "applied_marker": "#rg-manage"
+}

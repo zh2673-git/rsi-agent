@@ -1164,10 +1164,24 @@ $("llm-base").addEventListener("change", () => {
 // 路由组（auto/*）归属：它们是**本地网关内部**的组，不是 host 的 provider 配置，
 // 所以整块只在 base_url 指向回环网关时出现（与 #upstream-field 同一判据）。
 // 切到 DeepSeek 直连时自动收起，避免「文本模型」栏里挂着一块与当前站点无关的网关内容。
+let rgUpstreamOn = false;
+// P3：设置页只留一行只读摘要 + 跳转入口；整块面板归「扩展 → 模型与积分」。
+// 节点不删（rg-list / rg-builder / rg-cnt 仍被 rgLoad 写，删了会在 null 上崩），只不再显示。
+function updateRgSummary() {
+  const sum = $("rg-summary");
+  if (!sum) return;
+  if (!rgUpstreamOn) { sum.hidden = true; return; }
+  const cnt = ($("rg-cnt") && $("rg-cnt").textContent) || "";
+  sum.innerHTML = `本地网关路由组${cnt ? ` · ${cnt}` : ""}`
+    + ' · <a class="site-link" href="#" id="rg-manage">管理路由组（扩展 → 模型与积分）→</a>';
+  sum.hidden = false;
+}
 function setRouteGroupVisible(on) {
+  rgUpstreamOn = !!on;
   const head = $("rg-head"), body = $("sec-routegroups");
-  if (head) head.hidden = !on;
-  if (body) body.hidden = !on;
+  if (head) head.hidden = true;
+  if (body) body.hidden = true;
+  updateRgSummary();
 }
 async function refreshUpstream() {
   const base = $("llm-base").value.trim();
@@ -1206,7 +1220,7 @@ function renderUpstream(v) {
 }
 // 「管理渠道与额度 →」= 打开扩展 → 模型与积分（唯一那处渠道面板）
 document.addEventListener("click", (e) => {
-  const a = e.target.closest && e.target.closest("#upstream-manage");
+  const a = e.target.closest && e.target.closest("#upstream-manage, #rg-manage");
   if (!a) return;
   e.preventDefault();
   if (window.RSI_Hub && window.RSI_Hub.openPlugins) window.RSI_Hub.openPlugins();
@@ -1497,6 +1511,7 @@ async function rgLoad() {
     rgRenderPair();
     const c = list.counts || {};
     $("rg-cnt").textContent = `${c.visible ?? 0} 组${c.removed ? `（${c.removed} 个已移除）` : ""}`;
+    updateRgSummary();  // 组数变了，设置页那行摘要跟着变
   } catch (e) {
     box.innerHTML = `<p class="flash err">读取路由组失败：${esc(e.message)}</p>`;
   } finally {

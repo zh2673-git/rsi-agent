@@ -1,0 +1,8 @@
+{
+ "id": "p3-07-settings-rg-summary-fn",
+ "description": "app-settings.js：setRouteGroupVisible 不再展开路由组整块，改写一行摘要",
+ "file": "runtime/crates/host/web-dist/vendor/app-settings.js",
+ "anchor_file": "blocks/p3-07-settings-rg-summary-fn-anchor.txt",
+ "patch_file": "blocks/p3-07-settings-rg-summary-fn-patch.txt",
+ "applied_marker": "function updateRgSummary()"
+}

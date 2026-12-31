@@ -1,0 +1,19 @@
+let rgUpstreamOn = false;
+// P3：设置页只留一行只读摘要 + 跳转入口；整块面板归「扩展 → 模型与积分」。
+// 节点不删（rg-list / rg-builder / rg-cnt 仍被 rgLoad 写，删了会在 null 上崩），只不再显示。
+function updateRgSummary() {
+  const sum = $("rg-summary");
+  if (!sum) return;
+  if (!rgUpstreamOn) { sum.hidden = true; return; }
+  const cnt = ($("rg-cnt") && $("rg-cnt").textContent) || "";
+  sum.innerHTML = `本地网关路由组${cnt ? ` · ${cnt}` : ""}`
+    + ' · <a class="site-link" href="#" id="rg-manage">管理路由组（扩展 → 模型与积分）→</a>';
+  sum.hidden = false;
+}
+function setRouteGroupVisible(on) {
+  rgUpstreamOn = !!on;
+  const head = $("rg-head"), body = $("sec-routegroups");
+  if (head) head.hidden = true;
+  if (body) body.hidden = true;
+  updateRgSummary();
+}

@@ -1,0 +1,5 @@
+function setRouteGroupVisible(on) {
+  const head = $("rg-head"), body = $("sec-routegroups");
+  if (head) head.hidden = !on;
+  if (body) body.hidden = !on;
+}

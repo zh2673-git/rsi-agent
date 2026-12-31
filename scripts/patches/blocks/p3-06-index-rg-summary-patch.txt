@@ -1,0 +1,2 @@
+        <p class="hint" id="upstream-summary" hidden style="margin-top:-2px"></p>
+        <p class="hint" id="rg-summary" hidden style="margin-top:-2px"></p>
