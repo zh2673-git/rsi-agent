@@ -1,0 +1,8 @@
+{
+ "id": "p3-01-index-upstream-summary",
+ "description": "设置→大模型：渠道登录/签到/额度块收成一行只读摘要（渠道面板只留扩展→模型与积分）",
+ "file": "runtime/crates/host/web-dist/index.html",
+ "anchor_file": "blocks/p3-01-index-anchor.txt",
+ "patch_file": "blocks/p3-01-index-patch.txt",
+ "applied_marker": "id=\"upstream-summary\""
+}

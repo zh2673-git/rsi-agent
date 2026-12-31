@@ -1,0 +1,7 @@
+{
+ "id": "p3-02-settings-upstream-summary",
+ "description": "设置→大模型：删掉渠道登录/签到/积分卡的重复渲染（改一行只读摘要 + 跳转扩展），删 refreshCheckinProviders/refreshCheckinAccounts/renderCheckinState/loginProvider",
+ "file": "runtime/crates/host/web-dist/vendor/app-settings.js",
+ "anchor_file": "blocks/p3-02-settings-upstream-anchor.txt",
+ "patch_file": "blocks/p3-02-settings-upstream-patch.txt"
+}

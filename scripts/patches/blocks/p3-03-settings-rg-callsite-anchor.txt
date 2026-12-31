@@ -1,0 +1,3 @@
+$("gear").addEventListener("click", () => { if (!rgState.loaded) rgLoad(); refreshCheckinProviders(true); });
+  document.querySelectorAll('#drawer .tabs button[data-tab="llm"]')
+    .forEach((b) => b.addEventListener("click", () => { rgLoad(); refreshCheckinProviders(true); }));

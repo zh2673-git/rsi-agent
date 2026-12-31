@@ -1172,307 +1172,45 @@ function setRouteGroupVisible(on) {
 async function refreshUpstream() {
   const base = $("llm-base").value.trim();
   const local = /^https?:\/\/(127\.0\.0\.1|localhost|::1|\[::1\])(:\d+)?/i.test(base);
-  const field = $("upstream-field"), quotas = $("upstream-quotas");
+  const field = $("upstream-field"), sum = $("upstream-summary");
   if (!local) {
-    field.hidden = true; quotas.hidden = true;
-    const ck = $("upstream-checkin-field"); if (ck) ck.hidden = true;
+    field.hidden = true; if (sum) sum.hidden = true;
     setRouteGroupVisible(false);
     return;
   }
   field.hidden = false;
-  const ckf = $("upstream-checkin-field"); if (ckf) ckf.hidden = false;
   setRouteGroupVisible(true);
-  refreshCheckinAccounts();
   const st = $("upstream-state");
   try {
     renderUpstream(await api("GET", "/api/upstream/status"));
   } catch (e) {
     st.textContent = "状态获取失败"; st.className = "up-state down";
-    $("upstream-start").hidden = false; quotas.hidden = true;
+    $("upstream-start").hidden = false; if (sum) sum.hidden = true;
   }
 }
-let lastUpstream = null;
+// P3：渠道登录 / 账号签到 / 积分明细**只在「扩展 → 模型与积分」一处**渲染
+// （vendor/hub-plugins.js，数据源 /api/magpie-plugins）。设置页不再画渠道卡片、不再调
+// /api/upstream/providers、/api/upstream/accounts、/api/upstream/checkin——同一件事说两遍，
+// 用户永远不知道以哪个为准。这里只留一行只读摘要 + 一个跳转入口。
 function renderUpstream(v) {
-  lastUpstream = v;
-  const st = $("upstream-state"), q = $("upstream-quotas");
+  const st = $("upstream-state"), sum = $("upstream-summary");
   st.textContent = v.up ? `运行中 · ${v.models ?? "?"} 个模型` : (v.note ? `未运行 · ${v.note}` : "未运行");
   st.className = "up-state " + (v.up ? "up" : "down");
   $("upstream-start").hidden = !!v.up;
-  // 积分行：每账户一张卡（provider 名 + user + 各窗口剩余百分比/额度/重置日）
-  // 分组而不是全平铺：23 个账号一次铺开会把「账号签到」「保存」全推到两屏之外，
-  // 而用户来这一栏通常只想知道「有没有掉线的」。所以失效的永远露在最上面，
-  // 正常的收进一张可展开的折叠里（展开状态记在 dataset，重渲染不丢）。
-  const bad = [], good = [];
-  for (const acc of (v.quotas?.data ?? [])) {
-    const wins = (acc.windows ?? []).map((w) => {
-      const reset = w.resetsAt ? `，${w.resetsAt.slice(5, 10)} 重置` : "";
-      const pct = (w.limit > 0 && typeof w.amount === "number") ? Math.round(((w.limit - w.amount) / w.limit) * 100)
-        : ((w.remaining ?? 0) + (w.used ?? 0) > 0 ? Math.round(((w.remaining ?? 0) / ((w.remaining ?? 0) + (w.used ?? 0))) * 100) : null);
-      return pct == null ? `${w.name} ${w.display ?? ""}` : `${w.name} 剩 ${pct}%（${w.display ?? ""}${reset}）`;
-    }).join("；");
-    const name = esc(acc.name ?? acc.provider ?? "");
-    const user = esc(acc.user ?? "");
-    if (wins) { good.push(`<div class="upq"><b>${name}</b>（${user}）：${esc(wins)}</div>`); continue; }
-    // 无窗口 ≠ 没数据：供应商吊销了 refresh token 时 accounts 返回 windows:[] + error。
-    // 旧版 `if (wins)` 把这些账号整行丢掉，界面上 5 个 WorkBuddy 只剩 1 个有积分的那条，
-    // 看起来像「只抓了一个账号」，实际是「另外 4 个抓取被拒」——必须显式说出来。
-    const err = String(acc.error ?? "").trim();
-    if (!err) continue;
-    const pid = acc.provider ?? "";
-    const btn = pid
-      ? `<button type="button" class="btn ghost" data-relogin="${escAttr(pid)}" data-label="${escAttr(acc.name ?? pid)}">重新登录</button>`
-      : "";
-    bad.push(`<div class="upq bad"><b>${name}</b>（${user}）：登录已失效${btn}<div class="upq-err">${esc(err)}</div></div>`);
-  }
-  const parts = [];
-  if (bad.length) parts.push(bad.join(""));
-  if (good.length) {
-    const open = q.dataset.restOpen === "1";
-    parts.push(`<div class="upq-sum"><span>${good.length} 个账号额度正常</span>` +
-      `<button type="button" class="btn ghost upq-toggle">${open ? "收起" : "展开全部"}</button></div>`);
-    parts.push(`<div class="upq-rest"${open ? "" : " hidden"}>${good.join("")}</div>`);
-  }
-  if (parts.length) { q.innerHTML = parts.join(""); q.hidden = false; } else q.hidden = true;
+  if (!sum) return;
+  const n = (v.quotas?.data ?? []).length;
+  sum.innerHTML = `本地网关 ${v.up ? "● 运行中" : "○ 未运行"}`
+    + (n ? ` · 额度 ${n} 条` : "")
+    + ' · <a class="site-link" href="#" id="upstream-manage">管理渠道与额度 →</a>';
+  sum.hidden = false;
 }
-// 失效账号那一行自带的「重新登录」按钮：复用登录渠道流程（loginProvider 末尾会自刷新账号与积分）
-$("upstream-quotas").addEventListener("click", (e) => {
-  if (!e.target.closest) return;
-  // 展开/收起正常账号：只切 dataset 再重渲染，不另存状态——积分是随时会变的快照，
-  // 把「用户上次展开了」持久化反而会让下次打开多一段不该出现的旧数据。
-  const t = e.target.closest(".upq-toggle");
-  if (t) {
-    const q = $("upstream-quotas");
-    q.dataset.restOpen = q.dataset.restOpen === "1" ? "0" : "1";
-    if (lastUpstream) renderUpstream(lastUpstream);
-    return;
-  }
-  const b = e.target.closest("[data-relogin]");
-  if (!b) return;
-  loginProvider(b.dataset.relogin, b.dataset.label, b);
+// 「管理渠道与额度 →」= 打开扩展 → 模型与积分（唯一那处渠道面板）
+document.addEventListener("click", (e) => {
+  const a = e.target.closest && e.target.closest("#upstream-manage");
+  if (!a) return;
+  e.preventDefault();
+  if (window.RSI_Hub && window.RSI_Hub.openPlugins) window.RSI_Hub.openPlugins();
 });
-// ── 账号签到（magpie 内置渠道）：登录弹窗 / 一键领取 / 状态行 ──
-// 登录渠道**动态**渲染：GET /api/upstream/providers（Host 侧来自 `magpie plugin list --json`）。
-// 为什么不在前端写死渠道表：渠道是插件能力，装了什么就有什么；写死必然与用户机器漂移
-// （曾出现「MiniMax 登录入口」在插件里根本不存在），也会漏掉新装插件。
-let checkinProvidersLoaded = false;
-// 设置页「本地网关 → 登录渠道」与扩展「模型与积分」共用同一份后端摘要、同一套交互式登录面板。
-// 卡片里的登录框 DOM 缓存在 upLoginBoxes，重绘渠道列表时把已有登录框原样挂回卡片，不丢正在填的密钥。
-const upLoginBoxes = new Map();
-let checkinProvidersTs = 0;
-
-function defaultMethodLabel(methods) {
-  const ui = window.RSI_MagpieUI;
-  const m = ui ? ui.defaultMethod(methods) : (Array.isArray(methods) && methods[0]);
-  return m ? m.label : "";
-}
-
-function ensureUpLoginBox(pid, label) {
-  if (upLoginBoxes.has(pid)) return upLoginBoxes.get(pid);
-  if (!window.RSI_MagpieUI) return null;
-  const box = window.RSI_MagpieUI.createLoginBox({
-    provider: pid,
-    label,
-    onSettled: (st) => {
-      if (st.status === "done") {
-        flash("llm-flash", true, `${label} 登录成功，正在刷新模型目录与账号…`);
-        api("POST", "/api/magpie-plugins/action", { action: "refresh_models" }).catch(() => {});
-        autoSyncModels(lastSyncedModel);
-      } else if (st.message) {
-        flash("llm-flash", st.status === "cancelled", `${label}：${st.message}`);
-      }
-      refreshCheckinAccounts();
-      refreshUpstream();
-      window.dispatchEvent(new CustomEvent("rsi:magpie-changed", { detail: { provider: pid, source: "settings" } }));
-    },
-  });
-  upLoginBoxes.set(pid, box);
-  return box;
-}
-
-async function refreshCheckinProviders(force) {
-  const box = $("upstream-login-btns");
-  if (!box) return;
-  // 原来一次性 latch（checkinProvidersLoaded 一旦 true 永不重拉）导致扩展装新插件后设置页不同步。
-  // 改为 force 立即拉、非 force 有 15 秒 TTL（与后端缓存同节拍），且打开设置抽屉强制拉一次。
-  if (!force && checkinProvidersLoaded && Date.now() - checkinProvidersTs < 15000) return;
-  try {
-    const v = await api("GET", "/api/upstream/providers");
-    const list = Array.isArray(v.providers) ? v.providers : [];
-    box.textContent = "";
-    for (const p of list) {
-      const label = p.name || p.id;
-      const card = document.createElement("div");
-      card.className = "up-ch-card";
-      card.setAttribute("data-up-prov", p.id);
-
-      const head = document.createElement("div");
-      head.className = "up-ch-head";
-      const logoHtml = window.RSI_PROVIDER_LOGO
-        ? window.RSI_PROVIDER_LOGO(p.id, p.icon || "", label, "vico mico up-ch-logo")
-        : "";
-      head.innerHTML = `${logoHtml}<b class="up-ch-name">${esc(label)}</b><span class="up-ch-id">${esc(p.id)}</span>`
-        + `<span class="up-ch-badge ${p.signedIn ? "ok" : ""}">${p.signedIn ? "已登录" : "未登录"}</span>`
-        + (p.modelCount ? `<span class="up-ch-mcnt">${p.modelCount} 模型</span>` : "");
-      card.appendChild(head);
-
-      const methods = Array.isArray(p.methods) ? p.methods : [];
-      if (methods.length && window.RSI_MagpieUI) {
-        const defIdx = window.RSI_MagpieUI.defaultMethodIndex(methods);
-        const sel = document.createElement("select");
-        sel.className = "up-ch-sel";
-        sel.setAttribute("data-up-method", "");
-        methods.forEach((m, i) => {
-          const o = document.createElement("option");
-          o.value = m.label;
-          o.textContent = window.RSI_MagpieUI.methodOptionLabel(m);
-          o.title = m.label + "\n" + window.RSI_MagpieUI.methodTip(m);
-          if (i === defIdx) o.selected = true;
-          sel.appendChild(o);
-        });
-        card.appendChild(sel);
-
-        const tip = document.createElement("div");
-        tip.className = "up-ch-tip";
-        tip.textContent = window.RSI_MagpieUI.methodTip(methods[defIdx] || methods[0]);
-        card.appendChild(tip);
-        sel.onchange = () => {
-          const m = methods.find((x) => x.label === sel.value) || methods[0];
-          tip.textContent = window.RSI_MagpieUI.methodTip(m);
-        };
-      }
-
-      const row = document.createElement("div");
-      row.className = "up-ch-btns";
-      const b = document.createElement("button");
-      b.type = "button";
-      b.className = "btn ghost up-ch-login";
-      b.setAttribute("data-up-login", p.id);
-      if (p.usable) {
-        b.textContent = `登录 ${label} 账号`;
-        b.onclick = () => loginProvider(p.id, label, b, card, () => (card.querySelector("[data-up-method]") || {}).value || "");
-      } else {
-        b.textContent = `登录 ${label} 账号（需终端）`;
-        b.disabled = true;
-        b.title = `该 provider 未声明可登录方式，可在终端尝试：magpie plugin login ${p.id}`;
-      }
-      row.appendChild(b);
-
-      if (p.signedIn) {
-        const lb = document.createElement("button");
-        lb.type = "button";
-        lb.className = "btn ghost tiny up-ch-logout";
-        lb.textContent = "退出登录";
-        lb.onclick = async () => {
-          if (!confirm(`确定退出 ${label} 的登录态？（不会删除插件）`)) return;
-          lb.disabled = true;
-          try {
-            await api("POST", "/api/magpie-plugins/action", { action: "logout", provider: p.id });
-            await refreshCheckinProviders(true);
-            refreshCheckinAccounts();
-            window.dispatchEvent(new CustomEvent("rsi:magpie-changed", { detail: { provider: p.id, source: "settings" } }));
-          } catch (e) {
-            flash("llm-flash", false, `退出登录失败：${e.message}`);
-          } finally { lb.disabled = false; }
-        };
-        row.appendChild(lb);
-      }
-      card.appendChild(row);
-
-      const slot = document.createElement("div");
-      slot.className = "up-ch-login-slot";
-      const existingBox = upLoginBoxes.get(p.id);
-      if (existingBox && !existingBox.el.hidden) slot.appendChild(existingBox.el);
-      card.appendChild(slot);
-
-      box.appendChild(card);
-    }
-    if (!list.length) box.textContent = "未发现可登录渠道（检查 magpie 插件是否安装）";
-    checkinProvidersLoaded = true;
-    checkinProvidersTs = Date.now();
-  } catch { checkinProvidersLoaded = false; }
-}
-
-async function loginProvider(pid, label, btn, card, getMethod) {
-  const lbox = ensureUpLoginBox(pid, label);
-  if (!lbox) return;
-  const chosen = (getMethod && getMethod()) || defaultMethodLabel([]);
-  // 必须把登录框挂进当前卡片的 slot，否则 lbox.el 不在 DOM 里用户看不到输入面板
-  const slot = (card && card.querySelector(".up-ch-login-slot")) || $("upstream-login-btns");
-  if (slot && lbox.el.parentNode !== slot) slot.appendChild(lbox.el);
-  lbox.el.hidden = false;
-  btn.disabled = true;
-  const prevText = btn.textContent;
-  btn.textContent = `${label} 登录启动中…`;
-  flash("llm-flash", true, `${label} 登录已启动：请在当前渠道卡片内完成授权或输入密钥。`);
-  try {
-    await lbox.start(chosen || undefined);
-  } catch (e) {
-    const mEl = lbox.el.querySelector("[data-mbu-lmsg]");
-    if (mEl) mEl.textContent = `${label} 登录启动失败：${e.message}`;
-    flash("llm-flash", false, `${label} 登录启动失败：${e.message}`);
-  } finally {
-    btn.disabled = false;
-    btn.textContent = prevText || `登录 ${label} 账号`;
-  }
-}
-
-window.addEventListener("rsi:magpie-changed", (e) => {
-  if (e && e.detail && e.detail.source === "settings") return;
-  // 扩展里装卸/开关插件或登录完成时，设置侧渠道清单与账号列表同步刷新
-  refreshCheckinProviders(true);
-  refreshCheckinAccounts();
-});
-function renderCheckinState(text, cls) {
-  const st = $("checkin-state");
-  st.textContent = text;
-  st.className = "up-state " + (cls ?? "");
-}
-async function refreshCheckinAccounts() {
-  const field = $("upstream-checkin-field");
-  if (field.hidden) return;
-  refreshCheckinProviders();
-  try {
-    const v = await api("GET", "/api/upstream/accounts");
-    const list = Array.isArray(v.accounts) ? v.accounts : (v.accounts?.accounts ?? []);
-      const f = x => (typeof x === "number" ? Math.round(x * 10) / 10 : x);
-      // 账号列表走结构化 DOM：纯文本里 provider 只剩名字，workbuddy/trae/qoder/kiro
-      // 在同一列上长得一模一样，认站点的成本全落在读字上。图标与供应商宫格同源
-      // （iconSvg + platformIconKey），查不到才退回首字母方块。
-      // 失效账号（lapsed）不再算作「已登录」：默认只列有效账号，过期的收进折叠区备查。
-      const box = $("upstream-checkin-accounts");
-      const rowHtml = a => {
-        const ico = window.RSI_PROVIDER_LOGO
-          ? window.RSI_PROVIDER_LOGO(a.agent, "", a.agent, "vico up-acc-i")
-          : iconSvg(platformIconKey(a.agent), "vico up-acc-i");
-        const off = a.lapsed ? `<span class="up-acc-off">已失效</span>` : (a.active ? "" : `<span class="up-acc-off">未激活</span>`);
-        const qs = (a.windows ?? []).map(w => `${w.name ?? "积分"} 剩 ${f(w.remaining) ?? "?"}`).join("，");
-        return `<div class="up-acc-r" title="${escAttr(a.agent || "")}">${ico}`
-          + `<span class="up-acc-n">${esc(a.user || "（未命名）")}${off}</span>`
-          + `<span class="up-acc-q">${esc(qs || "暂无积分数据")}</span></div>`;
-      };
-      const live = list.filter(a => !a.lapsed);
-      const lapsed = list.filter(a => !!a.lapsed);
-      box.innerHTML = live.map(rowHtml).join("")
-        + (lapsed.length ? `<details class="up-acc-lapsed"><summary>已失效账号 ${lapsed.length} 个（可展开查看）</summary>${lapsed.map(rowHtml).join("")}</details>` : "");
-      box.hidden = list.length === 0;
-    const withQuota = live.filter(a => (a.windows?.length ?? 0) > 0);
-    renderCheckinState(`已登录 ${live.length} 个账号${withQuota.length ? `（${withQuota.length} 个有积分）` : ""}${lapsed.length ? `，另有 ${lapsed.length} 个已失效` : ""}`, "up");
-  } catch { renderCheckinState("账号状态获取失败", "down"); }
-}
-$("upstream-checkin").onclick = async () => {
-  const btn = $("upstream-checkin");
-  btn.disabled = true; btn.textContent = "领取中…";
-  renderCheckinState("正在为全部账号签到…", "up");
-  try {
-    const v = await api("POST", "/api/upstream/checkin");
-    const log = $("upstream-checkin-log");
-    log.textContent = (v.lines ?? []).join("\n") || "（无输出）";
-    log.hidden = false;
-    flash("llm-flash", true, v.ok ? "签到完成（幂等：当天重复点只显示 already）" : "签到命令退出非 0，详情见结果行");
-  } catch (e) { flash("llm-flash", false, `签到失败：${e.message}`); renderCheckinState("签到失败", "down"); }
-  btn.disabled = false; btn.textContent = "一键领取积分";
-  refreshCheckinAccounts(); refreshUpstream();
-};
 $("upstream-start").onclick = async () => {
   const btn = $("upstream-start");
   btn.disabled = true; btn.textContent = "启动中…";
@@ -2050,9 +1788,9 @@ document.addEventListener("click", (e) => {
   if (!$("rg-head")) return;
   // 组列表要跑 `magpie groups` + 逐组 `group show` 子进程（实测 1~2 秒），
   // 所以只在打开设置或切到 LLM 页签时读，不在脚本加载时就打。
-  $("gear").addEventListener("click", () => { if (!rgState.loaded) rgLoad(); refreshCheckinProviders(true); });
+  $("gear").addEventListener("click", () => { if (!rgState.loaded) rgLoad(); });
   document.querySelectorAll('#drawer .tabs button[data-tab="llm"]')
-    .forEach((b) => b.addEventListener("click", () => { rgLoad(); refreshCheckinProviders(true); }));
+    .forEach((b) => b.addEventListener("click", () => { rgLoad(); }));
   ensureRgBuilder();
   $("rg-reload").onclick = () => { rgLoad(); if (rgBuilder) rgBuilder.refresh(true); };
   // 模型下拉被自动同步重建（option 全换）时重新判定 auto 组是否存在：

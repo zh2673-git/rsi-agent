@@ -1,0 +1,42 @@
+async function refreshUpstream() {
+  const base = $("llm-base").value.trim();
+  const local = /^https?:\/\/(127\.0\.0\.1|localhost|::1|\[::1\])(:\d+)?/i.test(base);
+  const field = $("upstream-field"), sum = $("upstream-summary");
+  if (!local) {
+    field.hidden = true; if (sum) sum.hidden = true;
+    setRouteGroupVisible(false);
+    return;
+  }
+  field.hidden = false;
+  setRouteGroupVisible(true);
+  const st = $("upstream-state");
+  try {
+    renderUpstream(await api("GET", "/api/upstream/status"));
+  } catch (e) {
+    st.textContent = "状态获取失败"; st.className = "up-state down";
+    $("upstream-start").hidden = false; if (sum) sum.hidden = true;
+  }
+}
+// P3：渠道登录 / 账号签到 / 积分明细**只在「扩展 → 模型与积分」一处**渲染
+// （vendor/hub-plugins.js，数据源 /api/magpie-plugins）。设置页不再画渠道卡片、不再调
+// /api/upstream/providers、/api/upstream/accounts、/api/upstream/checkin——同一件事说两遍，
+// 用户永远不知道以哪个为准。这里只留一行只读摘要 + 一个跳转入口。
+function renderUpstream(v) {
+  const st = $("upstream-state"), sum = $("upstream-summary");
+  st.textContent = v.up ? `运行中 · ${v.models ?? "?"} 个模型` : (v.note ? `未运行 · ${v.note}` : "未运行");
+  st.className = "up-state " + (v.up ? "up" : "down");
+  $("upstream-start").hidden = !!v.up;
+  if (!sum) return;
+  const n = (v.quotas?.data ?? []).length;
+  sum.innerHTML = `本地网关 ${v.up ? "● 运行中" : "○ 未运行"}`
+    + (n ? ` · 额度 ${n} 条` : "")
+    + ' · <a class="site-link" href="#" id="upstream-manage">管理渠道与额度 →</a>';
+  sum.hidden = false;
+}
+// 「管理渠道与额度 →」= 打开扩展 → 模型与积分（唯一那处渠道面板）
+document.addEventListener("click", (e) => {
+  const a = e.target.closest && e.target.closest("#upstream-manage");
+  if (!a) return;
+  e.preventDefault();
+  if (window.RSI_Hub && window.RSI_Hub.openPlugins) window.RSI_Hub.openPlugins();
+});

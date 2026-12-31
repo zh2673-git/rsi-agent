@@ -1,0 +1,8 @@
+{
+ "id": "p3-03-settings-rg-callsite",
+ "description": "路组面板调用点：去掉 gear/页签点击里的 refreshCheckinProviders(true) 死引用",
+ "file": "runtime/crates/host/web-dist/vendor/app-settings.js",
+ "anchor_file": "blocks/p3-03-settings-rg-callsite-anchor.txt",
+ "patch_file": "blocks/p3-03-settings-rg-callsite-patch.txt",
+ "order": 1
+}

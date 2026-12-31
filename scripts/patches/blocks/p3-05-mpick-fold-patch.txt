@@ -1,0 +1,11 @@
+        <div class="poolhead collapsible closed"><span class="chev"></span><span class="plabel">常用 / 全部模型（点一下就切换 · 可搜索）</span><span class="pcnt" id="mpick-cnt"></span></div>
+        <div class="poolbody" id="mpick-body" hidden>
+        <div class="field"><label>常用模型（点一下就切换）</label>
+            <div class="chips" id="mpick-pins"></div>
+            <p class="hint" style="margin:6px 0 0">常用清单存在本机浏览器（localStorage），刷新与重启 host 都还在；在下面点行尾星标加入常用、点标签上的叉移出，最多 24 个。</p>
+          </div>
+          <div class="field"><label>全部模型（按平台分组，可折叠 / 搜索）</label>
+            <input id="mpick-q" placeholder="搜索：模型名或平台，如 deepseek / trae-cn / auto">
+            <div class="mpick-groups" id="mpick-all"></div>
+          </div>
+        </div>

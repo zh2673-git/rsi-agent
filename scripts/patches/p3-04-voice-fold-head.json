@@ -1,0 +1,8 @@
+{
+ "id": "p3-04-voice-fold-head",
+ "description": "设置→大模型：语音陪练 池头默认 folded（closed 态 chev）",
+ "file": "runtime/crates/host/web-dist/index.html",
+ "anchor_file": "blocks/p3-04-voice-fold-head-anchor.txt",
+ "patch_file": "blocks/p3-04-voice-fold-head-patch.txt",
+ "applied_marker": "<div class=\"poolhead collapsible closed\"><span class=\"chev\"></span><span class=\"plabel\">语音陪练（ASR / TTS）</span><span class=\"pcnt\" id=\"voice-cnt\"></span></div>"
+}

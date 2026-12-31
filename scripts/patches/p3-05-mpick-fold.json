@@ -1,0 +1,8 @@
+{
+ "id": "p3-05-mpick-fold",
+ "description": "设置→大模型：常用/全部模型收进折叠块（默认收起），文本模型区默认只留选模型与钥匙",
+ "file": "runtime/crates/host/web-dist/index.html",
+ "anchor_file": "blocks/p3-05-mpick-fold-anchor.txt",
+ "patch_file": "blocks/p3-05-mpick-fold-patch.txt",
+ "applied_marker": "id=\"mpick-body\""
+}

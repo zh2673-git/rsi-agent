@@ -1,0 +1,12 @@
+        <div class="hint" id="upstream-quotas" hidden style="margin-top:-2px"></div>
+        <div class="field" id="upstream-checkin-field" hidden>
+          <label>渠道登录与账号签到（与 Magpie 插件实时同步）</label>
+          <p class="hint" style="margin:0 0 8px">这里与左侧「扩展 → 模型与积分」共用同一份插件清单，每次打开设置都会同步最新安装的渠道插件。点「登录 / 重登」后在该渠道卡片内直接完成网页授权或密钥输入。</p>
+          <div id="upstream-login-btns" class="up-channels"></div>
+          <button type="button" class="btn" id="upstream-checkin">一键领取积分</button>
+          <span class="up-state" id="checkin-state">账号状态：检测中…</span>
+        </div>
+        <!-- 两用容器拆分：#upstream-checkin-log 原先既画账号列表又画领取输出，点一次签到就把
+             账号列表覆盖掉。列表迁到结构化容器（图标 + 账号 + 额度各占位），log 专留命令输出。 -->
+        <div class="up-acc" id="upstream-checkin-accounts" hidden></div>
+        <p class="hint" id="upstream-checkin-log" hidden style="margin-top:-2px"></p>

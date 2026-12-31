@@ -263,13 +263,16 @@
           </div>
         </div>
         <p class="hint" id="llm-model-sync" hidden style="margin-top:-2px"></p>
+        <div class="poolhead collapsible closed"><span class="chev"></span><span class="plabel">常用 / 全部模型（点一下就切换 · 可搜索）</span><span class="pcnt" id="mpick-cnt"></span></div>
+        <div class="poolbody" id="mpick-body" hidden>
         <div class="field"><label>常用模型（点一下就切换）</label>
-          <div class="chips" id="mpick-pins"></div>
-          <p class="hint" style="margin:6px 0 0">常用清单存在本机浏览器（localStorage），刷新与重启 host 都还在；在下面点行尾星标加入常用、点标签上的叉移出，最多 24 个。</p>
-        </div>
-        <div class="field"><label>全部模型（按平台分组，可折叠 / 搜索）</label>
-          <input id="mpick-q" placeholder="搜索：模型名或平台，如 deepseek / trae-cn / auto">
-          <div class="mpick-groups" id="mpick-all"></div>
+            <div class="chips" id="mpick-pins"></div>
+            <p class="hint" style="margin:6px 0 0">常用清单存在本机浏览器（localStorage），刷新与重启 host 都还在；在下面点行尾星标加入常用、点标签上的叉移出，最多 24 个。</p>
+          </div>
+          <div class="field"><label>全部模型（按平台分组，可折叠 / 搜索）</label>
+            <input id="mpick-q" placeholder="搜索：模型名或平台，如 deepseek / trae-cn / auto">
+            <div class="mpick-groups" id="mpick-all"></div>
+          </div>
         </div>
         <div class="field"><label>base_url</label><input id="llm-base" placeholder="https://api.deepseek.com/v1"></div>
         <div class="field"><label>api_key</label><input id="llm-key" type="password" autocomplete="off"></div>
@@ -281,18 +284,12 @@
           <span class="up-state" id="upstream-state">检测中…</span>
           <button type="button" class="btn ghost" id="upstream-start" hidden>一键启动</button>
         </div>
-        <div class="hint" id="upstream-quotas" hidden style="margin-top:-2px"></div>
-        <div class="field" id="upstream-checkin-field" hidden>
-          <label>渠道登录与账号签到（与 Magpie 插件实时同步）</label>
-          <p class="hint" style="margin:0 0 8px">这里与左侧「扩展 → 模型与积分」共用同一份插件清单，每次打开设置都会同步最新安装的渠道插件。点「登录 / 重登」后在该渠道卡片内直接完成网页授权或密钥输入。</p>
-          <div id="upstream-login-btns" class="up-channels"></div>
-          <button type="button" class="btn" id="upstream-checkin">一键领取积分</button>
-          <span class="up-state" id="checkin-state">账号状态：检测中…</span>
-        </div>
-        <!-- 两用容器拆分：#upstream-checkin-log 原先既画账号列表又画领取输出，点一次签到就把
-             账号列表覆盖掉。列表迁到结构化容器（图标 + 账号 + 额度各占位），log 专留命令输出。 -->
-        <div class="up-acc" id="upstream-checkin-accounts" hidden></div>
-        <p class="hint" id="upstream-checkin-log" hidden style="margin-top:-2px"></p>
+        <p class="hint" id="upstream-summary" hidden style="margin-top:-2px"></p>
+        <!-- 渠道登录 / 账号签到 / 积分面板**只活在「扩展 → 模型与积分」一处**：同一件事在设置页
+             再说一遍，用户永远不知道以哪个为准。容器本身保留但默认 hidden、不再往里渲染——
+             tests/test_login_buttons_contract.py 钉着 #upstream-login-btns 这个 id
+             （「渠道按钮必须按 API 渲染、不得在 HTML 里写死」），所以不删节点、只停渲染。 -->
+        <div id="upstream-login-btns" hidden></div>
         <!-- P2-D：路由组（Magpie auto 组）——**归本地网关**，不是与文本模型并列。
              auto/<model> 不是「模型」，是网关内部的路由组（成员是真实模型，网关按 routing
              挑一个）。组只存在于 Magpie providers.json，故整块只在 base_url 指向回环网关时
@@ -309,8 +306,8 @@
           <div class="row"><button class="btn ghost" id="rg-reload">刷新</button><span class="flash" id="rg-flash"></span></div>
         </div>
       </div>
-      <div class="poolhead collapsible"><span class="chev"></span><span class="plabel">生图模型</span><span class="pcnt" id="media-img-cnt"></span></div>
-      <div class="poolbody" id="sec-media-img">
+      <div class="poolhead collapsible closed"><span class="chev"></span><span class="plabel">生图模型</span><span class="pcnt" id="media-img-cnt"></span></div>
+      <div class="poolbody" id="sec-media-img" hidden>
         <p class="hint">生图端点（OpenAI 兼容 <code>/v1/images/generations</code>）。<b>先选站点</b>：base_url 与 model 自动填好，只差一个 key（可灵 / 即梦是登录式来源，选了它们这里变成三行登录命令）。</p>
         <div class="field" id="media-img-site-field"><label>站点</label>
           <select id="media-img-site" style="flex:1"></select>
@@ -323,8 +320,8 @@
         <div class="field"><label>api_key</label><input id="media-img-key" type="password" autocomplete="off"></div>
         <div class="row"><button class="btn" id="media-img-save">保存</button><span class="flash" id="media-img-flash"></span></div>
       </div>
-      <div class="poolhead collapsible"><span class="chev"></span><span class="plabel">生视频模型</span><span class="pcnt" id="media-vid-cnt"></span></div>
-      <div class="poolbody" id="sec-media-vid">
+      <div class="poolhead collapsible closed"><span class="chev"></span><span class="plabel">生视频模型</span><span class="pcnt" id="media-vid-cnt"></span></div>
+      <div class="poolbody" id="sec-media-vid" hidden>
         <p class="hint">生视频端点（submit 提交任务 + poll 轮询取片）。<b>先选站点</b>：base_url / submit_url / query_url / model 自动填好，只差一个 key（可灵 / 即梦是登录式来源，选了它们这里变成三行登录命令）。</p>
         <div class="field" id="media-vid-site-field"><label>站点</label>
           <select id="media-vid-site" style="flex:1"></select>
@@ -341,8 +338,8 @@
         <p class="hint" id="media-vid-extra-hint" style="margin-top:-2px">站点个性化参数在此声明（submit 请求体默认值 + poll 查询参数），agent 显式传参优先覆盖——如 Agnes 的 mode 必填、size 固定 "720P"。不清楚某站怎么填？直接在对话里问，我会调研该站点文档并给出可粘贴的 extra JSON。</p>
         <div class="row"><button class="btn" id="media-vid-save">保存</button><span class="flash" id="media-vid-flash"></span></div>
       </div>
-      <div class="poolhead collapsible"><span class="chev"></span><span class="plabel">语音陪练（ASR / TTS）</span><span class="pcnt" id="voice-cnt"></span></div>
-      <div class="poolbody" id="sec-voice">
+      <div class="poolhead collapsible closed"><span class="chev"></span><span class="plabel">语音陪练（ASR / TTS）</span><span class="pcnt" id="voice-cnt"></span></div>
+      <div class="poolbody" id="sec-voice" hidden>
         <p class="hint">英语陪练用到的两路语音：<b>听</b>（ASR 把我说的转文字）和<b>说</b>（TTS 把回复念出来）。本地引擎：ASR=faster-whisper（需 pip install faster-whisper）、TTS=Windows 系统语音。云端引擎：任意 OpenAI 兼容 <code>/audio/transcriptions</code> 与 <code>/audio/speech</code> 端点。选 <b>auto</b> = 云端配好就用云端，否则本地。保存后需<b>重启 host</b> 生效。</p>
         <!-- 预设选择器：一个下拉把 base_url / ASR 模型 / TTS 模型 / 音色一起填好，
              用户不用背模型名；第一项「自定义」保留原来的手填路径。 -->

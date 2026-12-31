@@ -1,0 +1,8 @@
+{
+ "id": "p3-04-vid-fold-body",
+ "description": "设置→大模型：生视频模型 池体默认 hidden（与池头 closed 成对）",
+ "file": "runtime/crates/host/web-dist/index.html",
+ "anchor_file": "blocks/p3-04-vid-fold-body-anchor.txt",
+ "patch_file": "blocks/p3-04-vid-fold-body-patch.txt",
+ "applied_marker": "id=\"sec-media-vid\" hidden"
+}
