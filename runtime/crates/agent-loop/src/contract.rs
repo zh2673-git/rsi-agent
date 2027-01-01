@@ -165,6 +165,14 @@ pub struct ChatReq {
     /// 不重新装配工作集（这正是「暂停而不是结束」的收益）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_reply: Option<ToolReply>,
+    /// 这条请求是**别的 agent 派来的活**（`dispatch` / `call_agent` 的 post_chat 置 true）。
+    ///
+    /// 为什么要有这一位：目标窗若配着调度人格（或老配置被推断成 dispatch），拿到派来的活
+    /// 仍会再调 `dispatch_agent`——于是层层转派、没人干活，且没有任何报错。带了这个标记，
+    /// 本轮直接摘掉 `dispatch_agent`（可见性与执行闸同口径）并告知模型自己做完。
+    /// 缺省 false 向后兼容既有调用方。
+    #[serde(default)]
+    pub from_dispatch: bool,
     /// 0.3.2 上下文模式：缺省 "full"（带本会话历史）；"none"/"off" = 仅本轮（不读历史、
     /// 不压缩、不裁剪，工作集只有 system + 当前用户消息）。缺省 None 向后兼容所有调用方。
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -103,6 +103,11 @@ pub async fn execute_chat(kernel: &Arc<Kernel>, req: &Value) -> (u16, Value) {
     }
 
     let mut chat_payload = json!({"op": "chat", "session_id": session, "user_text": chat_message});
+    // 派活标记透传：dispatch / call_agent 写进 body 的 from_dispatch 必须到 agent-loop，
+    // 否则对面（可能是调度人格窗）拿到明确派来的活还会继续往别处派（层层转派）。
+    if req.get("from_dispatch").and_then(Value::as_bool) == Some(true) {
+        chat_payload["from_dispatch"] = json!(true);
+    }
     if req.get("resume").and_then(Value::as_bool) == Some(true) {
         chat_payload["resume"] = json!(true);
     }

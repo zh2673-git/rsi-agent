@@ -123,6 +123,25 @@ pub(super) fn effective_result_limit(tool: &str, cfg: &AgentLoopConfig) -> usize
     cfg.tool_result_limit * mult
 }
 
+/// 执行闸（`from_dispatch`）：被别的 agent 派来的活，**这一轮禁止再派**。
+///
+/// 只摘清单（`chat.rs::strip_dispatch_agent_tool`）等于白名单是装饰：历史里的工具名、
+/// deferred 报名都能把它调回来。所以这里独立成函数，在 `act_exec` 最前面拦，
+/// 并给模型一条能读懂原因的 K400——否则它会就地兜圈子找别的 agent。
+fn dispatch_denied(preset_rt: &super::presets::PresetRuntime, tc: &ToolCall) -> Option<Value> {
+    if !preset_rt.from_dispatch || tc.name != super::RESERVED_DISPATCH_AGENT {
+        return None;
+    }
+    Some(json!({
+        "ok": false,
+        "error": {
+            "code": "K400",
+            "field": "dispatch_agent",
+            "message": "这条活是别的 agent 派给你的：本轮禁止再派（dispatch_agent 已禁用），请自己做完并把结果作为回答返回。"
+        }
+    }))
+}
+
 impl AgentLoopPlugin {
     /// 行动前奏：登记 tool_call 观测（trace + tracing 日志）。
     /// 并行波次开始前由 chat_body 按**声明顺序**统一发出（trace 顺序稳定）。
@@ -169,6 +188,9 @@ impl AgentLoopPlugin {
         let mut gate_cfg = AgentLoopConfig::from_env(self.max_rounds);
         if preset_rt.tools_allow.is_some() {
             gate_cfg.tools_allow = preset_rt.tools_allow.clone();
+        }
+        if let Some(denied) = dispatch_denied(preset_rt, tc) {
+            return (denied, started.elapsed().as_millis() as u64);
         }
         if !super::presets::is_meta_transport_tool(&tc.name) && !super::skills::tool_allowed(&gate_cfg, &tc.name) {
             let allow = gate_cfg.tools_allow.clone().unwrap_or_default();
@@ -639,4 +661,39 @@ impl AgentLoopPlugin {
         "docx", "xlsx", "pptx", "pdf", "zip", "png", "jpg", "jpeg", "gif", "webp",
         "mp4", "webm", "mov",
     ];
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn runtime(from_dispatch: bool) -> super::super::presets::PresetRuntime {
+        let plan = super::super::presets::PresetPlan::resolve(None, None);
+        let mut rt = super::super::presets::PresetRuntime::new(plan, vec![], &[], &[], None);
+        rt.from_dispatch = from_dispatch;
+        rt
+    }
+
+    fn call(name: &str) -> ToolCall {
+        ToolCall { id: "c1".into(), name: name.into(), arguments: json!({}) }
+    }
+
+    /// from_dispatch 的执行闸：被派来的活再调 dispatch_agent → K400，别的工具放行。
+    /// 与清单收窄（chat.rs）配对——只挡清单等于白名单是装饰。
+    #[test]
+    fn from_dispatch_blocks_dispatch_agent_with_k400() {
+        let rt = runtime(true);
+        let denied = dispatch_denied(&rt, &call(super::super::RESERVED_DISPATCH_AGENT))
+            .expect("from_dispatch 下必须拦 dispatch_agent");
+        assert_eq!(denied["ok"], json!(false));
+        assert_eq!(denied["error"]["code"], json!("K400"));
+        assert_eq!(denied["error"]["field"], json!("dispatch_agent"));
+        let msg = denied["error"]["message"].as_str().unwrap();
+        assert!(msg.contains("禁止再派"), "必须说明为什么被拒: {msg}");
+        assert!(msg.contains("自己做完"), "必须给出替代动作: {msg}");
+
+        // 其余工具不受影响；非 from_dispatch 时 dispatch_agent 照常放行
+        assert!(dispatch_denied(&rt, &call("read_file")).is_none());
+        assert!(dispatch_denied(&runtime(false), &call(super::super::RESERVED_DISPATCH_AGENT)).is_none());
+    }
 }

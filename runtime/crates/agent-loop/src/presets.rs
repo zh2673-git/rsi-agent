@@ -175,6 +175,10 @@ pub(super) struct PresetRuntime {
     pub pure_ptc_hidden: std::collections::HashSet<String>,
     /// 请求级 `tools_allow` 覆盖后的有效白名单（None = 不设限），保证闸⑤与工具清单过滤同口径。
     pub tools_allow: Option<Vec<String>>,
+    /// 本轮是别的 agent 派来的活（`ChatReq.from_dispatch`）：执行闸禁用 dispatch_agent。
+    /// 与清单收窄（chat.rs 摘掉同名 spec）配对——只挡清单等于白名单是装饰，历史里的
+    /// 工具名 / deferred 报名仍可能把它调回来（同闸⑤的既有教训）。
+    pub from_dispatch: bool,
 }
 
 impl PresetRuntime {
@@ -188,7 +192,7 @@ impl PresetRuntime {
                 }
             }
         }
-        Self { plan, inner_map, pure_ptc_hidden, tools_allow }
+        Self { plan, inner_map, pure_ptc_hidden, tools_allow, from_dispatch: false }
     }
 
     pub fn plan_read_only(&self) -> bool {

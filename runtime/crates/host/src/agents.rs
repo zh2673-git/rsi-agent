@@ -473,7 +473,13 @@ impl AgentsPlugin {
             .map(str::to_string);
         let ws = workspace.clone();
         let joined = tokio::task::spawn_blocking(move || {
-            crate::instances::create_instance_with_agent(name.as_deref(), &ws, None)
+            // 与 `ensure_workspace_instance` 同一取舍：显式 solo，别让「没写 mode」的新窗被
+            // 老配置迁移器补成 dispatch 收窄白名单（含 dispatch_agent → 派来的活又派出去）。
+            let profile = crate::agent_identity::AgentProfile {
+                mode: Some(crate::config::MODE_SOLO.to_string()),
+                ..Default::default()
+            };
+            crate::instances::create_instance_with_agent(name.as_deref(), &ws, Some(&profile))
         })
         .await;
         match joined {
@@ -658,7 +664,13 @@ async fn resolve_dispatch_target(
 /// 内部含「spawn 子进程 + 就绪等待 150×100ms」（最长约 15s），故整段进 `spawn_blocking`。
 async fn ensure_workspace_instance(workspace: String) -> Result<Value, String> {
     tokio::task::spawn_blocking(move || {
-        crate::instances::create_instance_with_agent(None, &workspace, None)
+        // 显式 solo：这条路径拉起/复活的是「干活的窗」。不给身份时新实例 config 无 mode，
+        // 老配置迁移器会补成 dispatch 收窄白名单（含 dispatch_agent）→ 派来的活又派出去。
+        let profile = crate::agent_identity::AgentProfile {
+            mode: Some(crate::config::MODE_SOLO.to_string()),
+            ..Default::default()
+        };
+        crate::instances::create_instance_with_agent(None, &workspace, Some(&profile))
     })
     .await
     .map_err(|e| format!("拉起任务失败: {e}"))?
@@ -679,13 +691,21 @@ fn dispatch_k404(message: &str, field: &str) -> Value {
     v
 }
 
+/// `post_chat` 的请求体（抽出来是为了让单测能直接断言 `from_dispatch` 这一位真的发出去了——
+/// 它是「层层转派」的兜底防线，丢了不会报错，只会在对面悄悄又能派活）。
+pub(crate) fn dispatch_chat_body(session_id: &str, message: &str) -> String {
+    json!({ "session_id": session_id, "message": message, "from_dispatch": true }).to_string()
+}
+
 /// `POST /api/chat` → 取 `answer`。同步实现（读超时 = 本次派活额度）。
 ///
 /// `pub(crate)`：`dispatch.rs` 的异步投递**复用这一份**（PLAN.md §8.4「同一件事只写一处」）。
 /// 抄第二份 TCP 就是第二套超时/解析/错误形状——`instances::agent_target` 的文档已钉过这条。
 pub(crate) fn post_chat(port: u16, name: &str, session_id: &str, message: &str, timeout_ms: u64) -> Value {
     let started = Instant::now();
-    let body = json!({ "session_id": session_id, "message": message }).to_string();
+    // from_dispatch: 这条是别的 agent 派来的活——对面本轮禁用 dispatch_agent（见 chat.rs，
+    // 与「不要再派」的提示词配套；不靠对面配置自证，配置漏了也不至于层层转派）。
+    let body = dispatch_chat_body(session_id, message);
     let req = format!(
         "POST /api/chat HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
@@ -1181,5 +1201,16 @@ mod tests {
         // 投递号短于 6 位时不 panic、不切出空串。
         assert_eq!(to_lane_session("  dlv-1  "), "lane-dlv-1", "两端空白要去掉");
         assert_eq!(to_lane_session(""), "lane-unknown", "空号要给可读兜底");
+    }
+
+    /// 协议面兜底：`post_chat` 的请求体必须带 `from_dispatch:true`（丢了不报错，
+    /// 只会在对面悄悄又能派活），且 `session_id`/`message` 原样透传。
+    #[test]
+    fn dispatch_chat_body_carries_from_dispatch() {
+        let body = dispatch_chat_body("s-1", "把活干完");
+        let v: Value = serde_json::from_str(&body).expect("body 必须是 JSON");
+        assert_eq!(v["from_dispatch"], json!(true));
+        assert_eq!(v["session_id"], json!("s-1"));
+        assert_eq!(v["message"], json!("把活干完"));
     }
 }

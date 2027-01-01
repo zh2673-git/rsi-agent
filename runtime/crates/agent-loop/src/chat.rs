@@ -197,6 +197,18 @@ pub(super) fn context_mode_is_off(mode: Option<&str>) -> bool {
     )
 }
 
+/// 派来的活（`ChatReq.from_dispatch`）追加到 system 尾部的那句：与摘掉 `dispatch_agent`
+/// 配套——模型看不见工具但仍可能按旧习惯尝试/解释，写明原因才不会去兜圈子找别的 agent。
+pub(super) const FROM_DISPATCH_SYSTEM_NOTE: &str =
+    "\n\n这是派给你的活，自己做完，不要再派（本轮已禁用 dispatch_agent）。";
+
+/// 派来的活：从**下发清单**里摘掉 `dispatch_agent`（`tools` 与 `visible` 同口径）。
+/// 执行闸在 `tools_exec.rs`（`preset_rt.from_dispatch`）——只摘清单等于白名单是装饰。
+pub(super) fn strip_dispatch_agent_tool(tools: &mut Vec<ToolSpec>, visible: &mut Vec<ToolSpec>) {
+    tools.retain(|t| t.name != RESERVED_DISPATCH_AGENT);
+    visible.retain(|t| t.name != RESERVED_DISPATCH_AGENT);
+}
+
 pub(super) fn append_to_system(messages: &mut [MemoryMsg], extra: &str) {
     if let Some(sys) = messages
         .iter_mut()
@@ -753,6 +765,9 @@ impl AgentLoopPlugin {
         if let Some(allow) = &req.tools_allow {
             cfg.tools_allow = Some(allow.clone());
         }
+        // 派来的活：本轮禁用 dispatch_agent（清单与执行闸同口径，见下方 preset_rt.from_dispatch）。
+        // 不靠对面 config 自证——老配置没写 mode 时会被推断成 dispatch 收窄白名单。
+        let from_dispatch = req.from_dispatch;
         // 子代理（depth>0）未显式指定预设时固定 standard：避免主会话选了 chat（无工具）/minimal 经
         // 全局 AGENT_PRESET 传染给 task 派出的工作子代理导致无法读写代码。
         let preset_plan = if req.depth > 0 && req.agent_preset.is_none() && req.tool_presentation.is_none() {
@@ -948,6 +963,11 @@ impl AgentLoopPlugin {
         // 不写 user 历史；内容为空时跳过，缺省行为与既有调用方逐字节一致。
         if let Some(extra) = req.system_extra.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             append_to_system(&mut messages, &format!("\n\n{extra}"));
+        }
+        // 派来的活：明说「自己做完、不要再派」，与上面摘掉 dispatch_agent 配套——
+        // 模型看不见工具但仍可能按旧习惯尝试/解释，写明原因才不会去兜圈子找别的 agent。
+        if from_dispatch {
+            append_to_system(&mut messages, FROM_DISPATCH_SYSTEM_NOTE);
         }
         if let Some(psec) = preset_plan.prompt_section() {
             append_to_system(&mut messages, &psec);
@@ -1194,6 +1214,12 @@ test), then give the final answer — do not re-read everything you already read
         }
         let inner_tools = preset_plan.shape_catalog(&mut tools, &mut visible);
         let preset_rt = super::presets::PresetRuntime::new(preset_plan, inner_tools, &tools, &visible, cfg.tools_allow.clone());
+        // 派来的活：摘掉 dispatch_agent（可见性）；执行闸在 tools_exec 同口径（preset_rt.from_dispatch）。
+        let mut preset_rt = preset_rt;
+        preset_rt.from_dispatch = from_dispatch;
+        if from_dispatch {
+            strip_dispatch_agent_tool(&mut tools, &mut visible);
+        }
         // P0：下发清单按名字排序，保证跨轮/跨会话字节一致（缓存前缀稳定）。
         tools.sort_by(|a, b| a.name.cmp(&b.name));
         visible.sort_by(|a, b| a.name.cmp(&b.name));
@@ -2545,5 +2571,32 @@ mod p2_system_tests {
             tool_ms: 5_000,
         };
         assert_eq!(over.idle_gap_ms(), 0, "超额计时不得下溢");
+    }
+
+    /// 派来的活（`from_dispatch`）：下发清单与 visible 同口径摘掉 dispatch_agent，
+    /// 别的工具一个不少；配套的 system 尾注写明「自己做完、不要再派」。
+    #[test]
+    fn from_dispatch_strips_dispatch_agent_and_notes_self_do() {
+        let spec = |n: &str| ToolSpec {
+            name: n.into(),
+            description: String::new(),
+            parameters: Value::Null,
+            obs: None,
+            deferred: None,
+        };
+        let mut tools = vec![spec(RESERVED_DISPATCH_AGENT), spec("read_file"), spec("bash")];
+        let mut visible = vec![spec(RESERVED_DISPATCH_AGENT), spec("read_file")];
+        strip_dispatch_agent_tool(&mut tools, &mut visible);
+        assert!(tools.iter().all(|t| t.name != RESERVED_DISPATCH_AGENT), "tools 仍需摘掉: {:?}", tools.iter().map(|t| &t.name).collect::<Vec<_>>());
+        assert!(visible.iter().all(|t| t.name != RESERVED_DISPATCH_AGENT));
+        assert_eq!(tools.len(), 2, "只摘 dispatch_agent，其余工具不许动");
+        assert_eq!(visible.len(), 1);
+
+        // 系统尾注：有 system 时追加在尾部，且只有 from_dispatch 才加这条句子。
+        let mut msgs = vec![m("system", "SYS"), m("user", "派给你的活")];
+        append_to_system(&mut msgs, FROM_DISPATCH_SYSTEM_NOTE);
+        let sys = msgs[0].content.clone().unwrap_or_default();
+        assert!(sys.contains("这是派给你的活"), "缺自做提示: {sys}");
+        assert!(sys.contains("dispatch_agent"), "应点明已禁用哪个工具: {sys}");
     }
 }

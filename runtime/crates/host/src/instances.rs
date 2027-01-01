@@ -205,6 +205,75 @@ fn copy_config_without_persona(src: &Path, dst: &Path) -> Result<(), String> {
         .map_err(|e| format!("写实例 config.json 失败: {e}"))
 }
 
+/// 把「模型 / 运行模式」写进实例自己的 config.json（`create_instance_with_agent` 在
+/// spawn 之前调用，见调用处注释）。
+///
+/// 抽成纯函数的理由：这段改写是「复活旧调度台窗」的**唯一**去人格点（`copy_config_without_persona`
+/// 只在首次建窗时跑，复活分支根本不走它）。只按 mode 改名不改 `prompt` 的症状是：
+/// 窗的 mode 已是显式 solo、工具面也换成 `SOLO_TOOLS_ALLOW`，但 `AGENT_ENV_MAP` 的
+/// `("prompt","PROMPT")` 仍把旧调度台模板下发成 `PROMPT`，模型照样按调度台口吻说话。
+/// 只摘「值等于 `DISPATCH_PROMPT`」的那一个 `prompt`：用户自写的 prompt 不动。
+///
+/// `mode == "solo"` 时同时把 `tools_allow` 写成 `SOLO_TOOLS_ALLOW` 并删掉 `bash_allow`：
+/// 否则 `migrate_config_for_allowlists` 会按「非 solo」补 `DEFAULT_TOOLS_ALLOW`（含
+/// `dispatch_agent`）与调度台 bash 白名单，solo 的窗又被塞回调度台工具面。
+fn apply_agent_to_instance_config(cfgv: &mut Value, model: Option<&str>, mode: Option<&str>) {
+    if !cfgv.is_object() {
+        *cfgv = json!({});
+    }
+    if let Some(model) = model {
+        let llm = cfgv.as_object_mut().unwrap().entry("llm").or_insert_with(|| json!({}));
+        if !llm.is_object() {
+            *llm = json!({});
+        }
+        llm.as_object_mut().unwrap().insert("model".into(), json!(model));
+    }
+    if let Some(mode) = mode {
+        let ag = cfgv.as_object_mut().unwrap().entry("agent").or_insert_with(|| json!({}));
+        if !ag.is_object() {
+            *ag = json!({});
+        }
+        ag.as_object_mut().unwrap().insert("mode".into(), json!(mode));
+        if mode == crate::config::MODE_SOLO {
+            ag.as_object_mut().unwrap().insert("tools_allow".into(), json!(crate::config::SOLO_TOOLS_ALLOW));
+            ag.as_object_mut().unwrap().remove("bash_allow");
+            let is_dispatch_prompt = ag
+                .as_object()
+                .and_then(|o| o.get("prompt"))
+                .and_then(Value::as_str)
+                .map(|p| p.trim() == crate::config::DISPATCH_PROMPT)
+                .unwrap_or(false);
+            if is_dispatch_prompt {
+                ag.as_object_mut().unwrap().remove("prompt");
+            }
+        }
+    }
+}
+
+/// 这个实例能接「按工作区派来的活」吗？——按实例**自己**的 `config.json` 里 `agent` 段判，
+/// 口径与 [`crate::config::mode_from_config`] 逐项相同（显式 `mode` 优先；老配置看 `prompt`
+/// 是否调度台模板、`tools_allow` 是否含 `dispatch_agent`）。推断为 `dispatch` 的实例**不作为
+/// 按 workspace 派活的目标**（调用方显式 `name=` 点名的除外——明示指向由用户负责）。
+///
+/// 为什么非有这一道：同一工作区下常同时挂着调度台窗与干活窗（`workspace` 相同、都过身份探活），
+/// 选窗不看人格就会把单派给调度台——它手上只有「继续派」这条路，于是层层转派、没人干活，
+/// 而且没有任何报错。判据读实例自己的 config 而不是主 config：子实例启动时
+/// `apply_config_file_to_env` 用的是自己那份，主 config 的身份只是推断值。
+///
+/// 读不到 / 坏 JSON / 没有 `agent` 段 → 放行（存量普通窗口没有 `agent` 段，行为与改造前一致）。
+fn accepts_dispatch(dir: &Path) -> bool {
+    let Ok(s) = std::fs::read_to_string(dir.join("config.json")) else {
+        return true;
+    };
+    let Ok(v) = serde_json::from_str::<Value>(&s) else {
+        return true;
+    };
+    match v.get("agent").filter(|a| a.is_object()) {
+        Some(agent) => crate::config::mode_from_config(agent) != crate::config::MODE_DISPATCH,
+        None => true,
+    }
+}
+
 /// 读实例注册信息（instance.json）。
 fn read_instance_meta(dir: &Path) -> Option<Value> {
     serde_json::from_str(&std::fs::read_to_string(dir.join("instance.json")).ok()?).ok()
@@ -302,6 +371,11 @@ pub fn find_online_by_workspace(workspace: &str) -> Option<(String, u16)> {
         if !same_workspace(ws, workspace) {
             continue;
         }
+        // 调度台窗不收派单（见 accepts_dispatch）：跳过，继续找同工作区里真正干活的窗。
+        // 全部被排除 → 本函数返回 None → 调用方走 auto_ensure 新建 solo 干活窗。
+        if !accepts_dispatch(&entry.path()) {
+            continue;
+        }
         let raw = meta.get("port").and_then(Value::as_u64).unwrap_or(0);
         if raw == 0 || raw > u16::MAX as u64 {
             continue;
@@ -345,6 +419,11 @@ fn find_same_workspace_instance(workspace: &str) -> Option<(String, Value, bool)
         }
         let ws = meta.get("workspace").and_then(Value::as_str).unwrap_or("");
         if !same_workspace(ws, workspace) {
+            continue;
+        }
+        // 调度台窗不作为「复用 / 复活」的候选（见 accepts_dispatch）：复用它是派单派到调度台，
+        // 复活它则会把旧调度人格原样带回来。跳过之后调用方按同名冲突加后缀新建一个 solo 干活窗。
+        if !accepts_dispatch(&entry.path()) {
             continue;
         }
         let created = meta.get("created_at").and_then(Value::as_u64).unwrap_or(0);
@@ -538,6 +617,12 @@ pub fn create_instance_with_agent(
     workspace: &str,
     agent: Option<&crate::agent_identity::AgentProfile>,
 ) -> Result<Value, String> {
+    // 注意 `agent = None` 的语义：本函数**不**替你写 `agent.mode`，新窗的 config 里
+    // 就只剩「复制主 config 再摘掉全部身份键」的结果（`agent` 段可能整个是空对象）。
+    // 空 `agent` 段在 `config::mode_from_config` 里会被推断成 **dispatch**（老配置迁移器
+    // 随后补 `DEFAULT_TOOLS_ALLOW`，含 `dispatch_agent`），于是这个窗拿到派来的活会继续
+    // 往别处派。要「干活的窗」的调用方（`ensure_workspace_instance` / `ensure_instance`）
+    // 必须显式传 `AgentProfile { mode: Some("solo"), .. }`。
     // 显式身份先校验（fail fast：参数写错不该等到 spawn 前才报）。None / 全空 = 「没说」，
     // 是否沿用旧身份由下面的「复用 / 复活」判定决定，故此处不提前归一成 None。
     if let Some(p) = agent.filter(|p| !p.is_empty()) {
@@ -617,22 +702,7 @@ pub fn create_instance_with_agent(
         if !cfgv.is_object() {
             cfgv = json!({});
         }
-        if let Some(model) = &model {
-            let llm = cfgv.as_object_mut().unwrap().entry("llm").or_insert_with(|| json!({}));
-            if !llm.is_object() { *llm = json!({}); }
-            llm.as_object_mut().unwrap().insert("model".into(), json!(model));
-        }
-        if let Some(mode) = &mode {
-            let ag = cfgv.as_object_mut().unwrap().entry("agent").or_insert_with(|| json!({}));
-            if !ag.is_object() { *ag = json!({}); }
-            ag.as_object_mut().unwrap().insert("mode".into(), json!(mode));
-            if mode == "solo" {
-                // 显式写全量工具面并移除 bash 白名单，避免老配置迁移器补入只读默认白名单
-                // 或遗留 BASH_COMMAND_ALLOW 只放行看板脚本。
-                ag.as_object_mut().unwrap().insert("tools_allow".into(), json!(crate::config::SOLO_TOOLS_ALLOW));
-                ag.as_object_mut().unwrap().remove("bash_allow");
-            }
-        }
+        apply_agent_to_instance_config(&mut cfgv, model.as_deref(), mode.as_deref());
         std::fs::write(&cfg, serde_json::to_string_pretty(&cfgv).unwrap())
             .map_err(|e| format!("写实例 config.json 失败: {e}"))?;
     }
@@ -1186,5 +1256,95 @@ mod tests {
         copy_config_without_persona(&src, &dst).unwrap();
         assert_eq!(std::fs::read_to_string(&dst).unwrap(), "{ oops");
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// 按工作区派活（`find_online_by_workspace`）与复用/复活（`find_same_workspace_instance`）
+    /// 共用的判据：实例自己 config 的 `agent` 段推断成 dispatch 就不收派单。
+    /// 没 config / 坏 JSON / 没 agent 段 → 放行（存量普通窗口行为不变）。
+    #[test]
+    fn 调度台实例不收派单() {
+        let base = std::env::temp_dir().join("ra-instance-accepts-dispatch");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let mk = |name: &str, body: Option<&str>| {
+            let d = base.join(name);
+            std::fs::create_dir_all(&d).unwrap();
+            if let Some(b) = body {
+                std::fs::write(d.join("config.json"), b).unwrap();
+            }
+            d
+        };
+        // 显式 dispatch → 排除
+        assert!(!accepts_dispatch(&mk("explicit-dispatch", Some(r#"{"agent":{"mode":"dispatch"}}"#))));
+        // 老配置（无 mode，看 prompt 模板）推断 dispatch → 排除
+        assert!(!accepts_dispatch(&mk(
+            "legacy-dispatch",
+            Some(&serde_json::to_string(&json!({"agent":{"prompt": crate::config::DISPATCH_PROMPT}})).unwrap())
+        )));
+        // tools_allow 含 dispatch_agent → 排除
+        assert!(!accepts_dispatch(&mk(
+            "legacy-tool",
+            Some(r#"{"agent":{"tools_allow":["read_file","dispatch_agent"]}}"#)
+        )));
+        // 显式 solo → 放行（即便留着调度台 prompt：显式优先）
+        assert!(accepts_dispatch(&mk(
+            "solo",
+            Some(&serde_json::to_string(&json!({"agent":{"mode":"solo","prompt": crate::config::DISPATCH_PROMPT}})).unwrap())
+        )));
+        // 无 config / 坏 JSON / 无 agent 段 → 放行
+        assert!(accepts_dispatch(&mk("no-config", None)));
+        assert!(accepts_dispatch(&mk("broken", Some("{ oops"))));
+        assert!(accepts_dispatch(&mk("no-agent", Some(r#"{"llm":{"model":"m"}}"#))));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// 复活旧调度台窗（`ensure_workspace_instance` 传 `mode: solo`）：只写 `agent.mode`
+    /// 不够——旧 config 里还留着调度台的 `prompt` / `tools_allow` / `bash_allow`，
+    /// `apply_config_file_to_env` 照样把调度台模板下发成 PROMPT，模型仍只派不干。
+    /// `apply_agent_to_instance_config` 必须一次把它们换干净，且**不动**用户自写 prompt。
+    #[test]
+    fn 复活旧调度台窗写solo要去干净人格() {
+        let mut legacy = json!({
+            "llm": { "model": "old", "api_key": "k" },
+            "agent": {
+                "prompt": crate::config::DISPATCH_PROMPT,
+                "tools_allow": ["read_file", "dispatch_agent"],
+                "bash_allow": ["python scripts/board.py"],
+                "max_rounds": 7,
+            }
+        });
+        apply_agent_to_instance_config(&mut legacy, Some("new-model"), Some("solo"));
+        // 模型写进 llm.model，同段其余键不丢
+        assert_eq!(legacy.pointer("/llm/model").and_then(Value::as_str), Some("new-model"));
+        assert_eq!(legacy.pointer("/llm/api_key").and_then(Value::as_str), Some("k"));
+        let ag = legacy.get("agent").and_then(Value::as_object).unwrap();
+        assert_eq!(ag.get("mode").and_then(Value::as_str), Some("solo"));
+        assert!(ag.get("prompt").is_none(), "调度台 prompt 模板必须摘掉：{ag:?}");
+        assert!(ag.get("bash_allow").is_none(), "调度台 bash 白名单必须摘掉：{ag:?}");
+        let tools: Vec<&str> = ag["tools_allow"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+        assert_eq!(tools, crate::config::SOLO_TOOLS_ALLOW.to_vec());
+        assert!(!tools.contains(&"dispatch_agent"));
+        assert_eq!(ag.get("max_rounds").and_then(Value::as_u64), Some(7), "无关旋钮不动");
+        // 改写后的 agent 段经同一口径推断必须是 solo（这也是 accepts_dispatch 的判据）
+        assert_eq!(crate::config::mode_from_config(&legacy["agent"]), crate::config::MODE_SOLO);
+
+        // 用户自写的 prompt 不是调度台模板 → 保留
+        let mut custom = json!({ "agent": { "prompt": "我自己的人格" } });
+        apply_agent_to_instance_config(&mut custom, None, Some("solo"));
+        assert_eq!(custom.pointer("/agent/prompt").and_then(Value::as_str), Some("我自己的人格"));
+        assert_eq!(custom.pointer("/agent/mode").and_then(Value::as_str), Some("solo"));
+
+        // mode=dispatch 不碰工具面（调度台窗的收窄清单是它自己的事）
+        let mut disp = json!({ "agent": { "tools_allow": ["read_file"] } });
+        apply_agent_to_instance_config(&mut disp, None, Some("dispatch"));
+        assert_eq!(disp.pointer("/agent/tools_allow/0").and_then(Value::as_str), Some("read_file"));
+
+        // 坏形状（agent 不是对象 / 顶层不是对象）不 panic，仍写出可解析的 config
+        let mut bad = json!({ "agent": "oops" });
+        apply_agent_to_instance_config(&mut bad, Some("m"), Some("solo"));
+        assert_eq!(crate::config::mode_from_config(&bad["agent"]), crate::config::MODE_SOLO);
+        let mut arr = json!([]);
+        apply_agent_to_instance_config(&mut arr, None, Some("solo"));
+        assert!(arr.is_object());
     }
 }
