@@ -685,7 +685,9 @@ async fn resolve_dispatch_target(
                 let kind = n.trim().trim_start_matches("ext:").trim().to_string();
                 // P1-2（模型注入，方案 A）：claude 走本机 3425 网关 —— env 里的
                 // key 由 `ensure_executor_session` 落盘前脱敏，真值只在起子进程时现读。
-                let env = crate::web::external::gateway_env();
+                // 0105 第 2 步：按 kind 分叉（codex→OPENAI_*、qwen→OPENAI_*、gemini→GEMINI_API_KEY、
+                // opencode 及未列出的 → 空对象＝用 CLI 自带登录态）；claude 语义逐字不变。
+                let env = crate::web::external::gateway_env_of(&kind);
                 let model = crate::web::external::gateway_model();
                 let sid = crate::web::external::ensure_executor_session(
                     &kind,

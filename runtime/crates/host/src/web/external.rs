@@ -88,6 +88,12 @@ fn reg_mutex() -> &'static Mutex<()> {
 }
 
 fn registry_path() -> PathBuf {
+    // 0110：测试隔离缝——不设该变量时行为与原来逐字一致（<WORKSPACE_ROOT>/.rsi/external-sessions.json）。
+    if let Ok(p) = std::env::var("RSI_EXTERNAL_SESSIONS") {
+        if !p.trim().is_empty() {
+            return PathBuf::from(p.trim());
+        }
+    }
     data_root().join("external-sessions.json")
 }
 
@@ -149,6 +155,64 @@ fn reg_remove(sid: &str) -> Option<Value> {
         let _ = reg_write_inner(&map);
     }
     removed
+}
+
+// ── 0110 P0：用户登记的自定义 ACP 条目（`<WORKSPACE_ROOT>/.rsi/external-custom-agents.json`） ──
+//
+// schema：`{"agents":[{"id":"acp-custom:mimo","display":"MiMoCode","bin":"mimo",
+// "args":["acp"],"env":{},"enabled":true}]}`
+// - id 只认 `acp-custom` 或 `acp-custom:<name>` 两种形状（别的 kind 名不能借登记表混进白名单）；
+// - 只认 `mode` 缺省/`acp`（登记表只能进 ACP 通道，不能伪造 claude/codex/plain）；
+// - 坏 JSON / 缺字段 → 空表（不 panic）；放行要求 `enabled == true` 且 `bin` 非空。
+
+/// 登记文件路径（`RSI_EXTERNAL_CUSTOM_AGENTS` 只给测试隔离用）。
+fn custom_acp_agents_path() -> PathBuf {
+    if let Ok(p) = std::env::var("RSI_EXTERNAL_CUSTOM_AGENTS") {
+        if !p.trim().is_empty() {
+            return PathBuf::from(p.trim());
+        }
+    }
+    data_root().join("external-custom-agents.json")
+}
+
+fn custom_acp_kind_shape(id: &str) -> bool {
+    id == "acp-custom" || (id.starts_with("acp-custom:") && id.len() > "acp-custom:".len())
+}
+
+/// 登记表里形状合法的条目（坏 JSON → 空表，不 panic）。
+fn custom_acp_agents() -> Vec<Value> {
+    let v = read_json(&custom_acp_agents_path());
+    let mut out: Vec<Value> = Vec::new();
+    if let Some(arr) = v.get("agents").and_then(Value::as_array) {
+        for e in arr {
+            if !e.is_object() {
+                continue;
+            }
+            let id = str_of(e, "id").trim();
+            if !custom_acp_kind_shape(id) {
+                continue;
+            }
+            let mode = str_of(e, "mode").trim();
+            if !mode.is_empty() && mode != "acp" {
+                continue;
+            }
+            out.push(e.clone());
+        }
+    }
+    out
+}
+
+/// 取一条可用的登记条目：id 全等 + `enabled == true` + `bin` 非空。
+fn custom_acp_entry(kind: &str) -> Option<Value> {
+    let k = kind.trim();
+    if !custom_acp_kind_shape(k) {
+        return None;
+    }
+    custom_acp_agents().into_iter().find(|e| {
+        str_of(e, "id").trim() == k
+            && e.get("enabled").and_then(Value::as_bool) == Some(true)
+            && !str_of(e, "bin").trim().is_empty()
+    })
 }
 
 // ── 预设与二进制探测 ─────────────────────────────────────────────────────────
@@ -216,6 +280,17 @@ fn preset_specs() -> Vec<PresetSpec> {
             description: "Qwen Code ACP 模式（qwen --acp）；标准 ACP 会话与权限审批。",
             install_hint: "npm i -g @qwen-code/qwen-code",
         },
+        // 0113 P1-①：mimo 进内置预设（出处 localAgents.ts:220-243；ACP 协议，默认 `mimo acp`）。
+        PresetSpec {
+            id: "mimo",
+            name: "MiMoCode",
+            mode: "acp",
+            bin: "mimo",
+            default_args: &["acp"],
+            proto: "ACP",
+            description: "MiMoCode ACP 模式（mimo acp）；标准 ACP 会话与权限审批。",
+            install_hint: "npm i -g @mimo-ai/cli",
+        },
         PresetSpec {
             id: "acp-custom",
             name: "自定义 ACP",
@@ -241,6 +316,24 @@ fn preset_specs() -> Vec<PresetSpec> {
 
 fn find_spec(preset_id: &str) -> Option<PresetSpec> {
     preset_specs().into_iter().find(|s| s.id == preset_id)
+}
+
+/// 0113 P1-③：**一个地方的判断**——`preset_id` 怎么解析成预设。
+///
+/// - 内置预设命中 → `(spec, None)`（`plain-custom` / 内置 `acp-custom` 也走这条，但不因此过白名单）；
+/// - 否则查用户登记表（`.rsi/external-custom-agents.json`，id 形如 `acp-custom:<name>`，
+///   `enabled==true` 且 `bin` 非空）→ 回落内置 `acp-custom` 预设：`(acp-custom, Some(entry))`；
+/// - 都没有 → `None`（调用方自己决定报错/拒绝）。
+///
+/// `check_executor_kind` / `ensure_executor_session` / `build_session_record` 三处共用它。
+fn resolve_preset(preset_id: &str) -> Option<(PresetSpec, Option<Value>)> {
+    let id = preset_id.trim();
+    if let Some(s) = find_spec(id) {
+        return Some((s, None));
+    }
+    let entry = custom_acp_entry(id)?;
+    let spec = find_spec("acp-custom").expect("内置 acp-custom 预设必须存在");
+    Some((spec, Some(entry)))
 }
 
 async fn find_bin_quick(bin: &str) -> Option<String> {
@@ -313,6 +406,35 @@ async fn detect_presets(force: bool) -> Vec<Value> {
             "description": s.description,
             "install_hint": s.install_hint,
             "permission_modes": perm_modes,
+        }));
+    }
+    // 0110 P0：用户登记的自定义 ACP 条目也出现在 /api/external/presets（带 `custom: true`）——
+    // 只为面板看得见；派单不依赖这里（check_executor_kind 直接读登记表）。
+    let customs = custom_acp_agents();
+    let c_bins: Vec<String> = customs.iter().map(|e| str_of(e, "bin").trim().to_string()).collect();
+    let c_paths = futures::future::join_all(c_bins.iter().map(|b| async move {
+        if b.is_empty() {
+            None
+        } else {
+            find_bin_quick(b).await
+        }
+    }))
+    .await;
+    for (e, bp) in customs.iter().zip(c_paths.into_iter()) {
+        out.push(json!({
+            "id": str_of(e, "id").trim(),
+            "name": str_of(e, "display").trim(),
+            "mode": "acp",
+            "bin": str_of(e, "bin").trim(),
+            "default_args": str_list(e.get("args")),
+            "proto": "ACP",
+            "available": bp.is_some(),
+            "bin_path": bp,
+            "description": "用户登记的自定义 ACP 条目（.rsi/external-custom-agents.json）",
+            "install_hint": "在 .rsi/external-custom-agents.json 里登记 bin / args",
+            "permission_modes": [],
+            "custom": true,
+            "enabled": e.get("enabled").and_then(Value::as_bool).unwrap_or(false),
         }));
     }
     *cell.lock().await = Some((now_ms(), out.clone()));
@@ -1189,6 +1311,41 @@ async fn run_claude_turn(
     TurnOutcome::ok(answer, String::new())
 }
 
+/// 组 `codex exec` 的 argv（**不含 prompt** —— prompt 走 stdin）。
+///
+/// 依据（本机 `codex exec --help`，0.180.0，原文）：
+///   `[PROMPT]`
+///   `Initial instructions for the agent. If not provided as an argument (or if `-` is used),`
+///   `instructions are read from stdin. If stdin is piped and a prompt is also provided, stdin`
+///   `is appended as a `<stdin>` block`
+/// 即：不给位置参数时 `codex exec`（以及 `exec resume`）从 stdin 读 prompt。
+///
+/// 为什么必须拿掉：本机 `codex.CMD` 是 npm 的批处理 shim，Rust std 在 Windows 上
+/// spawn `.cmd/.bat` 时会检查每个参数，含 `\r`/`\n` 直接 `InvalidInput`
+/// ("batch file arguments are invalid")；而调度台交接单的 prompt 必带换行。
+/// 与 `claude_argv` 同根因、同修法。
+fn codex_argv(cli_sid: &str, model: &str, cwd: &str, extra_args: Vec<String>) -> Vec<String> {
+    let sid = cli_sid.trim();
+    let mut args: Vec<String>;
+    if sid.is_empty() {
+        args = vec!["exec".into(), "--json".into(), "--skip-git-repo-check".into()];
+        let cwd = cwd.trim();
+        if !cwd.is_empty() {
+            args.push("-C".into());
+            args.push(cwd.to_string());
+        }
+    } else {
+        args = vec!["exec".into(), "resume".into(), sid.to_string(), "--json".into()];
+    }
+    let model = model.trim();
+    if !model.is_empty() {
+        args.push("-m".into());
+        args.push(model.to_string());
+    }
+    args.extend(extra_args);
+    args
+}
+
 async fn run_codex_turn(
     kernel: &Arc<Kernel>,
     sid: &str,
@@ -1200,30 +1357,8 @@ async fn run_codex_turn(
     let cli_sid = str_of(rec, "cli_session_id").trim().to_string();
     let model = str_of(rec, "model").trim().to_string();
     let cwd = str_of(rec, "cwd").to_string();
-    let mut args: Vec<String>;
-    if cli_sid.is_empty() {
-        args = vec![
-            "exec".into(),
-            "--json".into(),
-            "--skip-git-repo-check".into(),
-            "-C".into(),
-            cwd.clone(),
-        ];
-        if !model.is_empty() {
-            args.push("-m".into());
-            args.push(model);
-        }
-        args.extend(str_list(rec.get("extra_args")));
-        args.push(prompt.to_string());
-    } else {
-        args = vec!["exec".into(), "resume".into(), cli_sid.clone(), "--json".into()];
-        if !model.is_empty() {
-            args.push("-m".into());
-            args.push(model);
-        }
-        args.extend(str_list(rec.get("extra_args")));
-        args.push(prompt.to_string());
-    }
+    // 2027-01-02 修：prompt 必须走 stdin，不能进 argv（同 claude 的 K500 根因）。
+    let args: Vec<String> = codex_argv(&cli_sid, &model, &cwd, str_list(rec.get("extra_args")));
 
     let bin_cfg = str_of(rec, "bin");
     let program = resolve_program(if bin_cfg.is_empty() { "codex" } else { bin_cfg }).await;
@@ -1238,8 +1373,8 @@ async fn run_codex_turn(
         &args,
         &cwd,
         &envs,
-        false,
-        "",
+        true,
+        prompt,
         timeout_secs,
         cancel,
         |line| {
@@ -1294,6 +1429,9 @@ async fn run_plain_turn(
     let mut args = str_list(rec.get("args"));
     args.extend(str_list(rec.get("extra_args")));
     let stdin_prompt = rec.get("stdin_prompt").and_then(Value::as_bool).unwrap_or(false);
+    // 已知残留（0106 回执 §4）：plain 模式的 prompt 默认仍进 argv。
+    // 它与 claude/codex 不同——custom 命令的「位置参数收 prompt」是用户自己写的脚本约定，
+    // 擅自改默认会打断既有 plain-custom 会话；是否默认走 stdin 留给用户拍板。
     if !stdin_prompt {
         args.push(prompt.to_string());
     }
@@ -1753,6 +1891,14 @@ async fn run_acp_turn(
             }
             let _ = stop_reason;
             if answer.trim().is_empty() && reasoning.trim().is_empty() {
+                // 0112 P0：握手成功但没收到任何文本 chunk——留一条 warn 便于归因，
+                // 不改返回文案（既有落盘/前端都认这句占位）。
+                tracing::warn!(
+                    session = %sid,
+                    stop_reason = %stop_reason,
+                    chunks = tstate.seen_calls.len(),
+                    "ACP 轮次结束但无文本（stopReason={stop_reason}，见到的 tool_call 数已记）；返回占位文案"
+                );
                 TurnOutcome {
                     reasoning,
                     ..TurnOutcome::ok("(外部 CLI 已完成本轮，未返回文本内容)".to_string(), String::new())
@@ -1765,6 +1911,15 @@ async fn run_acp_turn(
 }
 
 // ── P0-5：轮次前后文件快照（消黑箱最小版）──────────────────────────────────
+//
+// 0106 第 6 步核实：这段差量**不是 claude 专属** —— `chat_external` 在 mode 分派
+// （claude / codex / acp / plain）之前统一取 `snapshot_dir(rec.cwd)`，成功与失败两条
+// 收尾路径都调 `file_change_events`（见 `:1954` / `:1989` / `:2012`），所以所有走外部
+// CLI 的 kind 都会产出 `type=file_change` 事件，`dispatch_view` 的 `scan_trace_totals`
+// 按子串计数，不需要按 kind 分叉。`parse_codex_line` / `acp_update_to_trace` 自身
+// 不产 `file_change`（静态读码：只有 tool_call / tool_result / 文本增量）。
+// 唯一不走这段的是 `deepseek-harness` 薄桥（`:1880` 提前 return，交 dsh.rs）。
+//
 
 const SNAP_MAX_ENTRIES: usize = 8000;
 const SNAP_MAX_DEPTH: usize = 6;
@@ -1857,6 +2012,12 @@ pub async fn chat_external(kernel: &Arc<Kernel>, req: &Value) -> Value {
         .to_string();
     if !valid_session_id(&sid) || !sid.starts_with("ext-") {
         return err("K400", "session_id 缺失或不是合法的外部会话 ID（ext- 前缀）");
+    }
+
+    // 0105 第 4 步：`kind == "deepseek-harness"` 的会话不走外部 CLI 的 argv/stdin 通道，
+    // 薄桥到 dsh.rs 已有的 `chat_dsh`（会话体系 / 四模式 / 审批全在 dsh.rs，一字不改）。
+    if executor_kind_of(&sid) == "deepseek-harness" {
+        return chat_deepseek_harness(kernel, &sid, req).await;
     }
 
     // 同 session 并发闸：ACTIVE 判断必须在写 user trace 之前。
@@ -2015,7 +2176,78 @@ pub async fn chat_external(kernel: &Arc<Kernel>, req: &Value) -> Value {
     Value::Object(resp)
 }
 
+/// 0105 第 4 步：`ext:deepseek-harness` 的薄桥。
+///
+/// 只做一件事：把 `ext-…` 会话转成 dsh.rs 的 `chat_dsh` 调用。DSH 的会话（`dsh-<hex>`）
+/// 懒建在首次对话时，走 dsh.rs 既有的 `POST /api/dsh/session/new` route（不新造会话体系，
+/// dsh.rs 一行不改）；建好后把 `dsh_session_id` 记在 ext 记录上，下一轮直接复用。
+pub async fn chat_deepseek_harness(kernel: &Arc<Kernel>, sid: &str, req: &Value) -> Value {
+    let Some(rec) = reg_get(sid) else {
+        return err("K404", format!("外部会话不存在: {sid}"));
+    };
+    let user_text = req
+        .get("message")
+        .and_then(Value::as_str)
+        .or_else(|| req.get("user_text").and_then(Value::as_str))
+        .unwrap_or("")
+        .to_string();
+    if user_text.trim().is_empty() {
+        return err("K400", "message 不能为空");
+    }
+
+    let mut dsh_sid = str_of(&rec, "dsh_session_id").trim().to_string();
+    if dsh_sid.is_empty() {
+        let body = json!({
+            "cwd": str_of(&rec, "cwd"),
+            "title": str_of(&rec, "title"),
+        });
+        let created = super::dsh::route(
+            kernel,
+            "POST",
+            "/api/dsh/session/new",
+            "",
+            body.to_string().as_bytes(),
+        )
+        .await;
+        match created {
+            Some((200, v)) => {
+                dsh_sid = str_of(&v, "session_id").trim().to_string();
+            }
+            Some((_, v)) => {
+                return err(
+                    "K500",
+                    format!("DSH 会话创建失败: {}", v.get("error").cloned().unwrap_or(v)),
+                )
+            }
+            None => return err("K500", "DSH 路由不可用（/api/dsh 未挂载）"),
+        }
+        if dsh_sid.is_empty() {
+            return err("K500", "DSH 会话创建失败：未返回 session_id");
+        }
+        let _ = reg_patch(sid, &json!({ "dsh_session_id": dsh_sid }));
+    }
+
+    let mut fwd = json!({ "session_id": dsh_sid, "message": user_text });
+    if let Some(t) = req.get("timeout_secs") {
+        fwd["timeout_secs"] = t.clone();
+    }
+    let mut out = super::dsh::chat_dsh(kernel, &fwd).await;
+    if let Some(o) = out.as_object_mut() {
+        o.insert("session_id".into(), json!(sid));
+        o.insert("dsh_session_id".into(), json!(dsh_sid));
+        o.insert("external".into(), json!(true));
+    }
+    out
+}
+
 pub async fn cancel_external(session: &str) -> Value {
+    // 第 4 步：dsh 桥会话的取消交给 dsh.rs（它自己的 cancel_flags / pid / 会话状态）。
+    if let Some(rec) = reg_get(session) {
+        let d = str_of(&rec, "dsh_session_id").trim().to_string();
+        if !d.is_empty() {
+            return super::dsh::cancel_dsh(&d).await;
+        }
+    }
     let flag = {
         let mut m = cancel_flags().lock().unwrap_or_else(|e| e.into_inner());
         m.get(session).cloned().unwrap_or_else(|| {
@@ -2051,15 +2283,30 @@ pub async fn cancel_external(session: &str) -> Value {
 
 fn build_session_record(body: &Value, forced_sid: Option<&str>) -> Result<Value, String> {
     let preset_id = str_of(body, "preset_id").trim().to_string();
-    let spec = find_spec(&preset_id).ok_or_else(|| {
-        format!("未知的 preset_id={preset_id}（支持 claude / codex / gemini / opencode / qwen / acp-custom / plain-custom）")
-    })?;
+    // 0112 P0：`preset_id` 允许直接给**已登记**的 `acp-custom` / `acp-custom:<name>`
+    // ——与 `check_executor_kind` 同口径（同一个 `custom_acp_entry`）。
+    // 命中时回落内置 `acp-custom` 预设（mode=acp），bin / args / env 从登记条目补；
+    // 未登记仍回原 K400 文案（有测试断言，不改字）。
+    // 0113 P1-③：`resolve_preset` 一个地方决定——内置命中→(spec, None)；
+    // 未登记但命中登记表→(内置 acp-custom, Some(entry))；都没有→ None 走原 K400 文案。
+    let (spec, custom) = match resolve_preset(&preset_id) {
+        Some(v) => v,
+        None => {
+            return Err(format!(
+                "未知的 preset_id={preset_id}（支持 claude / codex / gemini / opencode / qwen / mimo / acp-custom / plain-custom）"
+            ))
+        }
+    };
 
     let cwd = normalize_cwd(body.get("cwd").and_then(Value::as_str))?;
 
     let mut bin = str_of(body, "bin").trim().to_string();
     if bin.is_empty() {
-        bin = spec.bin.to_string();
+        // 已登记的 acp-custom 条目：bin 从登记表来（内置 acp-custom 预设的 bin 是空串）。
+        bin = match &custom {
+            Some(e) => str_of(e, "bin").trim().to_string(),
+            None => spec.bin.to_string(),
+        };
     }
     if bin.is_empty() {
         return Err("请填写可执行文件 bin（绝对路径或 PATH 中的命令名）".into());
@@ -2075,7 +2322,11 @@ fn build_session_record(body: &Value, forced_sid: Option<&str>) -> Result<Value,
         Some(Value::String(s)) if !s.trim().is_empty() => str_list(body.get("args")),
         _ => match body.get("custom_args") {
             Some(v) => str_list(Some(v)),
-            None => spec.default_args.iter().map(|s| s.to_string()).collect(),
+            None => match &custom {
+                // 已登记条目：args 从登记表来（缺省则空）。
+                Some(e) if e.get("args").is_some() => str_list(e.get("args")),
+                _ => spec.default_args.iter().map(|s| s.to_string()).collect(),
+            },
         },
     };
     // plain-custom 默认空 args；若用户传了空数组保持空数组。
@@ -2117,7 +2368,16 @@ fn build_session_record(body: &Value, forced_sid: Option<&str>) -> Result<Value,
     };
 
     let now = now_ms();
-    Ok(json!({
+    // 0112 P0：已登记的自定义 ACP 条目 → `preset_id` 落内置 `acp-custom`，
+    // `executor_kind` 落登记 id（与 ensure_executor_session 落盘的字段同形）；
+    // env 只补缺（调用方值优先），登记条目的 env 落盘前过 redact_env。
+    let mut env_out = body.get("env").cloned().unwrap_or_else(|| json!({}));
+    if let Some(e) = &custom {
+        if let Some(ev) = e.get("env") {
+            env_out = merge_missing_env(&redact_env(&env_out), &redact_env(ev));
+        }
+    }
+    let mut rec = json!({
         "session_id": forced_sid.map(str::to_string).unwrap_or_else(|| format!("ext-{}", rand_hex(4))),
         "preset_id": spec.id,
         "mode": mode,
@@ -2127,7 +2387,7 @@ fn build_session_record(body: &Value, forced_sid: Option<&str>) -> Result<Value,
         "model": str_of(body, "model").trim(),
         "permission_mode": permission_mode,
         "extra_args": extra_args,
-        "env": body.get("env").cloned().unwrap_or_else(|| json!({})),
+        "env": env_out,
         "stdin_prompt": body.get("stdin_prompt").and_then(Value::as_bool).unwrap_or(false),
         "auth_method_id": str_of(body, "auth_method_id").trim(),
         "timeout_secs": timeout_secs,
@@ -2139,7 +2399,13 @@ fn build_session_record(body: &Value, forced_sid: Option<&str>) -> Result<Value,
         "created_at": now,
         "updated_at": now,
         "last_error": "",
-    }))
+    });
+    if custom.is_some() {
+        if let Some(o) = rec.as_object_mut() {
+            o.insert("executor_kind".into(), json!(preset_id));
+        }
+    }
+    Ok(rec)
 }
 
 // ── P0-2：调度台派活用的外部执行体会话 ─────────────────────────────────────
@@ -2195,6 +2461,82 @@ pub fn gateway_env_from(llm: &Value) -> Value {
 pub fn gateway_env() -> Value {
     let cfg = crate::config::load_config();
     gateway_env_from(cfg.get("llm").unwrap_or(&Value::Null))
+}
+
+/// 按 kind 分叉的网关 env（0105 第 2 步；调用点 = `agents.rs` 的 `ext:` 派活分支）。
+///
+/// 一家一套变量，不存在万能 env（Cherry Studio 实证：claude 用 `ANTHROPIC_*`、
+/// qwen 用 `OPENAI_*`、dsh 靠 `--patch` 文件）。**不在这里的 kind 一律返回空对象**
+/// ——空 = 不注入，用该 CLI 自己的登录态，绝不把 claude 的 key 灌给别家。
+///
+/// 核实状态（别把「未核实」写成「已支持」）：
+/// - `claude` → [`gateway_env_from`]，与旧行为**逐键相等**（防回归）；
+/// - `codex` → `OPENAI_BASE_URL` / `OPENAI_API_KEY`。**未实机核实**：codex CLI 的
+///   网关变量名是否就是这两个（另说要用 `-c` override 或 `CODEX_HOME`），第 3 步实测后再定；
+/// - `qwen` → `OPENAI_API_KEY` / `OPENAI_BASE_URL` / `OPENAI_MODEL`（Cherry 的
+///   `credentialEnvironment` 实证）；
+/// - `gemini` → `GEMINI_API_KEY`（**未核实**：仅按 Gemini CLI 惯例占位，待实测）；
+/// - `opencode` 及其它 → 空对象（用 CLI 自带登录态；**opencode 的 env 未核实**）。
+///
+/// 落盘前仍由 [`ensure_executor_session`] 过 [`redact_env`] 脱敏：
+/// `OPENAI_API_KEY` / `GEMINI_API_KEY` 含 `KEY`，会被掩码成 `****` + 尾 4 位，
+/// 起子进程时 [`hydrate_secrets`] 再补回真值（它只认 `****` 前缀，别改这个约定）。
+pub fn gateway_env_for(kind: &str, llm: &Value) -> Value {
+    let s = |k: &str| {
+        llm.get(k)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string()
+    };
+    // OpenAI 兼容端点的 base_url **保留** `/v1`（SDK 自己拼 `/chat/completions`），
+    // 这与 anthropic 那条（去 `/v1`）刻意不同，别复用 gateway_env_from 的裁剪。
+    let mut oa_base = s("base_url");
+    while oa_base.ends_with('/') {
+        oa_base.pop();
+    }
+    let model = s("model");
+    let key = s("api_key");
+    match kind.trim() {
+        "claude" => gateway_env_from(llm),
+        "codex" => {
+            let mut env = Map::new();
+            if !oa_base.is_empty() {
+                env.insert("OPENAI_BASE_URL".into(), json!(oa_base));
+            }
+            if !key.is_empty() {
+                env.insert("OPENAI_API_KEY".into(), json!(key));
+            }
+            Value::Object(env)
+        }
+        "qwen" => {
+            let mut env = Map::new();
+            if !key.is_empty() {
+                env.insert("OPENAI_API_KEY".into(), json!(key));
+            }
+            if !oa_base.is_empty() {
+                env.insert("OPENAI_BASE_URL".into(), json!(oa_base));
+            }
+            if !model.is_empty() {
+                env.insert("OPENAI_MODEL".into(), json!(model));
+            }
+            Value::Object(env)
+        }
+        "gemini" => {
+            let mut env = Map::new();
+            if !key.is_empty() {
+                env.insert("GEMINI_API_KEY".into(), json!(key));
+            }
+            Value::Object(env)
+        }
+        _ => json!({}),
+    }
+}
+
+/// 读 config.json 后按 kind 组 env（运行期现读，不缓存；只读文件）。
+pub fn gateway_env_of(kind: &str) -> Value {
+    let cfg = crate::config::load_config();
+    gateway_env_for(kind, cfg.get("llm").unwrap_or(&Value::Null))
 }
 
 /// config.json `llm.model`（空串 = 没配，调用方不设 model 字段）。
@@ -2291,8 +2633,39 @@ fn redact_env(env: &Value) -> Value {
 /// - **密钥不落盘**：`env` 先过 `redact_env` 再写注册表；
 /// - **只做本地登记**：不探活、不打网络、不起子进程——起跑仍由 `chat_external` 负责。
 ///
+/// 本轮（0105）放行的**外部执行体 kind 白名单**：`ext:<kind>` 派活只认这里列出的值，
+/// 表外一律 fail-closed（[`check_executor_kind`] 抛错，不做静默降级）。
+///
+/// 与 `preset_specs()` 的 `mode` 对齐：claude / codex / 三个内置 ACP 预设
+/// （gemini / opencode / qwen）。pi / hermes / deepseek-harness 留到下一批
+/// （0104 设计文档第 4/5 步）——**别在这里提前加**，加了就等于对外宣称可派。
+pub const EXECUTOR_KINDS: &[&str] = &["claude", "codex", "gemini", "opencode", "qwen", "mimo"];
+
+/// 白名单校验（fail-closed）：不在 [`EXECUTOR_KINDS`] 就返回带 `不做静默降级` 的错误。
+///
+/// 0110 P0：静态表未命中时**再查一次**用户登记的自定义 ACP 条目
+/// （`.rsi/external-custom-agents.json`，id 形如 `acp-custom` / `acp-custom:<name>`，
+/// `enabled==true` 且 `bin` 非空才放行）；既没有登记、也不是上方白名单 → 照旧 Err。
+/// 常量 [`EXECUTOR_KINDS`] 0113 P1-① 追加 `mimo`（6 项），仍只由白名单常量决定；
+/// 登记表只是补充口（见 [`resolve_preset`]）。
+pub fn check_executor_kind(kind: &str) -> Result<(), String> {
+    let k = kind.trim();
+    // 0113 P1-③：回落口径统一走 resolve_preset（内置命中不因带登记条目而放行）。
+    if EXECUTOR_KINDS.contains(&k) {
+        Ok(())
+    } else if resolve_preset(k).map_or(false, |(_, c)| c.is_some()) {
+        Ok(())
+    } else {
+        Err(format!(
+            "不支持的外部执行体 kind=`{k}`（仅支持 {:?}；或已登记的 acp-custom / acp-custom:<name>；不做静默降级）",
+            EXECUTOR_KINDS
+        ))
+    }
+}
+
 /// 幂等：同 `workspace` + 同 `kind` 已有会话则复用，卡片不会每派一单多一行。
-/// `kind` 只接受 `claude`（P0 唯一支持值）；其它值 fail-closed 返回 `Err`，不做静默降级。
+/// `kind` 必须在 [`EXECUTOR_KINDS`] 白名单里（本轮：claude / codex / gemini /
+/// opencode / qwen）；表外一律 fail-closed 返回 `Err`，不做静默降级。
 pub fn ensure_executor_session(
     kind: &str,
     workspace: &str,
@@ -2300,11 +2673,9 @@ pub fn ensure_executor_session(
     env: &Value,
 ) -> Result<String, String> {
     let kind = kind.trim();
-    if kind != "claude" {
-        return Err(format!(
-            "P0 仅支持 executor kind=claude，收到 `{kind}`（不做静默降级）"
-        ));
-    }
+    check_executor_kind(kind)?;
+    // 0113 P1-③：回落口径统一走 resolve_preset（内置 kind → None；登记条目 → Some(entry)）。
+    let custom = resolve_preset(kind).and_then(|(_, c)| c);
     let ws = workspace.trim();
     if ws.is_empty() {
         return Err("executor workspace 不能为空".into());
@@ -2343,13 +2714,24 @@ pub fn ensure_executor_session(
         .and_then(|n| n.to_str())
         .unwrap_or(ws);
     let mut body = json!({
-        "preset_id": kind,
+        "preset_id": if custom.is_some() { "acp-custom" } else { kind },
         "cwd": ws,
         "env": redact_env(env),
         // 拍板 #4：默认只读档（permission_mode=plan），写盘由内部执行体做。
         "permission_mode": "plan",
         "title": format!("ext:{kind} · {ws_name}"),
     });
+    // 0110 P0：用户登记的自定义 ACP 条目 → 把登记里的 bin / args / env 注入建会话 body。
+    // 复用 `acp-custom` 这条既有预设（mode=acp）；env 只补缺（登记 env 先过 redact_env）。
+    if let Some(e) = &custom {
+        body["bin"] = json!(str_of(e, "bin").trim());
+        body["args"] = json!(str_list(e.get("args")));
+        if let Some(ev) = e.get("env") {
+            let cur = redact_env(env);
+            let reg = redact_env(ev);
+            body["env"] = merge_missing_env(&cur, &reg);
+        }
+    }
     if !model.trim().is_empty() {
         body["model"] = json!(model.trim());
     }
@@ -2379,7 +2761,7 @@ async fn check_bin_for_create(rec: &Value) -> Option<String> {
     let detail = format!("未在 PATH / 指定路径找到可执行文件 `{bin}`（安装参考：`{hint}`，或在 bin 中填写绝对路径）");
     if preset_id == "claude" || preset_id == "codex" {
         Some(detail)
-    } else if matches!(preset_id, "gemini" | "opencode" | "qwen") {
+    } else if matches!(preset_id, "gemini" | "opencode" | "qwen" | "mimo") {
         // 内置 ACP 预设未安装时也明确 400，附清晰指引，避免建完必败会话。
         let _ = mode;
         Some(detail)
@@ -2582,6 +2964,11 @@ pub async fn route(
 mod tests {
     use super::*;
 
+    /// 0112：两个自定义 ACP 单测都要改进程级 env（`RSI_EXTERNAL_CUSTOM_AGENTS`），
+    /// cargo test 默认多线程并行 → 必须串行，否则互相踩登记文件（曾出现
+    /// `custom_acp_kind_passes_gate_only_when_registered` 假 fail）。
+    static CUSTOM_ACP_ENV_LOCK: Mutex<()> = Mutex::new(());
+
     #[test]
     fn claude_ndjson_full_flow_and_dedup() {
         let mut st = ClaudeState::new();
@@ -2775,6 +3162,45 @@ mod tests {
         assert_eq!(spaced.len(), 4);
     }
 
+    // 0105 第 3.5 步：codex 同 claude 的 K500 根因（本机 codex.CMD 也是 npm 批处理 shim），
+    // prompt 从 argv 挪到 stdin；argv 只留开关。
+    #[test]
+    fn codex_argv_keeps_prompt_out_of_argv() {
+        let multiline = "请在 .scratch/p12-ext-probe.txt 写入一行 hello-from-ext，然后回复 done。\n\n---\n【回执要求】\n1) 结论\n2) 证据";
+        let cwd = r"D:\ZH\vibe code\skills\tool\rsi-agent";
+
+        // 1) 首轮：不给位置参数 prompt（codex exec 会从 stdin 读），任何项都不带换行
+        let first = codex_argv("", "gpt-5-codex", cwd, vec![]);
+        assert_eq!(
+            first,
+            vec!["exec", "--json", "--skip-git-repo-check", "-C", cwd, "-m", "gpt-5-codex"]
+        );
+        assert!(!first.iter().any(|a| a.contains(multiline) || a.contains('\n') || a.contains('\r')));
+        // 最后一个必须是 -m 的值，不能是 prompt（否则又变回位置参数）
+        assert_eq!(first.last().unwrap(), "gpt-5-codex");
+
+        // 2) 续轮：exec resume <sid> --json，prompt 仍在 stdin
+        let resume = codex_argv("  csess-1  ", "", cwd, vec!["--skip-git-repo-check".into()]);
+        assert_eq!(
+            resume,
+            vec!["exec", "resume", "csess-1", "--json", "--skip-git-repo-check"]
+        );
+        assert!(!resume.iter().any(|a| a.contains(multiline) || a.contains('\n') || a.contains('\r')));
+
+        // 3) 空字段不追加、不留空参数（cwd 为空时不带 -C；model 为空时不带 -m）
+        let bare = codex_argv("   ", "  ", "  ", vec![]);
+        assert_eq!(bare, vec!["exec", "--json", "--skip-git-repo-check"]);
+        assert!(!bare.iter().any(|a| a.is_empty()));
+        assert!(!bare.iter().any(|a| a == "-C" || a == "-m"));
+
+        // 4) extra_args 原样追加在最后（排在 -m 之后），不插队
+        let with_extra = codex_argv("", "m1", "D:/ws", vec!["--sandbox".into(), "read-only".into()]);
+        assert_eq!(
+            with_extra,
+            vec!["exec", "--json", "--skip-git-repo-check", "-C", "D:/ws", "-m", "m1", "--sandbox", "read-only"]
+        );
+    }
+
     // P1-2：网关 env 组装 / 脱敏 / 补齐 / 掩码回填 四条契约（不含任何真 key）。
     #[test]
     fn gateway_env_redacted_and_merged() {
@@ -2816,5 +3242,351 @@ mod tests {
         // 没配 key（空串）时不回填，保持原样
         let none = hydrate_secrets(vec![("ANTHROPIC_AUTH_TOKEN".to_string(), "****1234".to_string())], "");
         assert_eq!(none[0].1, "****1234");
+    }
+
+    // 0105 第 1 步：那把「只认 claude」的硬门换成 EXECUTOR_KINDS 白名单表。
+    // 表内每个 kind 过闸；表外 fail-closed（文案含「不做静默降级」），且**不写注册表**。
+    #[test]
+    fn executor_kinds_whitelist_gate() {
+        // 0113 P1-①：追加 mimo 后恰为 6 项；pi / hermes / deepseek-harness 仍是下一批（0104 第 4/5 步）
+        assert_eq!(
+            EXECUTOR_KINDS,
+            &["claude", "codex", "gemini", "opencode", "qwen", "mimo"],
+            "白名单集合不该悄悄扩/缩"
+        );
+        for k in EXECUTOR_KINDS {
+            assert!(check_executor_kind(k).is_ok(), "{k} 必须过闸");
+        }
+        // 空白 trim 后仍认（ensure_executor_session 首行就是 trim）
+        assert!(check_executor_kind("  codex  ").is_ok());
+
+        for bad in ["unknown-kind", "", "pi", "hermes", "deepseek-harness", "CLAUDE"] {
+            let e = check_executor_kind(bad).unwrap_err();
+            assert!(
+                e.contains("不做静默降级"),
+                "未知 kind={bad:?} 的报错必须带「不做静默降级」: {e}"
+            );
+        }
+
+        // 闸在 ensure_executor_session 的**第一个**判断：未知 kind 直接 Err，不碰注册表
+        // （下面这个 ws 故意给空串——若顺序反了会报「workspace 不能为空」而不是 kind 报错）
+        let e = ensure_executor_session("unknown-kind", "", "", &json!({})).unwrap_err();
+        assert!(e.contains("不做静默降级"), "ensure_executor_session 必须先判 kind: {e}");
+        assert!(e.contains("unknown-kind"), "报错要带出收到的 kind: {e}");
+    }
+
+    // 0110 P0：用户登记的自定义 ACP 条目过闸（`acp-custom` / `acp-custom:<name>`；
+    // enabled==true 且 bin 非空；只认 mode=acp；未登记/未启用照旧 fail-closed）。
+    #[test]
+    fn custom_acp_kind_passes_gate_only_when_registered() {
+        let _guard = CUSTOM_ACP_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("rsi-ext-custom-{}", rand_hex(4)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let reg_file = dir.join("external-custom-agents.json");
+        let sess_file = dir.join("external-sessions.json");
+        let old_reg = std::env::var("RSI_EXTERNAL_CUSTOM_AGENTS").ok();
+        let old_sess = std::env::var("RSI_EXTERNAL_SESSIONS").ok();
+        std::env::set_var("RSI_EXTERNAL_CUSTOM_AGENTS", &reg_file);
+        std::env::set_var("RSI_EXTERNAL_SESSIONS", &sess_file);
+
+        // 1) 无登记文件：acp-custom 形状一律 fail-closed，文案带「不做静默降级」；
+        //    常量 EXECUTOR_KINDS 0113 起逐字 6 项（追加 mimo）。
+        for k in ["acp-custom", "acp-custom:mimo"] {
+            let e = check_executor_kind(k).unwrap_err();
+            assert!(e.contains("不做静默降级"), "未登记 kind={k} 必须 fail-closed: {e}");
+        }
+        assert_eq!(EXECUTOR_KINDS, &["claude", "codex", "gemini", "opencode", "qwen", "mimo"]);
+
+        // 2) 登记后：只有 enabled==true && bin 非空 && mode∈{空,acp} 的那条放行；
+        //    非 acp-custom 形状的 id 不能借登记表混进白名单。
+        std::fs::write(
+            &reg_file,
+            r#"{"agents":[
+              {"id":"acp-custom:mimo","display":"MiMoCode","bin":"mimo","args":["acp"],"env":{"MIMOCODE_CONFIG":"cfg","API_KEY":"sk-12345678"},"enabled":true},
+              {"id":"acp-custom:off","bin":"off","args":["acp"],"enabled":false},
+              {"id":"acp-custom:nobin","bin":"  ","enabled":true},
+              {"id":"acp-custom:badmode","bin":"x","mode":"claude","enabled":true},
+              {"id":"claude-evil","bin":"x","enabled":true}
+            ]}"#,
+        )
+        .unwrap();
+        assert!(check_executor_kind("acp-custom:mimo").is_ok(), "已登记条目必须过闸");
+        for bad in [
+            "acp-custom:off",
+            "acp-custom:nobin",
+            "acp-custom:badmode",
+            "claude-evil",
+            "acp-custom:not-listed",
+            "unknown-kind",
+        ] {
+            assert!(check_executor_kind(bad).is_err(), "{bad} 不该过闸");
+        }
+
+        // 3) 建会话：preset_id 落 acp-custom（复用既有 ACP 预设），executor_kind 落登记 id，
+        //    bin/args 进记录，env 只补缺（调用方值优先）且密钥落盘前过 redact_env。
+        let ws = dir.join("ws");
+        std::fs::create_dir_all(&ws).unwrap();
+        let ws_s = ws.to_string_lossy().to_string();
+        let sid = ensure_executor_session(
+            "acp-custom:mimo",
+            &ws_s,
+            "",
+            &json!({"KEEP": "1", "MIMOCODE_CONFIG": "caller"}),
+        )
+        .unwrap();
+        assert!(sid.starts_with("ext-"), "sid 仍走 ext-<hex>：{sid}");
+        let rec = reg_get(&sid).expect("会话应落注册表");
+        assert_eq!(rec["preset_id"], json!("acp-custom"));
+        assert_eq!(rec["mode"], json!("acp"));
+        assert_eq!(rec["bin"], json!("mimo"));
+        assert_eq!(rec["args"], json!(["acp"]));
+        assert_eq!(rec["executor_kind"], json!("acp-custom:mimo"));
+        assert_eq!(rec["env"]["KEEP"], json!("1"));
+        assert_eq!(rec["env"]["MIMOCODE_CONFIG"], json!("caller"), "调用方 env 优先，只补缺");
+        assert_eq!(rec["env"]["API_KEY"], json!("****5678"), "登记 env 的密钥落盘前必须脱敏");
+        assert!(!rec.to_string().contains("sk-12345678"), "明文 key 不得进注册表");
+
+        // 4) 幂等：同 kind 同 workspace 再派 → 复用同一条会话；另一个自定义 id 不复用。
+        let sid2 = ensure_executor_session("acp-custom:mimo", &ws_s, "", &json!({})).unwrap();
+        assert_eq!(sid, sid2, "同 kind 同 ws 必须复用会话");
+        std::fs::write(
+            &reg_file,
+            r#"{"agents":[
+              {"id":"acp-custom:mimo","bin":"mimo","args":["acp"],"enabled":true},
+              {"id":"acp-custom:other","bin":"other","args":["acp"],"enabled":true}
+            ]}"#,
+        )
+        .unwrap();
+        let sid3 = ensure_executor_session("acp-custom:other", &ws_s, "", &json!({})).unwrap();
+        assert_ne!(sid, sid3, "不同登记 id 各自独立会话");
+        let rec3 = reg_get(&sid3).unwrap();
+        assert_eq!(rec3["bin"], json!("other"));
+        assert_eq!(rec3["preset_id"], json!("acp-custom"));
+
+        // 清场：恢复 env 与临时文件
+        match old_reg {
+            Some(v) => std::env::set_var("RSI_EXTERNAL_CUSTOM_AGENTS", v),
+            None => std::env::remove_var("RSI_EXTERNAL_CUSTOM_AGENTS"),
+        }
+        match old_sess {
+            Some(v) => std::env::set_var("RSI_EXTERNAL_SESSIONS", v),
+            None => std::env::remove_var("RSI_EXTERNAL_SESSIONS"),
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // 0112 P0：`POST /api/external/session/new` 传 `preset_id="acp-custom:<name>"`
+    // （已登记）必须能建会话——与 `check_executor_kind` 同口径；未登记仍回原 K400 文案。
+    #[test]
+    fn custom_acp_preset_id_resolves_in_build_session_record() {
+        let _guard = CUSTOM_ACP_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("rsi-ext-preset-{}", rand_hex(4)));
+        let ws = dir.join("ws");
+        std::fs::create_dir_all(&ws).unwrap();
+        let reg_file = dir.join("external-custom-agents.json");
+        let old_reg = std::env::var("RSI_EXTERNAL_CUSTOM_AGENTS").ok();
+        std::env::set_var("RSI_EXTERNAL_CUSTOM_AGENTS", &reg_file);
+        let ws_s = ws.to_string_lossy().to_string();
+
+        // 1) 未登记：仍回原 K400 文案（逐字不动）
+        let e = build_session_record(&json!({"preset_id": "acp-custom:zzz", "cwd": ws_s}), None)
+            .unwrap_err();
+        assert!(e.contains("未知的 preset_id=acp-custom:zzz"), "{e}");
+
+        // 2) 已登记：回落内置 acp-custom 预设，bin/args/env 从登记条目来，executor_kind 落登记 id
+        std::fs::write(
+            &reg_file,
+            r#"{"agents":[
+              {"id":"acp-custom:mimo","display":"MiMoCode","bin":"mimo","args":["acp"],
+               "env":{"API_KEY":"sk-12345678"},"enabled":true},
+              {"id":"acp-custom:other","bin":"other","args":["acp"],"enabled":true}
+            ]}"#,
+        )
+        .unwrap();
+        let rec = build_session_record(
+            &json!({"preset_id": "acp-custom:mimo", "cwd": ws_s, "title": "t"}),
+            None,
+        )
+        .unwrap();
+        assert_eq!(rec["preset_id"], json!("acp-custom"));
+        assert_eq!(rec["mode"], json!("acp"));
+        assert_eq!(rec["bin"], json!("mimo"));
+        assert_eq!(rec["args"], json!(["acp"]));
+        assert_eq!(rec["executor_kind"], json!("acp-custom:mimo"));
+        assert_eq!(rec["env"]["API_KEY"], json!("****5678"), "登记 env 落盘前必须脱敏");
+        assert!(!rec.to_string().contains("sk-12345678"), "明文 key 不得进记录");
+        assert!(
+            str_of(&rec, "session_id").starts_with("ext-"),
+            "sid 仍走 ext-<hex>"
+        );
+
+        // 3) 调用方显式 bin/args 优先于登记表
+        let rec2 = build_session_record(
+            &json!({"preset_id": "acp-custom:mimo", "cwd": ws_s, "bin": "/x/mimo", "args": ["--acp"]}),
+            None,
+        )
+        .unwrap();
+        assert_eq!(rec2["bin"], json!("/x/mimo"));
+        assert_eq!(rec2["args"], json!(["--acp"]));
+
+        // 4) 内置 preset 走原路，不落 executor_kind
+        let rec3 =
+            build_session_record(&json!({"preset_id": "acp-custom", "bin": "mimo", "cwd": ws_s}), None)
+                .unwrap();
+        assert_eq!(rec3["preset_id"], json!("acp-custom"));
+        assert!(rec3.get("executor_kind").is_none(), "内置 preset 不该落 executor_kind");
+
+        match old_reg {
+            Some(v) => std::env::set_var("RSI_EXTERNAL_CUSTOM_AGENTS", v),
+            None => std::env::remove_var("RSI_EXTERNAL_CUSTOM_AGENTS"),
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // 0113 P1-①：mimo 进内置预设 + 白名单；resolve_preset 收口后回落口径仍一致。
+    #[test]
+    fn mimo_preset_is_listed_and_whitelisted() {
+        // 1) 预设字段（真值出处 localAgents.ts:220-243）
+        let spec = find_spec("mimo").expect("mimo 必须在内置预设表里");
+        assert_eq!(spec.name, "MiMoCode");
+        assert_eq!(spec.mode, "acp");
+        assert_eq!(spec.bin, "mimo");
+        assert_eq!(spec.default_args, &["acp"]);
+        assert_eq!(spec.proto, "ACP");
+        assert_eq!(spec.install_hint, "npm i -g @mimo-ai/cli");
+
+        // 2) 白名单：含 mimo 且仍恰为 6 项（没顺手塞 auggie/command-code/atomcode）
+        assert_eq!(EXECUTOR_KINDS.len(), 6, "EXECUTOR_KINDS 仍只含 6 项");
+        assert!(EXECUTOR_KINDS.contains(&"mimo"));
+        assert!(!EXECUTOR_KINDS.contains(&"auggie"));
+        assert!(!EXECUTOR_KINDS.contains(&"command-code"));
+        assert!(!EXECUTOR_KINDS.contains(&"atomcode"));
+        assert!(check_executor_kind("mimo").is_ok(), "mimo 必须过闸");
+
+        // 3) resolve_preset：内置 mimo → (spec, None)，不依赖登记表
+        let (sp, custom) = resolve_preset("mimo").expect("resolve_preset(mimo) 必须有");
+        assert_eq!(sp.id, "mimo");
+        assert!(custom.is_none(), "内置 preset 不该带登记条目");
+
+        // 4) 建会话走默认值：preset_id=mimo，不传 mode/bin/args → acp / mimo / [acp]
+        let dir = std::env::temp_dir().join(format!("rsi-ext-mimo-{}", rand_hex(4)));
+        let ws = dir.join("ws");
+        std::fs::create_dir_all(&ws).unwrap();
+        let ws_s = ws.to_string_lossy().to_string();
+        let rec = build_session_record(&json!({"preset_id": "mimo", "cwd": ws_s}), None).unwrap();
+        assert_eq!(rec["preset_id"], json!("mimo"));
+        assert_eq!(rec["mode"], json!("acp"));
+        assert_eq!(rec["bin"], json!("mimo"));
+        assert_eq!(rec["args"], json!(["acp"]));
+        assert!(rec.get("executor_kind").is_none(), "内置 preset 不落 executor_kind");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // 0105 第 2 步：gateway_env_for 按 kind 分叉；claude 必须与 gateway_env_from 逐键相等。
+    #[test]
+    fn gateway_env_for_fans_out_by_kind() {
+        let llm = json!({
+            "base_url": "http://127.0.0.1:3425/v1",
+            "api_key": "sk-test-abcd1234",
+            "model": "auto/deepseek-v4.1-flash"
+        });
+
+        // 1) claude：与旧函数逐键相等（防回归）
+        let claude = gateway_env_for("claude", &llm);
+        let legacy = gateway_env_from(&llm);
+        assert_eq!(claude, legacy, "claude 语义必须逐键不变");
+        assert_eq!(claude["ANTHROPIC_BASE_URL"], json!("http://127.0.0.1:3425"));
+        assert!(!claude.as_object().unwrap().contains_key("OPENAI_API_KEY"));
+
+        // 2) codex：OPENAI_BASE_URL 保留 /v1（SDK 自己拼 /chat/completions，与 anthropic 那条刻意不同）
+        let codex = gateway_env_for("codex", &llm);
+        assert_eq!(codex["OPENAI_BASE_URL"], json!("http://127.0.0.1:3425/v1"));
+        assert_eq!(codex["OPENAI_API_KEY"], json!("sk-test-abcd1234"));
+        assert!(!codex.as_object().unwrap().contains_key("OPENAI_MODEL"));
+        assert!(!codex.to_string().contains("ANTHROPIC_"));
+
+        // 3) qwen：OPENAI_API_KEY / OPENAI_BASE_URL / OPENAI_MODEL（Cherry credentialEnvironment）
+        let qwen = gateway_env_for("qwen", &llm);
+        assert_eq!(qwen["OPENAI_API_KEY"], json!("sk-test-abcd1234"));
+        assert_eq!(qwen["OPENAI_BASE_URL"], json!("http://127.0.0.1:3425/v1"));
+        assert_eq!(qwen["OPENAI_MODEL"], json!("auto/deepseek-v4.1-flash"));
+
+        // 4) gemini：GEMINI_API_KEY（未核实项，只断言当下实现，不宣称已实测）
+        let gem = gateway_env_for("gemini", &llm);
+        assert_eq!(gem["GEMINI_API_KEY"], json!("sk-test-abcd1234"));
+        assert_eq!(gem.as_object().unwrap().len(), 1);
+
+        // 5) opencode 及其它：空对象＝不注入，用 CLI 自带登录态（绝不把 claude 的 key 灌给别家）
+        assert_eq!(gateway_env_for("opencode", &llm), json!({}));
+        assert_eq!(gateway_env_for("unknown-kind", &llm), json!({}));
+
+        // 6) 空 llm：各 kind 都不得凭空造出变量；claude 仍留 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC
+        let empty = json!({});
+        assert_eq!(gateway_env_for("codex", &empty), json!({}));
+        assert_eq!(gateway_env_for("qwen", &empty), json!({}));
+        assert_eq!(gateway_env_for("gemini", &empty), json!({}));
+        let claude_empty = gateway_env_for("claude", &empty);
+        assert_eq!(claude_empty, gateway_env_from(&empty));
+        assert_eq!(claude_empty.as_object().unwrap().len(), 1);
+
+        // 7) 安全：新 env 落盘前必须过 redact_env（OPENAI_API_KEY / GEMINI_API_KEY 都被掩码）
+        let red_qwen = redact_env(&qwen);
+        assert_eq!(red_qwen["OPENAI_API_KEY"], json!("****1234"));
+        assert_eq!(red_qwen["OPENAI_BASE_URL"], json!("http://127.0.0.1:3425/v1"));
+        assert!(!red_qwen.to_string().contains("sk-test-abcd1234"));
+        assert_eq!(redact_env(&gem)["GEMINI_API_KEY"], json!("****1234"));
+        // hydrate_secrets 只认 **** 前缀：掩码后的 OPENAI_API_KEY 能补回真 key
+        let hy = hydrate_secrets(
+            vec![("OPENAI_API_KEY".to_string(), "****1234".to_string())],
+            "sk-test-abcd1234",
+        );
+        assert_eq!(hy[0].1, "sk-test-abcd1234");
+    }
+
+    // 0106 第 6 步：`file_change` 事件不靠 CLI 自报，而是 `chat_external` 在 mode 分派
+    // 之后统一做「轮前/轮后目录快照差」——所以 claude / codex / acp / plain 都会产出。
+    // 这里锁住差量函数本身（一轮一文件一条、按路径排序、新增=write 修改=edit）。
+    #[test]
+    fn file_change_snapshot_diff_is_kind_agnostic() {
+        let root = std::env::temp_dir().join(format!("rsi-ext-snap-{}", rand_hex(4)));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("a.txt"), "one").unwrap();
+
+        // 轮前快照
+        let before = snapshot_dir(&root);
+        assert_eq!(before.len(), 1);
+        assert!(before.contains_key("a.txt"));
+
+        // 模拟「外部 CLI 这一轮改了文件」：改 a.txt、新增 b.txt
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(root.join("a.txt"), "one-two-three").unwrap();
+        std::fs::write(root.join("b.txt"), "new").unwrap();
+
+        let evs = file_change_events(&before, &root);
+        let mut pairs: Vec<(String, String)> = evs
+            .iter()
+            .map(|e| {
+                assert_eq!(e["type"], json!("file_change"), "事件类型必须是 file_change");
+                (
+                    e["path"].as_str().unwrap_or("").to_string(),
+                    e["op"].as_str().unwrap_or("").to_string(),
+                )
+            })
+            .collect();
+        pairs.sort();
+        assert_eq!(
+            pairs,
+            vec![
+                ("a.txt".to_string(), "edit".to_string()),
+                ("b.txt".to_string(), "write".to_string()),
+            ],
+            "一轮一文件一条、新增=write/改动=edit、按路径稳定排序"
+        );
+
+        // 幂等：把「轮后」当作新的 before，再算一次 → 空（同一状态不会重复记账）
+        let after = snapshot_dir(&root);
+        assert!(file_change_events(&after, &root).is_empty());
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
