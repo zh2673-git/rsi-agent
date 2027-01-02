@@ -31,6 +31,7 @@ use agent_kernel_sdk::{Envelope, PluginId};
 use agent_kernel_kernel::Kernel;
 use serde_json::{json, Value};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -314,9 +315,20 @@ async fn handle_conn(mut stream: TcpStream, kernel: Arc<Kernel>) -> anyhow::Resu
         .find(|(k, _)| k.trim().eq_ignore_ascii_case("range"))
         .map(|(_, v)| v.trim().to_string());
 
+    // P0-2（T-20270102-04）：语音上传自己的 body 上限。
+    // 主监听器今天**没有**任何 body 上限——上面只按 content-length 一直读到齐——
+    // 所以这条 24MB 闸必须写在这里，不能指望 MAX_BODY_BYTES(2MB) /
+    // MAX_UPLOAD_BYTES(32MB)：那两个常量在 mobile.rs 的窄监听器里，主监听用不到。
+    // 超限时**不读体**（回 413 即断），否则一条 1GB 的 content-length 能把内存吃满。
+    let voice_oversize =
+        path.starts_with("/api/voice/transcribe") && content_length > VOICE_BODY_MAX;
     // 读请求体
-    let mut body: Vec<u8> = buf[head_end + 4..].to_vec();
-    while body.len() < content_length {
+    let mut body: Vec<u8> = if voice_oversize {
+        Vec::new()
+    } else {
+        buf[head_end + 4..].to_vec()
+    };
+    while !voice_oversize && body.len() < content_length {
         let n = stream.read(&mut tmp).await?;
         if n == 0 {
             break;
@@ -654,6 +666,25 @@ async fn handle_conn(mut stream: TcpStream, kernel: Arc<Kernel>) -> anyhow::Resu
                 Err(e) => json_resp(&mut stream, 502, e).await,
             }
         }
+        // ── 桌面语音输入（P0，T-20270102-04）─────────────────────────────
+        // 为什么另开一条而不是复用 /api/mobile/voice：那条在窄监听器的路由表里
+        // （mobile.rs:1151），窄入口要 token + 跨源，桌面页两样都拿不到。
+        // 语义与 mobile.rs:1542-1586 逐条一致：audio_b64 缺失→400；>16MB→413；
+        // op:"asr.transcribe"；插件失败 fail-open 回 ok:true/engine:none/note/text:""
+        // ——语音挂了不能让输入框瘫掉，用户得能退回打字。
+        ("POST", "/api/voice/transcribe") => {
+            if voice_oversize {
+                return json_resp(&mut stream, 413,
+                    ext_util::err("K413", format!("语音请求超过 24MB 上限（content-length={content_length}）")))
+                    .await;
+            }
+            let (status, v) = voice_transcribe_guarded(&kernel, &body).await;
+            json_resp(&mut stream, status, v).await
+        }
+        ("GET", "/api/voice/status") => {
+            let (status, v) = voice_status(&kernel).await;
+            json_resp(&mut stream, status, v).await
+        }
         ("POST", "/api/chat") => {
             let req: Value = match serde_json::from_slice(&body) {
                 Ok(v) => v,
@@ -693,6 +724,111 @@ async fn dispatch_or_err(kernel: &Kernel, target: &str, payload: Value) -> Resul
     }
 }
 
+/// 语音请求体上限：24MB（≈16MB base64，与 asr.py:46 的 MAX_AUDIO_B64 对齐）。
+/// 前端 30s 硬上限的 webm/opus 只有几百 KB～1MB，留大上限只为兜底。
+const VOICE_BODY_MAX: usize = 24 * 1024 * 1024;
+/// 转写上限：插件里是同步推理（整段一次性喂），不能让 HTTP 挂死。
+const VOICE_TRANSCRIBE_TIMEOUT_SECS: u64 = 30;
+/// 单飞并发闸：同时最多 2 条（1 条在跑 + 1 条排队），第 3 条直接 429。
+/// WHY 用计数而不是 tokio::sync::Semaphore：这里要的是「第 3 个立刻被拒」
+/// 而不是无限排队——voice 是 Process 式单实例 guest，堆队列只会一起变慢。
+static VOICE_INFLIGHT: AtomicUsize = AtomicUsize::new(0);
+const VOICE_INFLIGHT_MAX: usize = 2;
+
+/// 退出作用域即归还名额（含超时/客户端断开导致的 future 被 drop）。
+struct VoiceInflightSlot;
+impl Drop for VoiceInflightSlot {
+    fn drop(&mut self) {
+        VOICE_INFLIGHT.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+async fn voice_transcribe_guarded(kernel: &Arc<Kernel>, body: &[u8]) -> (u16, Value) {
+    let prev = VOICE_INFLIGHT.fetch_add(1, Ordering::SeqCst);
+    if prev >= VOICE_INFLIGHT_MAX {
+        VOICE_INFLIGHT.fetch_sub(1, Ordering::SeqCst);
+        return (
+            429,
+            json!({"ok": false, "note": "上一段还在转写", "error": {"code": "K429",
+                "message": "上一段还在转写（同时最多 1 条在跑 + 1 条排队），请稍后再试"}}),
+        );
+    }
+    let _slot = VoiceInflightSlot;
+    match tokio::time::timeout(
+        std::time::Duration::from_secs(VOICE_TRANSCRIBE_TIMEOUT_SECS),
+        voice_transcribe(kernel, body),
+    )
+    .await
+    {
+        Ok(r) => r,
+        Err(_) => (
+            200,
+            json!({"ok": true, "engine": "none", "text": "",
+                "note": "转写超过 30s 上限，已放弃（可直接打字）"}),
+        ),
+    }
+}
+
+/// 桌面语音转写：只做 ASR（TTS 那条在手机侧的 /api/mobile/voice 里）。
+/// 结构照抄 mobile.rs:1542-1586，包括那条 fail-open。
+async fn voice_transcribe(kernel: &Arc<Kernel>, body: &[u8]) -> (u16, Value) {
+    let req: Value = match serde_json::from_slice(body) {
+        Ok(v) => v,
+        Err(e) => {
+            return (400, ext_util::err("K400", format!("body 非法 JSON: {e}")));
+        }
+    };
+    let audio = req
+        .get("audio_b64")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if audio.is_empty() {
+        return (
+            400,
+            ext_util::err(
+                "K400",
+                "缺 audio_b64：语音转写要 {\"audio_b64\":\"<base64>\",\"mime\":\"audio/webm\"}",
+            ),
+        );
+    }
+    if audio.len() > 16 * 1024 * 1024 {
+        return (413, ext_util::err("K413", "音频超过 16MB 上限"));
+    }
+    let payload = json!({
+        "op": "asr.transcribe",
+        "audio_b64": audio,
+        "mime": req.get("mime").cloned().unwrap_or(json!("audio/webm")),
+        "language": req.get("language").cloned().unwrap_or(Value::Null),
+    });
+    let resp = ext_util::dispatch(kernel, "voice", payload).await;
+    if resp.get("ok").and_then(Value::as_bool) == Some(true) {
+        return (200, resp);
+    }
+    // 插件缺失/依赖没装：不等价于请求失败。原样带回「不可用」，前端退回打字。
+    let msg = resp
+        .get("error")
+        .and_then(|e| e.get("message"))
+        .and_then(Value::as_str)
+        .unwrap_or("语音插件不可用");
+    (200, json!({"ok": true, "engine": "none", "note": msg, "text": ""}))
+}
+
+/// GET /api/voice/status：桌面页用它显示「本地 faster-whisper / 云端」与可用性。
+/// 同 mobile.rs:1588-1595 的口径：插件缺 → ok:true + available:false（fail-open）。
+async fn voice_status(kernel: &Arc<Kernel>) -> (u16, Value) {
+    let resp = ext_util::dispatch(kernel, "voice", json!({"op": "asr.status"})).await;
+    if resp.get("ok").and_then(Value::as_bool) == Some(true) {
+        (200, resp)
+    } else {
+        (
+            200,
+            json!({"ok": true, "available": false, "engine": "none", "note": "voice 插件未加载"}),
+        )
+    }
+}
+
 async fn json_resp(stream: &mut TcpStream, status: u16, v: Value) -> anyhow::Result<()> {
     respond(stream, status, "application/json; charset=utf-8", v.to_string().as_bytes()).await
 }
@@ -713,6 +849,8 @@ async fn respond(stream: &mut TcpStream, status: u16, content_type: &str, body: 
         401 => "Unauthorized",
         403 => "Forbidden",
         409 => "Conflict",
+        413 => "Payload Too Large",
+        429 => "Too Many Requests",
         500 => "Internal Server Error",
         502 => "Bad Gateway",
         404 => "Not Found",

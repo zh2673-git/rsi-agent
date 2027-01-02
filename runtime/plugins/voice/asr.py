@@ -56,6 +56,22 @@ def _env(name: str, default: str = "") -> str:
     return (os.environ.get(name) or default).strip()
 
 
+def mime_to_suffix(mime: str) -> str:
+    """mime → 临时文件后缀。WHY 单独提出来：iOS Safari 只产 audio/mp4（AAC），
+    旧三元表达式只看 webm/wav，mp4 一律拿到 `.ogg` 后缀写进临时文件——
+    faster-whisper 靠内容探测多半能读，但这是隐患，显式认容器才可预期。"""
+    m = (mime or "").lower()
+    if "webm" in m:
+        return ".webm"
+    if "wav" in m:
+        return ".wav"
+    if "mp4" in m or "m4a" in m or "aac" in m:
+        return ".mp4"
+    if "mpeg" in m or "mp3" in m:
+        return ".mp3"
+    return ".ogg"
+
+
 def _engine(kind: str) -> str:
     """kind = asr | tts。每次调用现读 env —— 面板改了配置，重启后即生效，无需改代码。"""
     raw = _env(f"VOICE_{kind.upper()}_ENGINE", "auto").lower() or "auto"
@@ -434,7 +450,7 @@ class VoicePlugin:
         except Exception as exc:  # noqa: BLE001
             return _err(f"audio_b64 非法: {exc}", code="K400")
         mime = str(payload.get("mime") or "audio/webm")
-        suffix = ".webm" if "webm" in mime else ".wav" if "wav" in mime else ".ogg"
+        suffix = mime_to_suffix(mime)
         language = payload.get("language") or None
         engine = _engine("asr")
         if engine == "cloud":

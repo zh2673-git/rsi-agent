@@ -159,6 +159,10 @@
     </div>
     <div class="composer">
       <button id="attach" class="attach" title="附加图片或文本文件（最多 4 个，单个 ≤2MB）"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5 12.3 19a5 5 0 0 1-7-7l7.7-7.5a3.3 3.3 0 0 1 4.7 4.7l-7.7 7.5a1.7 1.7 0 0 1-2.4-2.4l7-6.8"/></svg></button>
+      <!-- 语音输入（P0，T-20270102-04）：仅桌面页有。点一下开始说（自动静音判停）／
+           按住说话（松手即停）。转写完**只填下面的 #input，不自动发送**；逻辑在
+           vendor/app-voice-input.js，上传走主监听器 POST /api/voice/transcribe。 -->
+      <button id="mic-btn" class="attach mic" type="button" aria-label="语音输入" title="语音输入：点一下开始说（说完自动收尾），或按住说话松手即停">🎙</button>
       <textarea id="input" placeholder="输入消息，Enter 发送 / 排队（Shift+Enter 换行；Alt+Enter 插队；可直接粘贴图片）"></textarea>
       <!-- Q5：⏭ 插队键已移除（composer 恢复为纯「停止」）；拦截能力下放到待发队列行内，Alt+Enter 仍可插队 -->
       <button id="stop" hidden style="background: var(--card-2); color: var(--text);">停止</button>
@@ -341,6 +345,7 @@
       </div>
       <div class="poolhead collapsible closed"><span class="chev"></span><span class="plabel">语音陪练（ASR / TTS）</span><span class="pcnt" id="voice-cnt"></span></div>
       <div class="poolbody" id="sec-voice" hidden>
+        <p class="hint" id="voice-hint">语音输入（桌面）走 <code>POST /api/voice/transcribe</code>，手机走 <code>POST /api/mobile/voice</code>；两边都只用同一个 <code>voice</code> 插件的 <code>asr.transcribe</code>。识别完**只把文字填进输入栏**，不自动发送（桌面没有「自动发送」开关）。</p>
         <p class="hint">英语陪练用到的两路语音：<b>听</b>（ASR 把我说的转文字）和<b>说</b>（TTS 把回复念出来）。本地引擎：ASR=faster-whisper（需 pip install faster-whisper）、TTS=Windows 系统语音。云端引擎：任意 OpenAI 兼容 <code>/audio/transcriptions</code> 与 <code>/audio/speech</code> 端点。选 <b>auto</b> = 云端配好就用云端，否则本地。保存后需<b>重启 host</b> 生效。</p>
         <!-- 预设选择器：一个下拉把 base_url / ASR 模型 / TTS 模型 / 音色一起填好，
              用户不用背模型名；第一项「自定义」保留原来的手填路径。 -->
@@ -639,6 +644,8 @@
      顶层 const/let（runState / $ / feed / …）重复声明直接 SyntaxError → 整个前端白屏。 -->
 <script src="/vendor/q-session.js" defer></script>
 <script src="/vendor/app-core.js" defer></script>
+<!-- 桌面语音输入（P0，T-20270102-04）：只填 #input、不发送；独立文件便于 node --check 与单独回滚 -->
+<script src="/vendor/app-voice-input.js" defer></script>
 <script src="/vendor/app-gloss.js" defer></script>
 <script src="/vendor/app-stream.js" defer></script>
 <script src="/vendor/app-files.js" defer></script>

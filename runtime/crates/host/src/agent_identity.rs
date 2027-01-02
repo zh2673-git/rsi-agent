@@ -48,6 +48,13 @@ pub struct AgentProfile {
     /// Worker 必须显式 `solo`，否则复制主配置后删掉人格白名单会被老配置迁移器塞回
     /// 「只读工具白名单 + 仅看板脚本 bash」，导致 Worker 写不了代码、跑不了测试。
     pub mode: Option<String>,
+    /// 外部执行体种类（`ext:` 派活目标）：`"claude"` 是 P0 唯一支持值。
+    /// `None` = 本机实例（逐项与改造前相同）。
+    pub kind: Option<String>,
+    /// 外部执行体的提供方/预设 id。`None` = 用全局默认（走 3425 网关，保留 `llm_source` 逃生阀）。
+    pub provider: Option<String>,
+    /// 可写根目录白名单（绝对路径）。`None` / 空 = **默认只读**（仅 `WORKSPACE_ROOT` 内允许写）。
+    pub writable_roots: Option<Vec<String>>,
 }
 
 impl AgentProfile {
@@ -115,6 +122,9 @@ impl AgentProfile {
             tools_allow: list_field("tools_allow")?,
             bash_allow: list_field("bash_allow")?,
             mode: str_field("mode")?,
+            kind: str_field("kind")?,
+            provider: str_field("provider")?,
+            writable_roots: list_field("writable_roots")?,
         };
         profile.validate()?;
         Ok(profile)
@@ -132,10 +142,12 @@ impl AgentProfile {
         put_str("model", &self.model);
         put_str("appendix", &self.appendix);
         put_str("mode", &self.mode);
+        put_str("kind", &self.kind);
+        put_str("provider", &self.provider);
         if let Some(p) = &self.system_prompt_file {
             obj.insert("system_prompt_file".into(), json!(p.to_string_lossy()));
         }
-        for (k, v) in [("skills_allow", &self.skills_allow), ("tools_allow", &self.tools_allow), ("bash_allow", &self.bash_allow)] {
+        for (k, v) in [("skills_allow", &self.skills_allow), ("tools_allow", &self.tools_allow), ("bash_allow", &self.bash_allow), ("writable_roots", &self.writable_roots)] {
             if let Some(list) = v {
                 obj.insert(k.to_string(), json!(list));
             }
@@ -232,6 +244,29 @@ impl AgentProfile {
         if let Some(m) = &self.mode {
             if !matches!(m.as_str(), "solo" | "dispatch") {
                 return Err(format!("agent.mode 只接受 solo/dispatch（收到 {m}）"));
+            }
+        }
+        // 外部执行体：P0 只接 `claude` 一个 kind，其余拼错即报错（静默当成「无外部执行体」
+        // 的症状是「配了却没派到外部」，而唯一证据是一份没人看的 instance.json）。
+        if let Some(k) = &self.kind {
+            if !matches!(k.as_str(), "claude") {
+                return Err(format!("agent.kind 只接受 claude（收到 {k}）"));
+            }
+        }
+        if let Some(p) = &self.provider {
+            if p.contains(['\n', '\r']) {
+                return Err("agent.provider 不得含换行".into());
+            }
+        }
+        // 可写白名单：只接受绝对路径（相对路径在不同 cwd 下指向不同目录，权限口径无从保证）。
+        if let Some(roots) = &self.writable_roots {
+            for r in roots {
+                if r.trim().is_empty() {
+                    return Err("agent.writable_roots 含空路径".into());
+                }
+                if !Path::new(r).is_absolute() {
+                    return Err(format!("agent.writable_roots 需为绝对路径: {r}"));
+                }
             }
         }
         Ok(())
@@ -423,6 +458,9 @@ mod tests {
             tools_allow: Some(vec!["b".into()]),
             bash_allow: Some(vec!["python scripts/board.py".into()]),
             mode: None,
+            kind: None,
+            provider: None,
+            writable_roots: None,
         };
         let env = p.to_env();
         assert!(

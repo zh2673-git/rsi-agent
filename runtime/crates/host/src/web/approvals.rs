@@ -4,7 +4,6 @@ use super::chat_core;
 use super::ext_util::{err, now_ms, rand_hex};
 use agent_kernel_kernel::Kernel;
 use serde_json::{json, Value};
-use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 use tokio::sync::oneshot;
 

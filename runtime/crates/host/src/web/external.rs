@@ -1066,6 +1066,38 @@ impl TurnOutcome {
     }
 }
 
+/// 组 `claude -p` 的 argv（**不含 prompt** —— prompt 走 stdin）。
+///
+/// 2027-01-02 的 K500 根因：`claude.cmd` 是 npm 的批处理 shim，Rust std 在 Windows 上
+/// spawn `.cmd/.bat` 时会检查每个参数，含 `\r`/`\n` 直接 `InvalidInput`
+/// ("batch file arguments are invalid")。最小复现（.scratch/repro.rs）：
+/// ascii 过、`line1\nline2` / `line1\r\nline2` 报错、中文/引号/&/%/空格 都过。
+/// 所以把 prompt 从 argv 里拿掉，交给 `run_headless(..., write_stdin=true, prompt)` 的 stdin。
+fn claude_argv(cli_sid: &str, model: &str, permission_mode: &str, extra_args: Vec<String>) -> Vec<String> {
+    let mut args: Vec<String> = vec![
+        "-p".into(),
+        "--output-format".into(),
+        "stream-json".into(),
+        "--verbose".into(),
+    ];
+    if !cli_sid.trim().is_empty() {
+        args.push("--resume".into());
+        args.push(cli_sid.trim().to_string());
+    }
+    let model = model.trim();
+    if !model.is_empty() {
+        args.push("--model".into());
+        args.push(model.to_string());
+    }
+    let perm = permission_mode.trim();
+    if !perm.is_empty() {
+        args.push("--permission-mode".into());
+        args.push(perm.to_string());
+    }
+    args.extend(extra_args);
+    args
+}
+
 async fn run_claude_turn(
     kernel: &Arc<Kernel>,
     sid: &str,
@@ -1075,32 +1107,19 @@ async fn run_claude_turn(
     timeout_secs: u64,
 ) -> TurnOutcome {
     let cli_sid = str_of(rec, "cli_session_id").to_string();
-    let mut args: Vec<String> = vec![
-        "-p".into(),
-        prompt.to_string(),
-        "--output-format".into(),
-        "stream-json".into(),
-        "--verbose".into(),
-    ];
-    if !cli_sid.trim().is_empty() {
-        args.push("--resume".into());
-        args.push(cli_sid.clone());
-    }
-    let model = str_of(rec, "model").trim().to_string();
-    if !model.is_empty() {
-        args.push("--model".into());
-        args.push(model);
-    }
-    let perm = str_of(rec, "permission_mode").trim().to_string();
-    if !perm.is_empty() {
-        args.push("--permission-mode".into());
-        args.push(perm);
-    }
-    args.extend(str_list(rec.get("extra_args")));
+    // 2027-01-02 修：prompt 必须走 stdin，不能进 argv。
+    // 原因：Windows 上 resolve_program("claude") 解析到 npm shim `claude.cmd`（批处理），
+    // Rust std 对 `.cmd/.bat` 的 argv 做安全检查：任一参数含 \r 或 \n 就直接
+    // Err(InvalidInput) 报 "batch file arguments are invalid"，进程根本没起来（K500）。
+    // 而派单 message 经调度台拼接（原 message + 回执要求模板）后必带换行。
+    // `claude -p`（--print）在没有位置参数时从 stdin 读 prompt，故把 prompt 放 stdin。
+    let args: Vec<String> = claude_argv(&cli_sid, str_of(rec, "model"), str_of(rec, "permission_mode"), str_list(rec.get("extra_args")));
 
     let bin_cfg = str_of(rec, "bin");
     let program = resolve_program(if bin_cfg.is_empty() { "claude" } else { bin_cfg }).await;
-    let envs = env_pairs(rec);
+    // P1-2：注册表里 env 的密钥是 `****`+尾 4 位的掩码；起子进程前从 config.json
+    // 现读真值补回（落盘始终是掩码，源码里也没有 key 常量）。
+    let envs = hydrate_secrets(env_pairs(rec), gateway_live_key().as_str());
     let cwd = str_of(rec, "cwd");
     let mut st = ClaudeState::new();
     let mut saved_cli = cli_sid;
@@ -1113,8 +1132,8 @@ async fn run_claude_turn(
         &args,
         cwd,
         &envs,
-        false,
-        "",
+        true,
+        prompt,
         timeout_secs,
         cancel,
         |line| {
@@ -1745,6 +1764,87 @@ async fn run_acp_turn(
     }
 }
 
+// ── P0-5：轮次前后文件快照（消黑箱最小版）──────────────────────────────────
+
+const SNAP_MAX_ENTRIES: usize = 8000;
+const SNAP_MAX_DEPTH: usize = 6;
+
+fn snap_skip_dir(name: &str) -> bool {
+    matches!(
+        name,
+        ".git" | "node_modules" | "target" | ".rsi" | "dist" | "build" | "__pycache__" | ".venv" | "venv"
+    )
+}
+
+fn snap_walk(root: &Path, dir: &Path, depth: usize, out: &mut HashMap<String, (u64, u64)>) {
+    if depth > SNAP_MAX_DEPTH || out.len() >= SNAP_MAX_ENTRIES {
+        return;
+    }
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        if out.len() >= SNAP_MAX_ENTRIES {
+            return;
+        }
+        let p = e.path();
+        let name = e.file_name().to_string_lossy().into_owned();
+        let Ok(md) = e.metadata() else { continue };
+        if md.is_dir() {
+            if snap_skip_dir(&name) {
+                continue;
+            }
+            snap_walk(root, &p, depth + 1, out);
+        } else if md.is_file() {
+            let rel = p
+                .strip_prefix(root)
+                .unwrap_or(&p)
+                .to_string_lossy()
+                .replace('\\', "/");
+            let mtime = md
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_millis() as u64)
+                .unwrap_or(0);
+            out.insert(rel, (mtime, md.len()));
+        }
+    }
+}
+
+/// 目录文件清单快照：相对路径 → (mtime_ms, size)。读不到目录 → 空表。
+fn snapshot_dir(root: &Path) -> HashMap<String, (u64, u64)> {
+    let mut out = HashMap::new();
+    if root.is_dir() {
+        snap_walk(root, root, 0, &mut out);
+    }
+    out
+}
+
+/// 差异 → `(path, op)`：新增 = `write`，其余变化 = `edit`。
+/// 同一文件只出一条（幂等的落点：一轮一文件一条 `file_change`），按路径排序稳定输出。
+fn diff_snapshots(
+    before: &HashMap<String, (u64, u64)>,
+    after: &HashMap<String, (u64, u64)>,
+) -> Vec<(String, &'static str)> {
+    let mut out: Vec<(String, &'static str)> = Vec::new();
+    for (p, meta) in after {
+        match before.get(p) {
+            None => out.push((p.clone(), "write")),
+            Some(old) if old != meta => out.push((p.clone(), "edit")),
+            _ => {}
+        }
+    }
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
+}
+
+/// 把轮次前后的快照差异写成 `file_change` 事件（一轮一文件一条，幂等的落点）。
+fn file_change_events(before: &HashMap<String, (u64, u64)>, root: &Path) -> Vec<Value> {
+    diff_snapshots(before, &snapshot_dir(root))
+        .into_iter()
+        .map(|(p, op)| json!({"type": "file_change", "path": p, "op": op}))
+        .collect()
+}
+
 // ── chat_external / cancel_external ─────────────────────────────────────────
 
 pub async fn chat_external(kernel: &Arc<Kernel>, req: &Value) -> Value {
@@ -1828,6 +1928,10 @@ pub async fn chat_external(kernel: &Arc<Kernel>, req: &Value) -> Value {
         .flatten()
         .unwrap_or(rec);
 
+    // P0-5（消黑箱最小版）：轮次前对 `rec.cwd` 做文件清单快照，轮次后做差。
+    let snap_root = PathBuf::from(str_of(&rec, "cwd"));
+    let snap_before = snapshot_dir(&snap_root);
+
     let started = Instant::now();
     let mode = str_of(&rec, "mode").to_string();
     let mut outcome = match mode.as_str() {
@@ -1858,7 +1962,10 @@ pub async fn chat_external(kernel: &Arc<Kernel>, req: &Value) -> Value {
         if !outcome.reasoning.trim().is_empty() {
             ev["reasoning"] = json!(outcome.reasoning);
         }
-        let _ = trace_append(kernel, &sid, json!([ev])).await;
+        // P0-5：assistant 事件之后紧跟本轮的 `file_change` 事件（同一批写入）。
+        let mut batch: Vec<Value> = vec![ev];
+        batch.extend(file_change_events(&snap_before, &snap_root));
+        let _ = trace_append(kernel, &sid, Value::Array(batch)).await;
         let _ = dispatch(
             kernel,
             "memory",
@@ -1880,6 +1987,7 @@ pub async fn chat_external(kernel: &Arc<Kernel>, req: &Value) -> Value {
     if !outcome.answer.trim().is_empty() {
         trace_events.push(json!({"type": "assistant", "answer": outcome.answer, "elapsed_ms": elapsed_ms}));
     }
+    trace_events.extend(file_change_events(&snap_before, &snap_root));
     trace_events.push(json!({"type": "error", "where": "external", "message": msg}));
     let _ = trace_append(kernel, &sid, Value::Array(trace_events)).await;
 
@@ -2032,6 +2140,231 @@ fn build_session_record(body: &Value, forced_sid: Option<&str>) -> Result<Value,
         "updated_at": now,
         "last_error": "",
     }))
+}
+
+// ── P0-2：调度台派活用的外部执行体会话 ─────────────────────────────────────
+
+/// 注册表里该会话的 `executor_kind`（无则空串；`dispatch_chat_body` 据此带 `executor_kind`）。
+pub fn executor_kind_of(sid: &str) -> String {
+    reg_get(sid)
+        .map(|r| str_of(&r, "executor_kind").to_string())
+        .unwrap_or_default()
+}
+
+/// P1-2：从 config.json 的 `llm` 段组出「让 claude CLI 走本机网关」的 env。
+///
+/// 为什么不落盘明文 key：这里返回的内存值只用于当次 spawn；写进
+/// `.rsi/external-sessions.json` 前一律过 [`redact_env`]（`****`+尾 4 位），
+/// 真正起子进程时再由 [`hydrate_secrets`] 从 config.json 现读补回真 key。
+///
+/// `base_url` 去尾 `/v1`：claude CLI 会自己拼 `/v1/messages`（实测带 `/v1`
+/// 会打成 `/v1/v1/messages`；带前缀 `http://127.0.0.1:3425` 实测 rc=0 出 "ok"）。
+pub fn gateway_env_from(llm: &Value) -> Value {
+    let s = |k: &str| {
+        llm.get(k)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string()
+    };
+    let mut base = s("base_url");
+    while base.ends_with('/') {
+        base.pop();
+    }
+    if base.ends_with("/v1") {
+        base.truncate(base.len() - 3);
+    }
+    let model = s("model");
+    let key = s("api_key");
+    let mut env = Map::new();
+    if !base.is_empty() {
+        env.insert("ANTHROPIC_BASE_URL".into(), json!(base));
+    }
+    if !key.is_empty() {
+        env.insert("ANTHROPIC_AUTH_TOKEN".into(), json!(key));
+    }
+    if !model.is_empty() {
+        env.insert("ANTHROPIC_MODEL".into(), json!(model));
+        env.insert("ANTHROPIC_SMALL_FAST_MODEL".into(), json!(model));
+    }
+    env.insert("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC".into(), json!("1"));
+    Value::Object(env)
+}
+
+/// 读 config.json 的 `llm` 段组网关 env（运行期现读，不缓存；只读文件）。
+pub fn gateway_env() -> Value {
+    let cfg = crate::config::load_config();
+    gateway_env_from(cfg.get("llm").unwrap_or(&Value::Null))
+}
+
+/// config.json `llm.model`（空串 = 没配，调用方不设 model 字段）。
+pub fn gateway_model() -> String {
+    let cfg = crate::config::load_config();
+    cfg.get("llm")
+        .and_then(|l| l.get("model"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string()
+}
+
+/// config.json `llm.api_key` 的真值：只用于起子进程前补回掩码，绝不落盘/打印。
+fn gateway_live_key() -> String {
+    let cfg = crate::config::load_config();
+    cfg.get("llm")
+        .and_then(|l| l.get("api_key"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string()
+}
+
+/// 复用已有会话时补齐 env 里缺的键（P0-2 幂等 upsert 的延伸：只补不覆盖）。
+fn merge_missing_env(cur: &Value, add: &Value) -> Value {
+    let mut out = cur.as_object().cloned().unwrap_or_default();
+    if let Some(a) = add.as_object() {
+        for (k, v) in a {
+            let missing = match out.get(k) {
+                None => true,
+                Some(Value::Null) => true,
+                Some(Value::String(s)) => s.trim().is_empty(),
+                _ => false,
+            };
+            if missing {
+                out.insert(k.clone(), v.clone());
+            }
+        }
+    }
+    Value::Object(out)
+}
+
+/// 起子进程前把 `****` 掩码的密钥换回真值（只从内存里的 config.json 读，落盘仍是掩码）。
+fn hydrate_secrets(envs: Vec<(String, String)>, live_key: &str) -> Vec<(String, String)> {
+    let k = live_key.trim();
+    if k.is_empty() {
+        return envs;
+    }
+    envs.into_iter()
+        .map(|(name, v)| {
+            let up = name.to_ascii_uppercase();
+            let is_secret = up.contains("TOKEN") || up.contains("KEY");
+            if is_secret && v.starts_with("****") {
+                (name, k.to_string())
+            } else {
+                (name, v)
+            }
+        })
+        .collect()
+}
+
+/// 把 `env` 里像密钥的键值在落盘前脱敏（照 `dsh.rs::public_config` 的取舍：
+/// 明文 key 绝不进注册表，只留「掩码 + 尾 4 位」以便分辨换没换过）。
+fn redact_env(env: &Value) -> Value {
+    let Some(o) = env.as_object() else {
+        return json!({});
+    };
+    let mut out = Map::new();
+    for (k, v) in o {
+        let up = k.to_ascii_uppercase();
+        let secret_like = ["KEY", "TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL"]
+            .iter()
+            .any(|p| up.contains(p));
+        if !secret_like {
+            out.insert(k.clone(), v.clone());
+            continue;
+        }
+        let raw = match v {
+            Value::String(s) => s.clone(),
+            other => other.to_string(),
+        };
+        let chars: Vec<char> = raw.chars().collect();
+        let tail: String = chars[chars.len().saturating_sub(4)..].iter().collect();
+        out.insert(k.clone(), json!(format!("****{tail}")));
+    }
+    Value::Object(out)
+}
+
+/// P0-2：`ext:<kind>` 派活时建/取外部会话（返回 `ext-…` 会话 id）。
+///
+/// 三条不变量：
+/// - **不新造会话 id 格式**：仍走 `build_session_record`（`ext-<rand_hex(4)>`），与面板新建同源；
+/// - **密钥不落盘**：`env` 先过 `redact_env` 再写注册表；
+/// - **只做本地登记**：不探活、不打网络、不起子进程——起跑仍由 `chat_external` 负责。
+///
+/// 幂等：同 `workspace` + 同 `kind` 已有会话则复用，卡片不会每派一单多一行。
+/// `kind` 只接受 `claude`（P0 唯一支持值）；其它值 fail-closed 返回 `Err`，不做静默降级。
+pub fn ensure_executor_session(
+    kind: &str,
+    workspace: &str,
+    model: &str,
+    env: &Value,
+) -> Result<String, String> {
+    let kind = kind.trim();
+    if kind != "claude" {
+        return Err(format!(
+            "P0 仅支持 executor kind=claude，收到 `{kind}`（不做静默降级）"
+        ));
+    }
+    let ws = workspace.trim();
+    if ws.is_empty() {
+        return Err("executor workspace 不能为空".into());
+    }
+    if !Path::new(ws).is_dir() {
+        return Err(format!("executor workspace 不存在或不是目录: {ws}"));
+    }
+    for s in reg_list() {
+        if str_of(&s, "kind") == "external"
+            && str_of(&s, "executor_kind") == kind
+            && str_of(&s, "workspace") == ws
+        {
+            let sid = str_of(&s, "session_id").to_string();
+            if !sid.is_empty() {
+                // P1-2（幂等补齐）：老会话 env 里没有网关变量 → 补上（只补缺，不覆盖已有）。
+                // 仍然先脱敏再落盘；不新建会话，卡片不会多一行。
+                let cur_env = s.get("env").cloned().unwrap_or_else(|| json!({}));
+                let merged = merge_missing_env(&cur_env, &redact_env(env));
+                let mut patch = Map::new();
+                if merged != cur_env {
+                    patch.insert("env".into(), merged);
+                }
+                let cur_model = str_of(&s, "model").trim().to_string();
+                if cur_model.is_empty() && !model.trim().is_empty() {
+                    patch.insert("model".into(), json!(model.trim()));
+                }
+                if !patch.is_empty() && reg_patch(&sid, &Value::Object(patch)).is_ok() {
+                    // 补齐完成；失败也不阻断（返回已有会话，env 缺就按缺的跑）。
+                }
+                return Ok(sid);
+            }
+        }
+    }
+    let ws_name = Path::new(ws)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(ws);
+    let mut body = json!({
+        "preset_id": kind,
+        "cwd": ws,
+        "env": redact_env(env),
+        // 拍板 #4：默认只读档（permission_mode=plan），写盘由内部执行体做。
+        "permission_mode": "plan",
+        "title": format!("ext:{kind} · {ws_name}"),
+    });
+    if !model.trim().is_empty() {
+        body["model"] = json!(model.trim());
+    }
+    let mut rec = build_session_record(&body, None)?;
+    if let Some(o) = rec.as_object_mut() {
+        o.insert("kind".into(), json!("external"));
+        o.insert("executor_kind".into(), json!(kind));
+        o.insert("executor_name".into(), json!(format!("ext:{kind}")));
+        o.insert("workspace".into(), json!(ws));
+        // 拍板 #1：空 = 只读（仅 WORKSPACE_ROOT 内才谈可写）；可写根由档案显式给（P1-4）。
+        o.insert("writable_roots".into(), json!([]));
+    }
+    let sid = str_of(&rec, "session_id").to_string();
+    reg_insert(rec)?;
+    Ok(sid)
 }
 
 async fn check_bin_for_create(rec: &Value) -> Option<String> {
@@ -2399,5 +2732,89 @@ mod tests {
         assert_eq!(arr[0]["id"], json!("allow-once"));
         assert_eq!(arr[0]["label"], json!("允许一次"));
         assert_eq!(arr[1]["label"], json!("reject_once"));
+    }
+
+    // 2027-01-02：claude -p 的 argv 里不能再出现 prompt（含换行的 argv 在 Windows 上
+    // 喂给 npm shim `claude.cmd` 会被 Rust std 的批处理检查直接拒掉，报
+    // "batch file arguments are invalid"）。prompt 改走 stdin，argv 只留开关。
+    #[test]
+    fn claude_argv_keeps_prompt_out_of_argv() {
+        let multiline = "请在 .scratch/p12-ext-probe.txt 写入一行 hello-from-ext，然后回复 done。\n\n---\n【回执要求】\n1) 结论\n2) 证据";
+
+        // 1) argv 恒不含 prompt，任何一项都不带 \r/\n（否则 .cmd spawn 会被 std 拒掉）
+        let argv = claude_argv("", "auto/deepseek-v4.1-flash", "plan", vec![]);
+        assert!(!argv.iter().any(|a| a.contains(multiline)), "prompt 不能进 argv");
+        assert!(
+            !argv.iter().any(|a| a.contains('\n') || a.contains('\r')),
+            "argv 任何一项都不能含换行: {argv:?}"
+        );
+        assert_eq!(argv[0], "-p", "--print 必在首位，且后面不再跟位置参数（否则 -p 的 prompt 就成 argv 了）");
+        assert!(argv.iter().any(|a| a == "--output-format"));
+        assert!(argv.iter().any(|a| a == "stream-json"));
+        assert!(argv.iter().any(|a| a == "--verbose"));
+
+        // 2) 可选开关按需追加；trim 掉空白，空值不追加
+        let full = claude_argv("  csess-1  ", " auto/deepseek-v4.1-flash ", "plan", vec!["--add-dir".into(), "D:/proj".into()]);
+        assert_eq!(
+            full,
+            vec![
+                "-p", "--output-format", "stream-json", "--verbose",
+                "--resume", "csess-1",
+                "--model", "auto/deepseek-v4.1-flash",
+                "--permission-mode", "plan",
+                "--add-dir", "D:/proj",
+            ]
+        );
+        // 3) 空串（或纯空白）一律不追加、不留空参数
+        let bare = claude_argv("   ", "", "  ", vec![]);
+        assert_eq!(bare, vec!["-p", "--output-format", "stream-json", "--verbose"]);
+        assert!(!bare.iter().any(|a| a.is_empty()), "不能给 argv 留空参数");
+
+        // 4) 即便 cwd / bin 路径带空格和非 ASCII，也不影响 argv 形状（它们不走 argv）
+        let spaced = claude_argv("", "", "", vec![]);
+        assert_eq!(spaced.len(), 4);
+    }
+
+    // P1-2：网关 env 组装 / 脱敏 / 补齐 / 掩码回填 四条契约（不含任何真 key）。
+    #[test]
+    fn gateway_env_redacted_and_merged() {
+        let llm = json!({
+            "base_url": "http://127.0.0.1:3425/v1",
+            "api_key": "sk-test-abcd1234",
+            "model": "auto/deepseek-v4.1-flash"
+        });
+        let env = gateway_env_from(&llm);
+        // base_url 去掉尾 /v1（claude CLI 自己拼 /v1/messages）
+        assert_eq!(env["ANTHROPIC_BASE_URL"], json!("http://127.0.0.1:3425"));
+        assert_eq!(env["ANTHROPIC_AUTH_TOKEN"], json!("sk-test-abcd1234"));
+        assert_eq!(env["ANTHROPIC_MODEL"], json!("auto/deepseek-v4.1-flash"));
+        assert_eq!(env["ANTHROPIC_SMALL_FAST_MODEL"], json!("auto/deepseek-v4.1-flash"));
+        assert_eq!(env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"], json!("1"));
+
+        // 落盘前脱敏：明文 key 绝不进注册表，只留 ****+尾4
+        let red = redact_env(&env);
+        assert_eq!(red["ANTHROPIC_AUTH_TOKEN"], json!("****1234"));
+        assert_eq!(red["ANTHROPIC_BASE_URL"], json!("http://127.0.0.1:3425"));
+        assert!(!red.to_string().contains("sk-test-abcd1234"));
+
+        // 老会话 env 为空 → 补齐（只补缺，不覆盖已有值）
+        let merged = merge_missing_env(&json!({"ANTHROPIC_BASE_URL": "http://keep-me"}), &red);
+        assert_eq!(merged["ANTHROPIC_BASE_URL"], json!("http://keep-me"));
+        assert_eq!(merged["ANTHROPIC_AUTH_TOKEN"], json!("****1234"));
+        assert_eq!(merged["ANTHROPIC_MODEL"], json!("auto/deepseek-v4.1-flash"));
+        // 再补一次结果不变（幂等）
+        assert_eq!(merge_missing_env(&merged, &red), merged);
+
+        // 起子进程前：掩码换回真 key；非密钥值不动
+        let pairs = vec![
+            ("ANTHROPIC_AUTH_TOKEN".to_string(), "****1234".to_string()),
+            ("ANTHROPIC_BASE_URL".to_string(), "http://127.0.0.1:3425".to_string()),
+        ];
+        let hy = hydrate_secrets(pairs, "sk-test-abcd1234");
+        assert_eq!(hy[0].1, "sk-test-abcd1234");
+        assert_eq!(hy[1].1, "http://127.0.0.1:3425");
+        // 没配 key（空串）时不回填，保持原样
+        let none = hydrate_secrets(vec![("ANTHROPIC_AUTH_TOKEN".to_string(), "****1234".to_string())], "");
+        assert_eq!(none[0].1, "****1234");
     }
 }

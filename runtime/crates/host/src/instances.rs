@@ -165,6 +165,10 @@ const AGENT_IDENTITY_KEYS: &[&str] = &[
     "appendix",
     "skills_allow",
     "tools_allow",
+    // 外部执行体三键（P0-1）：to_meta 会发出它们，漏登会让子窗静默继承父窗的外部身份。
+    "kind",
+    "provider",
+    "writable_roots",
     "bash_allow",
 ];
 
@@ -925,6 +929,9 @@ mod tests {
             tools_allow: Some(vec!["b".into()]),
             bash_allow: Some(vec!["python scripts/board.py".into()]),
             mode: None,
+            kind: None,
+            provider: None,
+            writable_roots: None,
         };
         let emitted: Vec<(String, String)> = p.to_env();
         assert!(emitted.iter().any(|(k, _)| k == "BASH_COMMAND_ALLOW"), "全 Some 必须发出 bash 白名单");
@@ -952,6 +959,9 @@ mod tests {
             tools_allow: Some(vec!["b".into()]),
             bash_allow: Some(vec!["python scripts/board.py".into()]),
             mode: None,
+            kind: None,
+            provider: None,
+            writable_roots: None,
         };
         let meta = p.to_meta();
         let obj = meta.as_object().unwrap();
@@ -1100,6 +1110,9 @@ mod tests {
             tools_allow: Some(vec![]),
             bash_allow: Some(vec!["python scripts/board.py".into()]),
             mode: None,
+            kind: None,
+            provider: None,
+            writable_roots: None,
         };
         let back = AgentProfile::from_meta(Some(&p.to_meta())).unwrap();
         assert_eq!(p, back);
@@ -1129,6 +1142,9 @@ mod tests {
             tools_allow: Some(vec![]),
             bash_allow: Some(vec![]),
             mode: None,
+            kind: None,
+            provider: None,
+            writable_roots: None,
         };
         let cmd = self_command(&dir, "ws-a", &ws, 8799, Some(&p)).unwrap();
         let env: Vec<(String, String)> = cmd

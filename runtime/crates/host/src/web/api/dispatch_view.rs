@@ -488,12 +488,21 @@ pub(crate) async fn get_dispatch_activity(
     } else {
         all
     };
+    // P0-6：只加「卡上看得见 kind」这一个派生位；计数逻辑（tool_calls/file_changes/
+    // compactions）一字不动，file_changes 原样透传。
+    let agent_kind = dv
+        .get("agent")
+        .and_then(Value::as_str)
+        .map(|a| if a.starts_with("ext:") { "external" } else { "local" })
+        .unwrap_or("local");
     json_resp(
         stream,
         200,
         json!({
             "ok": true,
             "found": true,
+            "kind": agent_kind,
+            "file_changes": summary.get("file_changes").cloned().unwrap_or(json!(0)),
             "task_id": dv.get("task_id").cloned().unwrap_or(json!(task_id)),
             "delivery_id": dv.get("delivery_id").cloned().unwrap_or(json!(delivery_id)),
             "agent": dv.get("agent").cloned().unwrap_or(Value::Null),

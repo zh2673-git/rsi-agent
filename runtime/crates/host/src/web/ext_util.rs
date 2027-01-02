@@ -397,6 +397,84 @@ mod tests {
         let no_exe = "C:\\npm\\foo\r\nC:\\npm\\foo.ps1\r\nC:\\npm\\foo.cmd\r\n";
         assert_eq!(super::pick_command_path(no_exe).as_deref(), Some("C:\\npm\\foo.cmd"));
     }
+
+    fn cand(ip: &str, up: bool, gw: bool, if_type: u32, metric: u32, name: &str) -> super::IfCandidate {
+        super::IfCandidate {
+            ip: ip.parse().unwrap(),
+            is_up: up,
+            has_gateway: gw,
+            if_type,
+            metric,
+            name: name.to_string(),
+        }
+    }
+
+    #[test]
+    fn pick_lan_ip_prefers_physical_nic_with_gateway() {
+        let cands = vec![
+            cand("192.168.31.239", true, true, 71, 30, "WLAN Intel(R) Wi-Fi 6E AX211"),
+            cand("192.168.31.250", true, false, 6, 10, "Ethernet 2 no gateway"),
+        ];
+        assert_eq!(super::pick_lan_ipv4(&cands).map(|i| i.to_string()).as_deref(), Some("192.168.31.239"));
+    }
+
+    #[test]
+    fn pick_lan_ip_only_loopback_falls_back_to_127_0_0_1() {
+        let cands = vec![cand("127.0.0.1", true, false, 24, 0, "Loopback Pseudo-Interface 1")];
+        assert_eq!(super::pick_lan_ipv4(&cands), None);
+        // 唯一有网关的也是回环 → 同样回落
+        let cands = vec![cand("127.0.0.1", true, true, 24, 0, "Loopback")];
+        assert_eq!(super::pick_lan_ipv4(&cands), None);
+        // 无任何候选 → 回落
+        assert_eq!(super::pick_lan_ipv4(&[]), None);
+    }
+
+    #[test]
+    fn pick_lan_ip_ignores_virtual_adapters_interference() {
+        // 实测现场：WSL vEthernet 172.27.240.1、Tailscale 100.x / 169.254.83.107 抢路由
+        let cands = vec![
+            cand("172.27.240.1", true, true, 6, 0, "vEthernet (WSL (Hyper-V firewall)) Hyper-V Virtual Ethernet Adapter"),
+            cand("100.101.7.8", true, true, 131, 0, "Tailscale Tunnel"),
+            cand("169.254.83.107", true, true, 6, 0, "Tailscale Tunnel"),
+            cand("152.16.100.224", true, true, 6, 0, "Sangfor SSL VPN CS Support System VNIC"),
+            cand("192.168.31.239", true, true, 71, 30, "WLAN Intel(R) Wi-Fi 6E AX211"),
+        ];
+        assert_eq!(super::pick_lan_ipv4(&cands).map(|i| i.to_string()).as_deref(), Some("192.168.31.239"));
+    }
+
+    #[test]
+    fn pick_lan_ip_demotes_virtual_range_only_when_nothing_better() {
+        // 真有一条 172.16 物理网卡、没有别的可用候选 → 仍选它，而不是回环
+        let cands = vec![cand("172.16.5.7", true, true, 6, 10, "Ethernet Intel(R) Ethernet Connection")];
+        assert_eq!(super::pick_lan_ipv4(&cands).map(|i| i.to_string()).as_deref(), Some("172.16.5.7"));
+    }
+
+    #[test]
+    #[ignore] // 依赖本机网卡实况；手动 `cargo test -- --ignored --nocapture` 跑，用于实机核对
+    fn lan_ipv4_real_machine_smoke() {
+        let cands = super::detect_lan_ipv4_candidates();
+        for c in &cands {
+            println!("cand {:?}", c);
+        }
+        println!("picked = {:?}", super::pick_lan_ipv4(&cands));
+        println!("lan_ipv4() = {}", super::lan_ipv4());
+    }
+
+    #[test]
+    fn pick_lan_ip_requires_default_gateway_and_link_local_excluded() {
+        let cands = vec![
+            cand("192.168.31.239", true, false, 71, 0, "WLAN Intel(R) Wi-Fi 6E AX211"),
+            cand("169.254.10.20", true, true, 6, 0, "Ethernet"),
+            cand("192.168.31.240", false, true, 71, 0, "WLAN down"),
+        ];
+        assert_eq!(super::pick_lan_ipv4(&cands), None);
+        // 以太网/Wi-Fi 优先于其他 ifType（同 metric 下）
+        let cands = vec![
+            cand("10.0.0.5", true, true, 131, 0, "VPN PPP tunnel"),
+            cand("10.0.0.6", true, true, 6, 100, "Ethernet"),
+        ];
+        assert_eq!(super::pick_lan_ipv4(&cands).map(|i| i.to_string()).as_deref(), Some("10.0.0.6"));
+    }
 }
 
 /// 极简原生 TCP HTTP JSON 客户端（仅 http://，用于调用本机子实例，零 reqwest 依赖）。
@@ -530,23 +608,214 @@ pub fn bot_prompt_extra(bot_id: &str) -> Option<String> {
     }
 }
 
-static LAN_IP: OnceLock<Option<String>> = OnceLock::new();
+/// 一块网卡的候选信息（纯数据，便于单测注入，不依赖本机网卡实况）。
+#[derive(Debug, Clone)]
+pub struct IfCandidate {
+    pub ip: std::net::Ipv4Addr,
+    pub is_up: bool,
+    pub has_gateway: bool,
+    /// IANA ifType：6=以太网 71=Wi-Fi 24=loopback 131=tunnel …
+    pub if_type: u32,
+    pub metric: u32,
+    pub name: String,
+}
 
-/// 探测局域网 IPv4（仅 UDP connect 不发送流量，失败回落 127.0.0.1）。
-pub fn lan_ipv4() -> String {
-    LAN_IP
-        .get_or_init(|| {
-            let sock = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
-            sock.connect("8.8.8.8:80").ok()?;
-            let ip = sock.local_addr().ok()?.ip();
-            if ip.is_ipv4() && !ip.is_loopback() {
-                Some(ip.to_string())
-            } else {
-                None
+fn is_link_local_v4(ip: std::net::Ipv4Addr) -> bool {
+    let o = ip.octets();
+    o[0] == 169 && o[1] == 254
+}
+
+/// 虚拟/互通网段：100.64.0.0/10（Tailscale CGNAT）、172.16.0.0/12（WSL vEthernet /
+/// Hyper-V / docker）、192.168.56.0/24（VirtualBox host-only）。这些地址命中时
+/// 不直接丢掉，而是降级（range_tier=1）：真有一条 172.16 的物理局域网时仍能选上。
+fn is_virtual_range_v4(ip: std::net::Ipv4Addr) -> bool {
+    let o = ip.octets();
+    (o[0] == 100 && (o[1] & 0xC0) == 64)
+        || (o[0] == 172 && (16..=31).contains(&o[1]))
+        || (o[0] == 192 && o[1] == 168 && o[2] == 56)
+}
+
+/// 按网卡名排掉虚拟网卡（名字来自 FriendlyName + Description，统一小写匹配）。
+fn is_virtual_adapter_name(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    const KEYS: &[&str] = &[
+        "vethernet", "wsl", "hyper-v", "tailscale", "loopback", "vmware",
+        "virtualbox", "vbox", "tap-", "tun", "zerotier", "wireguard", "openvpn",
+        "sangfor", "ssl vpn", "bluetooth", "teredo", "isatap", "6to4", "docker",
+        "vnic", "clash", "wintun", "mihomo", "npcap", "pseudo",
+    ];
+    KEYS.iter().any(|k| n.contains(k))
+}
+
+/// 纯函数选卡：只挑「在线 + 有默认网关 + 非回环/非链路本地 + 非虚拟网卡」的候选，
+/// 按 (网段是否虚拟, 是否以太网/Wi-Fi, 接口 metric) 取最小。拿不到返回 None（调用方回落 127.0.0.1）。
+pub fn pick_lan_ipv4(cands: &[IfCandidate]) -> Option<std::net::Ipv4Addr> {
+    let mut best: Option<((u8, u8, u32), std::net::Ipv4Addr)> = None;
+    for c in cands {
+        if !c.is_up || !c.has_gateway {
+            continue;
+        }
+        let ip = c.ip;
+        if ip.is_loopback() || ip.is_unspecified() || ip.is_multicast() || is_link_local_v4(ip) {
+            continue;
+        }
+        if c.if_type == 24 || is_virtual_adapter_name(&c.name) {
+            continue;
+        }
+        let range_tier: u8 = if is_virtual_range_v4(ip) { 1 } else { 0 };
+        let type_tier: u8 = if c.if_type == 6 || c.if_type == 71 { 0 } else { 1 };
+        let key = (range_tier, type_tier, c.metric);
+        if best.map_or(true, |(bk, _)| key < bk) {
+            best = Some((key, ip));
+        }
+    }
+    best.map(|(_, ip)| ip)
+}
+
+/// 枚举本机网卡候选。Windows 走 GetAdaptersAddresses（含默认网关）；其他平台退回
+/// UDP connect 8.8.8.8 取出口地址（仅一条候选）。
+#[cfg(windows)]
+fn detect_lan_ipv4_candidates() -> Vec<IfCandidate> {
+    use std::net::Ipv4Addr;
+    use windows::Win32::Foundation::{ERROR_BUFFER_OVERFLOW, ERROR_SUCCESS};
+    use windows::Win32::NetworkManagement::IpHelper::{
+        GetAdaptersAddresses, GAA_FLAG_INCLUDE_GATEWAYS, GAA_FLAG_SKIP_ANYCAST,
+        GAA_FLAG_SKIP_DNS_SERVER, GAA_FLAG_SKIP_MULTICAST, GET_ADAPTERS_ADDRESSES_FLAGS,
+        IP_ADAPTER_ADDRESSES_LH,
+    };
+    use windows::Win32::Networking::WinSock::{AF_INET, SOCKADDR_IN};
+
+    let mut out = Vec::new();
+    let flags = GET_ADAPTERS_ADDRESSES_FLAGS(
+        GAA_FLAG_INCLUDE_GATEWAYS.0
+            | GAA_FLAG_SKIP_ANYCAST.0
+            | GAA_FLAG_SKIP_MULTICAST.0
+            | GAA_FLAG_SKIP_DNS_SERVER.0,
+    );
+    let mut size: u32 = 16 * 1024;
+    // Vec<u64> 保证 8 字节对齐（IP_ADAPTER_ADDRESSES_LH 的对齐要求）。
+    let mut buf: Vec<u64> = Vec::new();
+    let mut got = false;
+    for _ in 0..4 {
+        buf.resize(((size as usize) + 7) / 8, 0);
+        let ptr = buf.as_mut_ptr() as *mut IP_ADAPTER_ADDRESSES_LH;
+        let rc = unsafe { GetAdaptersAddresses(AF_INET.0 as u32, flags, None, Some(ptr), &mut size) };
+        if rc == ERROR_SUCCESS.0 {
+            got = true;
+            break;
+        }
+        if rc == ERROR_BUFFER_OVERFLOW.0 {
+            continue;
+        }
+        return out;
+    }
+    if !got {
+        return out;
+    }
+    unsafe {
+        let mut cur = buf.as_ptr() as *const IP_ADAPTER_ADDRESSES_LH;
+        while !cur.is_null() {
+            let ad = &*cur;
+            let name = format!(
+                "{} {}",
+                ad.FriendlyName.to_string().unwrap_or_default(),
+                ad.Description.to_string().unwrap_or_default()
+            );
+            let is_up = ad.OperStatus.0 == windows::Win32::NetworkManagement::Ndis::IfOperStatusUp.0;
+            // 是否有 IPv4 默认网关（非 0.0.0.0）
+            let mut has_gateway = false;
+            let mut gw = ad.FirstGatewayAddress;
+            while !gw.is_null() {
+                let g = &*gw;
+                let sa_ptr = g.Address.lpSockaddr;
+                if !sa_ptr.is_null()
+                    && g.Address.iSockaddrLength >= std::mem::size_of::<SOCKADDR_IN>() as i32
+                {
+                    let sa = &*(sa_ptr as *const SOCKADDR_IN);
+                    if sa.sin_family == AF_INET {
+                        let b = sa.sin_addr.S_un.S_un_b;
+                        if !(b.s_b1 == 0 && b.s_b2 == 0 && b.s_b3 == 0 && b.s_b4 == 0) {
+                            has_gateway = true;
+                        }
+                    }
+                }
+                gw = g.Next;
             }
-        })
-        .clone()
-        .unwrap_or_else(|| "127.0.0.1".into())
+            // 每块网卡可能有多个 IPv4 单播地址，逐个入候选
+            let mut ua = ad.FirstUnicastAddress;
+            while !ua.is_null() {
+                let u = &*ua;
+                let sa_ptr = u.Address.lpSockaddr;
+                if !sa_ptr.is_null()
+                    && u.Address.iSockaddrLength >= std::mem::size_of::<SOCKADDR_IN>() as i32
+                {
+                    let sa = &*(sa_ptr as *const SOCKADDR_IN);
+                    if sa.sin_family == AF_INET {
+                        let b = sa.sin_addr.S_un.S_un_b;
+                        out.push(IfCandidate {
+                            ip: Ipv4Addr::new(b.s_b1, b.s_b2, b.s_b3, b.s_b4),
+                            is_up,
+                            has_gateway,
+                            if_type: ad.IfType,
+                            metric: ad.Ipv4Metric,
+                            name: name.clone(),
+                        });
+                    }
+                }
+                ua = u.Next;
+            }
+            cur = ad.Next;
+        }
+    }
+    out
+}
+
+#[cfg(not(windows))]
+fn detect_lan_ipv4_candidates() -> Vec<IfCandidate> {
+    let mut out = Vec::new();
+    if let Ok(sock) = std::net::UdpSocket::bind("0.0.0.0:0") {
+        if sock.connect("8.8.8.8:80").is_ok() {
+            if let Ok(addr) = sock.local_addr() {
+                if let std::net::IpAddr::V4(v4) = addr.ip() {
+                    out.push(IfCandidate {
+                        ip: v4,
+                        is_up: true,
+                        has_gateway: true,
+                        if_type: 6,
+                        metric: 0,
+                        name: String::new(),
+                    });
+                }
+            }
+        }
+    }
+    out
+}
+
+/// 旧实现是 `LAN_IP: OnceLock<Option<String>>` 永久缓存：启动那一刻选错网卡（虚拟网卡抢了
+/// 默认路由 → 152.16.100.224）就整个进程生命周期都改不回来。现在只留 5 秒 TTL 缓存：
+/// 换 Wi-Fi / 插拔网卡 5 秒内自愈，同时避免每条 mobile 连接都调一次 iphlpapi。
+static LAN_IP_CACHE: OnceLock<std::sync::Mutex<Option<(std::time::Instant, String)>>> = OnceLock::new();
+const LAN_IP_TTL: Duration = Duration::from_secs(5);
+
+/// 探测局域网 IPv4：优先选「有默认网关的物理网卡」，排除 169.254.* / 172.16-31.*（WSL）/
+/// 100.64.0.0/10（Tailscale）与虚拟网卡名；拿不到候选回落 127.0.0.1。
+pub fn lan_ipv4() -> String {
+    let cache = LAN_IP_CACHE.get_or_init(|| std::sync::Mutex::new(None));
+    if let Ok(g) = cache.lock() {
+        if let Some((at, ip)) = g.as_ref() {
+            if at.elapsed() < LAN_IP_TTL {
+                return ip.clone();
+            }
+        }
+    }
+    let ip = pick_lan_ipv4(&detect_lan_ipv4_candidates())
+        .map(|i| i.to_string())
+        .unwrap_or_else(|| "127.0.0.1".into());
+    if let Ok(mut g) = cache.lock() {
+        *g = Some((std::time::Instant::now(), ip.clone()));
+    }
+    ip
 }
 
 pub fn global_lock() -> &'static tokio::sync::Mutex<()> {

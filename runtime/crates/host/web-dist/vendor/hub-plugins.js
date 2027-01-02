@@ -78,7 +78,7 @@
   function renderQuotas(quotas) {
     if (!quotas || !quotas.length) return "";
     const rows = [];
-    quotas.slice(0, 4).forEach((q) => {
+    quotas.forEach((q) => {
       const ws = (q.windows || []).map((w) => {
         const d = w.display || (w.used != null && w.limit != null ? `${w.used}/${w.limit}` : w.name);
         return `<span class="mp-quota-chip" title="${esc(w.name)}${w.resetsAt ? " · 重置 " + esc(String(w.resetsAt).slice(0, 10)) : ""}">${esc(w.name || "额度")}: <b>${esc(d)}</b></span>`;

@@ -211,7 +211,7 @@ impl AgentsPlugin {
         // - 显式 `name`：那是调用方的明确指向，自动拉同名窗会把「名字写错」变成「凭空多一个窗」；
         // - 目录不存在：workspace 本身写错了，拉起必然失败且错误信息更难读。
         let mut auto_ensured = false;
-        let (agent, port) = match resolve_dispatch_target(workspace.clone(), want_name.clone()).await {
+        let target = match resolve_dispatch_target(workspace.clone(), want_name.clone()).await {
             Ok(v) => v,
             // 字段名跟着寻址方式走：按名字找失败是 name 的问题，按工作区找失败是 workspace 的。
             Err(TargetErr::NotFound(first_err)) => {
@@ -273,18 +273,27 @@ impl AgentsPlugin {
                 return err("K500", &format!("dispatch 目标解析任务失败: {e}"), None)
             }
         };
+        let agent = target.agent;
+        let port = target.port;
+        let ext_session = target.ext_session;
         // T-28：**每单独立会话**。`session_id` 缺省不再复用 `<本实例>#to-<agent>`
         // （「同一目标只有一个会话」的旧模型，也是 K409 的根因），改为
         // `lane-<投递号后 6 位>`：一单一会话、由投递号派生（可读且唯一）。
         // 因此投递号必须先预分配出来——`begin_with_id` 接住这个号。
         let delivery_id = crate::dispatch::reserve_id();
-        let session_id = payload
-            .get("session_id")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-            .unwrap_or_else(|| to_lane_session(&delivery_id));
+        // P0-3：外部执行体的 session_id 必须等于注册表键（`ext-…`）——同一台 host 的
+        // `/api/chat` 靠 `ext-` 前缀把它路由到 `chat_external`；允许调用方覆盖就会打到
+        // 一个不存在的会话上，所以这里强制覆盖而不是「缺省才派生」。
+        let session_id = match ext_session {
+            Some(s) => s,
+            None => payload
+                .get("session_id")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| to_lane_session(&delivery_id)),
+        };
 
         // T-28：车道（可选）。缺省空串 → `DispatchPlan::lane()` 取 `<agent>:<session_id>`，
         // 即「每单一会话」时等价于旧的 (agent, session) 串行；显式给 lane 可把多条单子
@@ -636,7 +645,32 @@ enum TargetErr {
     Join(String),
 }
 
+/// 派活目标：`ext:<kind>` 的外部执行体会话 id 在这里定下来（非空 = 强制用它当 session_id）。
+struct DispatchTarget {
+    agent: String,
+    port: u16,
+    /// 非空 = 目标是外部执行体：`session_id` 必须等于这个 `ext-…`（注册表键）。
+    ext_session: Option<String>,
+}
+
+fn is_ext_target(name: &str) -> bool {
+    name.trim().starts_with("ext:")
+}
+
+/// 本机 web 端口（与 `web/mod.rs::from_env` 同一来源 `WEB_ADDR`，缺省 127.0.0.1:8710）。
+fn local_web_port() -> Result<u16, String> {
+    let addr = std::env::var("WEB_ADDR").unwrap_or_else(|_| "127.0.0.1:8710".into());
+    addr.rsplit(':')
+        .next()
+        .and_then(|p| p.trim().parse::<u16>().ok())
+        .ok_or_else(|| format!("WEB_ADDR 解析不出端口: {addr}"))
+}
+
 /// 解析派活目标：显式 `name` 优先，否则按 `workspace` 找在线实例（含 1.5s 身份探活）。
+///
+/// `name` 以 `ext:` 开头 = **外部执行体**：建/取本机 `ext-…` 会话 → 目标端口取本机 web
+/// 端口（同一台 host 的 `/api/chat` 按 `ext-` 前缀路由到 `chat_external`）。这条分支
+/// **不查 `.instances`、不拉起任何窗**；建不出来就是 `NotFound` → 调用方回 K404。
 ///
 /// 抽成自由函数是为了让「自动拉起后重试」复用**逐字相同**的解析逻辑：重试若另写一份，
 /// 两条路径的 fail-closed 判据（目录名与自述名一致、身份探活）就会各自漂移，
@@ -644,13 +678,42 @@ enum TargetErr {
 async fn resolve_dispatch_target(
     workspace: String,
     by_name: Option<String>,
-) -> Result<(String, u16), TargetErr> {
-    tokio::task::spawn_blocking(move || -> Result<(String, u16), String> {
+) -> Result<DispatchTarget, TargetErr> {
+    tokio::task::spawn_blocking(move || -> Result<DispatchTarget, String> {
         match by_name {
-            Some(n) => crate::instances::agent_target(&n).map(|port| (n, port)),
-            None => crate::instances::find_online_by_workspace(&workspace).ok_or_else(|| {
-                format!("工作区 {workspace} 当前没有在线实例（.instances 下无该工作区的在线实例）")
+            Some(n) if is_ext_target(&n) => {
+                let kind = n.trim().trim_start_matches("ext:").trim().to_string();
+                // P1-2（模型注入，方案 A）：claude 走本机 3425 网关 —— env 里的
+                // key 由 `ensure_executor_session` 落盘前脱敏，真值只在起子进程时现读。
+                let env = crate::web::external::gateway_env();
+                let model = crate::web::external::gateway_model();
+                let sid = crate::web::external::ensure_executor_session(
+                    &kind,
+                    &workspace,
+                    &model,
+                    &env,
+                )?;
+                let port = local_web_port()?;
+                Ok(DispatchTarget {
+                    agent: format!("ext:{kind}"),
+                    port,
+                    ext_session: Some(sid),
+                })
+            }
+            Some(n) => crate::instances::agent_target(&n).map(|port| DispatchTarget {
+                agent: n,
+                port,
+                ext_session: None,
             }),
+            None => crate::instances::find_online_by_workspace(&workspace)
+                .map(|(name, port)| DispatchTarget {
+                    agent: name,
+                    port,
+                    ext_session: None,
+                })
+                .ok_or_else(|| {
+                    format!("工作区 {workspace} 当前没有在线实例（.instances 下无该工作区的在线实例）")
+                }),
         }
     })
     .await
@@ -694,7 +757,17 @@ fn dispatch_k404(message: &str, field: &str) -> Value {
 /// `post_chat` 的请求体（抽出来是为了让单测能直接断言 `from_dispatch` 这一位真的发出去了——
 /// 它是「层层转派」的兜底防线，丢了不会报错，只会在对面悄悄又能派活）。
 pub(crate) fn dispatch_chat_body(session_id: &str, message: &str) -> String {
-    json!({ "session_id": session_id, "message": message, "from_dispatch": true }).to_string()
+    let mut v = json!({ "session_id": session_id, "message": message, "from_dispatch": true });
+    // P0-3：`ext-…` 会话带上 `executor_kind`（从注册表取，取不到就不写）。
+    // 从 session_id 派生而不是新增参数：`dispatch.rs` 走同一个 `post_chat`，
+    // 不加参数就不会某条路径漏传。
+    if session_id.starts_with("ext-") {
+        let kind = crate::web::external::executor_kind_of(session_id);
+        if !kind.is_empty() {
+            v["executor_kind"] = json!(kind);
+        }
+    }
+    v.to_string()
 }
 
 /// `POST /api/chat` → 取 `answer`。同步实现（读超时 = 本次派活额度）。

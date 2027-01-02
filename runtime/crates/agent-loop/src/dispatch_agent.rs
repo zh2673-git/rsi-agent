@@ -215,7 +215,8 @@ yourself and must never fall back to doing the work locally."
                 "name": {"type": "string", "description": "Optional instance name; omit to use whichever instance owns the workspace"},
                 "session_id": {"type": "string", "description": "Optional conversation key on the target side. For a follow-up batch/rework of the SAME task, pass the session_id from the previous receipt (e.g. lane-xxxx) so the target keeps its context; omit only for a brand-new task (default: a fresh per-delivery session)"},
                 "timeout_ms": {"type": "integer", "description": "Optional budget for the remote turn (default 3600000 = 60min). A timeout is a STATUS, not a failure: the target may still be running; check board/activity before deciding to re-dispatch"},
-                "task_id": {"type": "string", "description": "Optional task id this dispatch belongs to (e.g. T-20261219-27); carried into the receipt so the dispatch row can link to the task card"}
+                "task_id": {"type": "string", "description": "Optional task id this dispatch belongs to (e.g. T-20261219-27); carried into the receipt so the dispatch row can link to the task card"},
+                "executor": {"type": "string", "description": "Optional external executor id of the form `ext:<kind>` (e.g. `ext:claude`). When given, the host does NOT look for an rsi-agent window by workspace: it routes to that external executor session (fail-closed: K404 if it cannot be created/found, NEVER falls back to an rsi-agent window). `workspace` then only names the cwd / writable boundary."}
             },
             "required": ["workspace", "message"]
         }),

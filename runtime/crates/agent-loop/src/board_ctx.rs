@@ -572,6 +572,8 @@ pub(super) fn routing_hint() -> String {
          \x20 - **L — project-level.** Several modules, a contract change that crosses files, a new \
          project, a reverse-engineering request, or the user asked for a plan. Load `project-dev` \
          FIRST and follow its mode decision; do not start editing before the plan exists.\n\
+         \x20   - **业务对齐层（project-dev §2 DA1–DA4）**: L 档在出方案前先过四问——需求、通用字段、\
+         节点、工作流（DA1–DA4）；对齐结论写进看板卡的 goal / acceptance，再动手改代码。\n\
          Deciding in one breath: **how many objects will change?** one → S, a few in one module → M, \
          many or across modules → L. Unsure between two tiers: take the CHEAPER one and escalate \
          only when a fact forces it (a shared build dir appears, a contract breaks, the user asks \

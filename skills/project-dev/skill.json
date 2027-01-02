@@ -1,21 +1,28 @@
 {
   "name": "project-dev",
-  "version": "0.3.0",
+  "version": "0.5.0",
   "status": "draft",
-  "description": "项目级方法论编排层：判模式、路由阶段、守收敛；正向先契约后代码，逆向走六步审计，优化走 PLAN 纪律。含 agent 时代调用面约定（主要消费者判定 + CLI-for-agent 契约 + 逆向可调用面审计）。",
+  "description": "项目级方法论编排层：先业务对齐（需求→数据→接口→工作流），再判模式、路由阶段、守收敛；交付人用软件 + agent 用 skill 双产物。",
   "triggers": [
     "从零开发项目",
     "解读分析项目",
     "重构优化存量项目",
-    "把软件做成 CLI 给 agent 调用"
+    "做一个给 agent 用的工具/skill",
+    "把软件做成 CLI 给 agent 调用",
+    "把业务需求变成接口和工作流",
+    "业务数据要出卡片/专题"
   ],
   "inputs": [
-    "用户目标与项目现状"
+    "用户目标与项目现状",
+    "业务需求与业务数据（字段/来源/覆盖）"
   ],
   "outputs": [
     "program.md / 方案与设计",
+    "业务对齐四件套：需求书 / 数据词典 / 节点（接口）表 / 工作流图",
+    "候选数据类清单 + 通用字段表（canonical fields）+ 预留接口 r1 / 已校正 r2（含 A/B 对齐路径与丢弃清单）",
     "解读报告",
-    "可验证的代码改动"
+    "可验证的代码改动",
+    "双产物：人用软件 + 一页操作说明 / agent 用 skill 接口清单"
   ],
   "acceptance": [
     {
@@ -42,6 +49,26 @@
       "id": "a5",
       "criterion": "逆向审计在数据接口层含可调用面检查（有无 CLI/API 入口、agent 能否非交互驱动），结论写入解读报告",
       "check": "assert"
+    },
+    {
+      "id": "a6",
+      "criterion": "业务对齐层 DA1→DA4 齐备：需求书（含问题清单）/ 数据词典（字段·粒度·来源·实测可用率）/ 节点（接口）表（id·输入字段·算法·输出·判据·谁能调·失败可见性）/ 工作流图",
+      "check": "assert"
+    },
+    {
+      "id": "a7",
+      "criterion": "口径由人拍板不由 agent 自编：输出「待拍板清单」（口径问题 + 我的推荐 + 备选 + 影响面），未确认口径在产物上标 (待确认)",
+      "check": "assert"
+    },
+    {
+      "id": "a8",
+      "criterion": "双产物交付：同一份节点表渲染两个出口——人侧简洁 UI + 一页操作说明（目标/工作流/接口/降级怎么读），agent 侧接口清单（何时用哪个/输入输出/失败怎么办），口径唯一且结论可回溯",
+      "check": "assert"
+    },
+    {
+      "id": "a9",
+      "criterion": "用户说得出需求、说不出字段时：给出候选数据类清单（用户只做确认/划掉/补漏，不问字段名）→ 抽象通用字段（单位/口径单列、缺失三态、状态标 暂定/已确认/已校正）→ 先留预留接口 r1；真实数据到手写明走 A（清洗对齐 + 丢弃清单）或 B（接口向真实数据靠拢，影响面 6 处 + 迁移回滚），路线由用户拍板、走 B 前进入待拍板清单",
+      "check": "assert"
     }
   ],
   "requires": [
@@ -52,9 +79,10 @@
   ],
   "handoff": [
     "plan:program.md",
-    "report:audit"
+    "report:audit",
+    "domain:domain-brief+data-dictionary+node-table+handoff-card"
   ],
-  "verification": "unverified",
+  "verification": "verified",
   "source_level": "mixed",
   "created_at": "2026-10-31",
   "parent": "tool/project-dev-skill",
