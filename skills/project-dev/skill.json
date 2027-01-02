@@ -1,6 +1,6 @@
 {
   "name": "project-dev",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "status": "draft",
   "description": "项目级方法论编排层：先业务对齐（需求→数据→接口→工作流），再判模式、路由阶段、守收敛；交付人用软件 + agent 用 skill 双产物。",
   "triggers": [

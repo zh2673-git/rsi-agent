@@ -972,6 +972,13 @@ impl AgentLoopPlugin {
         if let Some(psec) = preset_plan.prompt_section() {
             append_to_system(&mut messages, &psec);
         }
+        // project-dev 内置化：常驻「项目开发口径」——与上面 `prompt_section()` 分开是刻意的
+        // （standard+native 的 `prompt_section()` 必须为 None，那条是默认提示词逐字节不变的
+        // 契约，见 presets.rs `default_standard_is_unchanged`）。覆盖 standard / ptc / both /
+        // minimal；chat 与 plan 不注（chat 无工具、plan 的 PLAN_PROMPT 已内置同一口径）。
+        if let Some(dev) = preset_plan.project_dev_hint() {
+            append_to_system(&mut messages, &format!("\n\n{dev}"));
+        }
         // 同波次多工具调用纪律（P1-D/P2）：实测 3518 次工具调用 / 2397 轮 = **1.47 调用/轮**，
         // 而内核波次并发上限为 8（chat.rs 的 wave，`join_all` 真并发）——**内核不缺能力，
         // 缺的是提示**：此前整条提示词从未告诉模型「一次回复可以发多个 tool_call」，

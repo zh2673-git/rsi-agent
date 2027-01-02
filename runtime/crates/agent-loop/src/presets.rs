@@ -87,6 +87,24 @@ impl PresetPlan {
         self.preset == AgentPreset::Plan
     }
 
+    /// 常驻「项目开发口径」注入（**与 `prompt_section()` 分开**，这是有意的）：
+    ///
+    /// `prompt_section()` 对 standard+native 必须返回 `None`——那条是「默认提示词逐字节
+    /// 不变」的契约（见 `default_standard_is_unchanged`），把口径塞进去等于打破它。
+    /// 但用户**在标准模式做项目**时恰恰拿不到 project-dev 的思想：plan 模式内置了模式判定
+    /// 与 P/Q/I，standard/ptc/both 没有，只剩「skills 目录里有一条描述被模型偶然 load」。
+    /// 这条缺口就是本函数要补的。
+    ///
+    /// 覆盖面：standard / ptc / both（presentation 三相）与 minimal（原生单终端，可带）。
+    /// **chat 不给**（无工具，load_skill 不存在，写了是假承诺）；**plan 不给**（PLAN_PROMPT
+    /// 已内置模式判定 + P/Q/I，再注一段是重复烧 token）。
+    pub fn project_dev_hint(&self) -> Option<&'static str> {
+        match self.preset {
+            AgentPreset::Chat | AgentPreset::Plan => None,
+            _ => Some(PROJECT_DEV_HINT),
+        }
+    }
+
     pub fn prompt_section(&self) -> Option<String> {
         if self.preset == AgentPreset::Standard && self.presentation == Presentation::Native {
             return None; // 默认行为与既有提示词逐字节一致
@@ -364,6 +382,23 @@ fn build_sdk(specs: &[ToolSpec]) -> String {
     }
     out
 }
+
+/// 常驻「项目开发口径」最小注入（project-dev 内置化）——见 `PresetPlan::project_dev_hint`。
+///
+/// 为什么 3–8 行而不是把 SKILL.md 抄进来：这段每轮随 system 重发，长文本是纯 token 开销
+/// （还把前缀缓存撑大）；**判据与去处**写清楚就够了，细则由模型自己 `load_skill` 取。
+///
+/// 为什么必须常驻而不是靠 `Available skills` 那一行描述：实测缺口正是「用户选标准模式做
+/// 项目时，模型只在技能列表里看到一条 description，偶然才 load」——plan 模式内置了模式判定
+/// 与 P/Q/I，standard/ptc/both 没有，同一个方法论在两档下是两种待遇。
+const PROJECT_DEV_HINT: &str = "### 项目开发口径（常驻，不用等用户提醒）\n\
+- **判据（L 档）**：要动的对象 ≥2 个模块，或要跨文件定契约，或这是新项目 / 逆向解读 / 重构方案，\
+或用户说「做产品 / 做项目 / 帮我设计一下」——**动手之前**先 load_skill `project-dev`，按它的\
+模式判定（正向从零 / 逆向解读 / 迭代优化）与业务对齐 DA1–DA4（需求书 · 数据词典 · 节点接口表 · \
+工作流图）走；没对齐就先出方案，不要直接写代码。\n\
+- **M 档不强制 load**：一个模块里改几个文件、验收一句话说得清 —— 读→改→验即可；只有发现\
+模块边界被跨过（共享构建目录、契约被破坏、用户要方案）才升级去 load。\n\
+- **收敛按 P/Q/I 三口径**：测试没全绿不得宣称完成；口径由用户拍板，不由你自编。\n";
 
 const PLAN_PROMPT: &str = "### 模式：计划模式（plan）\n你现在处于计划模式。你的任务是先勘察、后给出可直接实施的计划，**不要执行修改**。\n\
 - 执行闸已强制只读：`write_file`、`edit_file`、`bash`、`todo` 等任何修改型/执行型工具都会被拒绝，只能使用只读工具（`read_file`、`list_dir`、`grep`、`symbols_search`、`web_search`、`web_read`）和 `exit_plan_mode`。\n\
@@ -899,6 +934,69 @@ mod tests {
         assert!(!plan_allows_tool("write_file"));
         assert!(!plan_allows_tool("bash"));
         assert!(!plan_allows_tool("todo"));
+    }
+
+    /// project-dev 内置化：常驻「项目开发口径」必须出现在**标准模式**的最终 system 里。
+    ///
+    /// 为什么这条值得钉住：缺口本身就是静默的——`prompt_section()` 对 standard+native 返回
+    /// `None`（默认提示词逐字节不变的契约，见 `default_standard_is_unchanged`），于是「标准
+    /// 模式做项目」拿不到 project-dev 思想，只剩技能列表里一行 description 等模型偶然 load。
+    /// 两条契约必须同时成立，才算真的补上而不是互相拆台：
+    ///   ① `prompt_section()` 仍为 None（不破逐字节契约）；
+    ///   ② 口径段仍进 system（走独立出口 `project_dev_hint`）。
+    #[test]
+    fn project_dev_hint_reaches_standard_system_prompt() {
+        // ① 默认档（standard + native）——默认提示词不得变，但口径段必须到
+        let p = PresetPlan::resolve(None, None);
+        assert_eq!(p.preset, AgentPreset::Standard);
+        assert_eq!(p.presentation, Presentation::Native);
+        assert!(
+            p.prompt_section().is_none(),
+            "standard+native 的 prompt_section 必须仍为 None（逐字节契约）"
+        );
+        let hint = p.project_dev_hint().expect("标准模式必须有 project-dev 常驻口径");
+        // ② 最终 system 的拼装形态：chat.rs 是 `format!("{}{}", base, apx)` 后再
+        //    `append_to_system("\n\n{dev}")`——这里按同一形态拼一遍，断言该段在里面。
+        let system = format!("{}\n\n{}", DEFAULT_SYSTEM_PROMPT, hint);
+        // 关键词四个都不能少：技能名、模式判定、业务对齐、P/Q/I 收敛口径
+        for k in ["project-dev", "模式判定", "业务对齐", "P/Q/I"] {
+            assert!(system.contains(k), "标准模式 system 缺少 {k}:\n{system}");
+        }
+        // 业务对齐必须点到 DA1–DA4 且不写死细则（细则归 load_skill，写这里纯烧 token）
+        assert!(hint.contains("DA1–DA4"), "口径必须点到业务对齐 DA1–DA4:\n{hint}");
+        assert!(hint.contains("load_skill"), "必须点明去哪儿取细则:\n{hint}");
+        assert!(hint.contains("不用等用户提醒"), "必须写明不等用户提醒:\n{hint}");
+        // M 档不强制 load——写清判据，否则每轮小改也去 load 技能，白烧 token
+        assert!(hint.contains("M 档不强制"), "必须写清 M 档不强制 load 的判据:\n{hint}");
+        // 3–8 行：上限约束，防有人把 SKILL.md 整段抄进来（每轮随 system 重发）
+        let nl = hint.matches('\n').count();
+        assert!(nl <= 8, "常驻口径不得超过 8 行，实际 {nl} 行:\n{hint}");
+
+        // ③ 覆盖面：ptc / both / minimal 都要带；chat（无工具）与 plan（PLAN_PROMPT 已内置）
+        //    不得重复注入——重复是纯 token 开销，且 chat 里 load_skill 根本不存在。
+        for pres in ["ptc", "both"] {
+            let q = PresetPlan::resolve(Some("standard"), Some(pres));
+            assert!(q.project_dev_hint().is_some(), "presentation={pres} 必须带口径");
+        }
+        assert!(
+            PresetPlan::resolve(Some("minimal"), None).project_dev_hint().is_some(),
+            "minimal 可带（唯一工具 bash，仍能读技能）"
+        );
+        assert!(
+            PresetPlan::resolve(Some("chat"), None).project_dev_hint().is_none(),
+            "chat 不下发工具，写 load 承诺是假话"
+        );
+        assert!(
+            PresetPlan::resolve(Some("plan"), None).project_dev_hint().is_none(),
+            "plan 的 PLAN_PROMPT 已内置模式判定与 P/Q/I，不得重复注入"
+        );
+
+        // ④ 接线不是只写常量：chat.rs 必须真的调用这个出口（源码级，防「改了常量忘接上」）
+        let chat_src = include_str!("chat.rs");
+        assert!(
+            chat_src.contains("project_dev_hint()"),
+            "chat.rs 必须调用 project_dev_hint()，否则口径段进不了 system"
+        );
     }
 
     #[test]
