@@ -221,7 +221,7 @@ COMMIT_PATHS = [
     "runtime/plugins/memory",
     # voice 插件（手机端语音转写 asr.py + plugin.json，B3）同样随包分发；漏掉它就进不了 zip。
     "runtime/plugins/voice",
-    "runtime/Cargo.toml", "runtime/Cargo.lock",
+    "runtime/Cargo.toml", "runtime/Cargo.lock", "runtime/crates/host/Cargo.toml",
     # desktop shell sources (the built exe itself is never committed: 8.8 MB binary,
     # and scripts/build-installer.py reads it straight from the working tree)
     "desktop/src", "desktop/Cargo.toml", "desktop/Cargo.lock",

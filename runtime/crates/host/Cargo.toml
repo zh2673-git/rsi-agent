@@ -21,8 +21,11 @@ tracing-subscriber.workspace = true
 # sandbox-run（Windows 受限令牌沙箱助手，宿主层 fail-closed）
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.58", features = [
-    "Win32_Foundation",
-    "Win32_Security",
+"Win32_Foundation",
+"Win32_NetworkManagement_IpHelper",
+"Win32_NetworkManagement_Ndis",
+"Win32_Networking_WinSock",
+"Win32_Security",
     "Win32_Security_AppLocker",
     "Win32_Storage_FileSystem",
     "Win32_System_IO",
